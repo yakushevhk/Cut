@@ -42,6 +42,7 @@ struct RustcutApp {
     export_task: Option<Receiver<Result<ExportReport, String>>>,
     import_path: String,
     playing: bool,
+    preview_task: Option<Receiver<(f64, Option<ColorImage>)>>,
 }
 
 impl Default for RustcutApp {
@@ -58,6 +59,7 @@ impl Default for RustcutApp {
             export_task: None,
             import_path: String::new(),
             playing: false,
+            preview_task: None,
         }
     }
 }
@@ -250,6 +252,20 @@ impl RustcutApp {
 
 impl eframe::App for RustcutApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let mut preview_finished = None;
+        if let Some(receiver) = &self.preview_task {
+            if let Ok(result) = receiver.try_recv() {
+                preview_finished = Some(result);
+            }
+        }
+        if let Some((time, image)) = preview_finished {
+            self.preview_task = None;
+            if let Some(image) = image {
+                self.preview_texture =
+                    Some(ctx.load_texture("rustcut-preview", image, egui::TextureOptions::LINEAR));
+                self.preview_time = time;
+            }
+        }
         let mut export_finished = None;
         if let Some(receiver) = &self.export_task {
             if let Ok(result) = receiver.try_recv() {
@@ -518,15 +534,18 @@ impl eframe::App for RustcutApp {
             ui.heading("Preview");
             let project = self.project().cloned();
             if let Some(project) = project {
-                if (self.preview_time - self.playhead).abs() > 0.04 || self.preview_texture.is_none() {
-                    if let Some(image) = load_source_preview(&project, self.playhead) {
-                        self.preview_texture = Some(ui.ctx().load_texture(
-                            "rustcut-preview",
-                            image,
-                            egui::TextureOptions::LINEAR,
-                        ));
-                        self.preview_time = self.playhead;
-                    }
+                let refresh_threshold = if self.playing { 0.18 } else { 0.04 };
+                if ((self.preview_time - self.playhead).abs() > refresh_threshold
+                    || self.preview_texture.is_none())
+                    && self.preview_task.is_none()
+                {
+                    let project = project.clone();
+                    let time = self.playhead;
+                    let (sender, receiver) = mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = sender.send((time, load_source_preview(&project, time)));
+                    });
+                    self.preview_task = Some(receiver);
                 }
                 if let Some(texture) = &self.preview_texture {
                     let available = ui.available_size();
