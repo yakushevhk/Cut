@@ -5443,7 +5443,13 @@ impl eframe::App for RustcutApp {
                 if let Some(image) = &self.preview_image {
                     egui::CollapsingHeader::new("scopes")
                         .default_open(false)
-                        .show(ui, |ui| draw_rgb_histogram(ui, image));
+                        .show(ui, |ui| {
+                            draw_rgb_histogram(ui, image);
+                            ui.horizontal(|ui| {
+                                draw_waveform_scope(ui, image);
+                                draw_vectorscope(ui, image);
+                            });
+                        });
                 }
                 ui.label("preview is composited asynchronously; export additionally renders timing, fades, speed, and audio");
             } else {
@@ -5499,6 +5505,112 @@ fn draw_rgb_histogram(ui: &mut egui::Ui, image: &ColorImage) {
     draw_series(&green, Color32::from_rgb(70, 220, 90));
     draw_series(&blue, Color32::from_rgb(70, 130, 240));
     draw_series(&luma, Color32::from_rgba_unmultiplied(240, 240, 240, 180));
+}
+
+fn draw_waveform_scope(ui: &mut egui::Ui, image: &ColorImage) {
+    let columns = image.width().max(1);
+    let rows = 64usize;
+    let mut luma_columns = vec![vec![0u32; rows]; columns];
+    for y in 0..image.height() {
+        for x in 0..columns {
+            let pixel = image[(x, y)];
+            let luminance = (0.2126 * f32::from(pixel.r())
+                + 0.7152 * f32::from(pixel.g())
+                + 0.0722 * f32::from(pixel.b()))
+            .clamp(0.0, 255.0);
+            let row = (luminance as usize * rows / 256).min(rows - 1);
+            luma_columns[x][row] += 1;
+        }
+    }
+    let maximum = luma_columns
+        .iter()
+        .flat_map(|column| column.iter())
+        .copied()
+        .max()
+        .unwrap_or(1)
+        .max(1) as f32;
+    let desired = Vec2::new((ui.available_width() * 0.62).max(140.0), 82.0);
+    let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 3.0, Color32::from_rgb(18, 20, 25));
+    for row in 1..4 {
+        let y = rect.top() + rect.height() * row as f32 / 4.0;
+        painter.line_segment(
+            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+            Stroke::new(0.5_f32, Color32::from_rgb(55, 58, 65)),
+        );
+    }
+    for (x, column) in luma_columns.iter().enumerate() {
+        let screen_x = rect.left() + rect.width() * x as f32 / columns.max(1) as f32;
+        for (row, count) in column.iter().enumerate() {
+            if *count == 0 {
+                continue;
+            }
+            let intensity = (*count as f32 / maximum).sqrt();
+            let screen_y = rect.bottom() - rect.height() * (row + 1) as f32 / rows as f32;
+            painter.rect_filled(
+                Rect::from_min_size(
+                    Pos2::new(screen_x, screen_y),
+                    Vec2::new((rect.width() / columns as f32).max(1.0), 1.4),
+                ),
+                0.0,
+                Color32::from_rgba_unmultiplied(110, 230, 150, (70.0 + intensity * 185.0) as u8),
+            );
+        }
+    }
+}
+
+fn draw_vectorscope(ui: &mut egui::Ui, image: &ColorImage) {
+    let size = 82.0;
+    let desired = Vec2::new(size, size);
+    let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let center = rect.center();
+    let radius = size * 0.46;
+    painter.rect_filled(rect, 3.0, Color32::from_rgb(18, 20, 25));
+    painter.circle_stroke(
+        center,
+        radius,
+        Stroke::new(1.0_f32, Color32::from_rgb(65, 68, 76)),
+    );
+    painter.circle_stroke(
+        center,
+        radius * 0.5,
+        Stroke::new(0.6_f32, Color32::from_rgb(48, 51, 58)),
+    );
+    painter.line_segment(
+        [
+            Pos2::new(center.x - radius, center.y),
+            Pos2::new(center.x + radius, center.y),
+        ],
+        Stroke::new(0.5_f32, Color32::from_rgb(48, 51, 58)),
+    );
+    painter.line_segment(
+        [
+            Pos2::new(center.x, center.y - radius),
+            Pos2::new(center.x, center.y + radius),
+        ],
+        Stroke::new(0.5_f32, Color32::from_rgb(48, 51, 58)),
+    );
+    let step = (image.width().max(1) / 160).max(1);
+    for y in (0..image.height()).step_by(step) {
+        for x in (0..image.width()).step_by(step) {
+            let pixel = image[(x, y)];
+            let red = f32::from(pixel.r()) / 255.0;
+            let green = f32::from(pixel.g()) / 255.0;
+            let blue = f32::from(pixel.b()) / 255.0;
+            let cb = -0.1687 * red - 0.3313 * green + 0.5 * blue;
+            let cr = 0.5 * red - 0.4187 * green - 0.0813 * blue;
+            let position = Pos2::new(center.x + cr * radius * 1.8, center.y - cb * radius * 1.8);
+            if rect.contains(position) {
+                painter.circle_filled(
+                    position,
+                    0.8,
+                    Color32::from_rgba_unmultiplied(255, 120, 190, 115),
+                );
+            }
+        }
+    }
 }
 
 fn quantize_to_frame(time: f64, frame_rate: f64) -> f64 {
