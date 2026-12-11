@@ -429,7 +429,24 @@ fn export_inner(
     if let Some(progress) = &progress {
         progress.set_stage("joining primary timeline");
     }
-    render_primary_timeline(&segments, work, &base_output, config)?;
+    let intermediate_config;
+    let primary_config = if needs_composite_pass {
+        intermediate_config = ExportConfig {
+            video_codec: "libx264".into(),
+            preset: "veryfast".into(),
+            crf: 12,
+            audio_codec: "aac".into(),
+            audio_bitrate: "192k".into(),
+            pixel_format: "yuv420p".into(),
+            export_start: None,
+            export_end: None,
+            preview_scale: 1.0,
+        };
+        &intermediate_config
+    } else {
+        config
+    };
+    render_primary_timeline(&segments, work, &base_output, primary_config)?;
     if needs_composite_pass {
         if let Some(progress) = &progress {
             progress.set_stage("compositing overlays and audio");

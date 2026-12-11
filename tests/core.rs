@@ -981,3 +981,100 @@ fn groups_and_ungroups_clips_transactionally() {
         Some("group-1")
     );
 }
+
+#[test]
+fn prores_export_uses_final_codec_after_composite_pass() {
+    let directory =
+        std::env::temp_dir().join(format!("rustcut-prores-test-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let video = directory.join("primary.mp4");
+    let overlay = directory.join("overlay.png");
+    let video_status = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=160x90:rate=30:duration=0.5",
+        ])
+        .arg(&video)
+        .status()
+        .unwrap();
+    assert!(video_status.success());
+    let overlay_status = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=32x32",
+            "-frames:v",
+            "1",
+        ])
+        .arg(&overlay)
+        .status()
+        .unwrap();
+    assert!(overlay_status.success());
+
+    let mut project = Project::new("prores", "prores", 160, 90, 30.0);
+    let mut primary = clip("primary", 0.0, 0.5);
+    primary.asset.path = video.to_string_lossy().into_owned();
+    project.tracks.push(Track {
+        id: "video".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        height: 42.0,
+        clips: vec![primary],
+    });
+    let mut sticker = clip("sticker", 0.0, 0.5);
+    sticker.asset.path = overlay.to_string_lossy().into_owned();
+    sticker.asset.media_type = AssetType::Image;
+    project.tracks.push(Track {
+        id: "overlay".into(),
+        name: "overlay".into(),
+        kind: TrackKind::Sticker,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        height: 42.0,
+        clips: vec![sticker],
+    });
+    let output = directory.join("export.mov");
+    let config = rustcut::render::ExportConfig {
+        video_codec: "prores_ks".into(),
+        pixel_format: "yuv422p10le".into(),
+        audio_codec: "pcm_s16le".into(),
+        ..rustcut::render::ExportConfig::default()
+    };
+    let report = rustcut::render::export_project_with_config(&project, &output, &config).unwrap();
+    assert!(report.output.exists());
+    let probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(probe.status.success());
+    assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "prores");
+}

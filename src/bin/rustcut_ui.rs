@@ -2476,6 +2476,24 @@ impl eframe::App for RustcutApp {
                             self.export_audio_codec = "aac".into();
                             self.export_audio_bitrate = "256k".into();
                         }
+                        if ui.selectable_label(false, "prores master").clicked() {
+                            self.export_path = replace_extension(&self.export_path, "mov");
+                            self.export_video_codec = "prores_ks".into();
+                            self.export_pixel_format = "yuv422p10le".into();
+                            self.export_preset = "veryfast".into();
+                            self.export_crf = 0;
+                            self.export_audio_codec = "pcm_s16le".into();
+                            self.export_audio_bitrate = "1536k".into();
+                        }
+                        if ui.selectable_label(false, "webm vp9").clicked() {
+                            self.export_path = replace_extension(&self.export_path, "webm");
+                            self.export_video_codec = "libvpx-vp9".into();
+                            self.export_pixel_format = "yuv420p".into();
+                            self.export_preset = "veryfast".into();
+                            self.export_crf = 24;
+                            self.export_audio_codec = "libopus".into();
+                            self.export_audio_bitrate = "128k".into();
+                        }
                         if ui.selectable_label(false, "small file").clicked() {
                             self.export_video_codec = "libx264".into();
                             self.export_pixel_format = "yuv420p".into();
@@ -4624,6 +4642,12 @@ fn draw_rgb_histogram(ui: &mut egui::Ui, image: &ColorImage) {
 
 fn quantize_to_frame(time: f64, frame_rate: f64) -> f64 {
     (time * frame_rate.max(1.0)).round() / frame_rate.max(1.0)
+}
+
+fn replace_extension(path: &str, extension: &str) -> String {
+    let mut path = PathBuf::from(path);
+    path.set_extension(extension);
+    path.to_string_lossy().into_owned()
 }
 
 fn format_timecode(seconds: f64, frame_rate: f64) -> String {
