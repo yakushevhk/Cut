@@ -44,7 +44,7 @@ Not implemented yet:
 - full z-order compositor for arbitrary overlapping layers
 - arbitrary transform order and masks; blend modes are implemented in the CPU reference compositor/model but not yet in the FFmpeg export backend
 - complete animated keyframe rendering for every layer type (video/image overlay transform and opacity plus text position are implemented; text scale/opacity and primary-clip transform animation remain limited)
-- true crossfade/xfade transitions (fade-to-black/white boundary transitions are implemented)
+- true crossfade/xfade transitions (fade-to-black/white timeline transitions are implemented)
 - true low-latency realtime composited preview (current preview is composited but still FFmpeg-per-frame)
 - hardware encoding
 - crash-recoverable chunked export

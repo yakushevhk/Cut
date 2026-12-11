@@ -757,23 +757,36 @@ impl eframe::App for RustcutApp {
                             if let Some(next) = adjacent_next {
                                 let mut transition = clip.transition_out.clone();
                                 let original_transition = transition.clone();
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     if ui.small_button("none").clicked() {
                                         transition = None;
                                     }
-                                    if ui.small_button("fade black").clicked() {
-                                        transition = Some(Transition {
-                                            id: unique_id("transition"),
-                                            kind: TransitionKind::FadeBlack,
-                                            duration: 0.5,
-                                        });
-                                    }
-                                    if ui.small_button("fade white").clicked() {
-                                        transition = Some(Transition {
-                                            id: unique_id("transition"),
-                                            kind: TransitionKind::FadeWhite,
-                                            duration: 0.5,
-                                        });
+                                    for kind in [
+                                        TransitionKind::FadeBlack,
+                                        TransitionKind::FadeWhite,
+                                        TransitionKind::Dissolve,
+                                        TransitionKind::WipeLeft,
+                                        TransitionKind::WipeRight,
+                                        TransitionKind::WipeUp,
+                                        TransitionKind::WipeDown,
+                                        TransitionKind::SlideLeft,
+                                        TransitionKind::SlideRight,
+                                        TransitionKind::SlideUp,
+                                        TransitionKind::SlideDown,
+                                        TransitionKind::CircleOpen,
+                                        TransitionKind::CircleClose,
+                                        TransitionKind::HBlur,
+                                    ] {
+                                        if ui
+                                            .small_button(transition_kind_label(kind))
+                                            .clicked()
+                                        {
+                                            transition = Some(Transition {
+                                                id: unique_id("transition"),
+                                                kind,
+                                                duration: 0.5,
+                                            });
+                                        }
                                     }
                                 });
                                 if let Some(value) = &mut transition {
@@ -1275,6 +1288,25 @@ fn upsert_keyframe(keyframes: &mut Vec<KeyframeTrack>, property: &str, time: f64
                 easing: Easing::Linear,
             }],
         });
+    }
+}
+
+fn transition_kind_label(kind: TransitionKind) -> &'static str {
+    match kind {
+        TransitionKind::FadeBlack => "fade black",
+        TransitionKind::FadeWhite => "fade white",
+        TransitionKind::Dissolve => "dissolve",
+        TransitionKind::WipeLeft => "wipe left",
+        TransitionKind::WipeRight => "wipe right",
+        TransitionKind::WipeUp => "wipe up",
+        TransitionKind::WipeDown => "wipe down",
+        TransitionKind::SlideLeft => "slide left",
+        TransitionKind::SlideRight => "slide right",
+        TransitionKind::SlideUp => "slide up",
+        TransitionKind::SlideDown => "slide down",
+        TransitionKind::CircleOpen => "circle open",
+        TransitionKind::CircleClose => "circle close",
+        TransitionKind::HBlur => "hblur",
     }
 }
 

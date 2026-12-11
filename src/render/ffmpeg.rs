@@ -31,6 +31,12 @@ pub struct ExportReport {
     pub duration_seconds: f64,
 }
 
+struct TimelineSegment {
+    path: PathBuf,
+    duration: f64,
+    transition_out: Option<Transition>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExportConfig {
     pub video_codec: String,
@@ -96,7 +102,7 @@ fn export_inner(
     output: &Path,
     config: &ExportConfig,
 ) -> Result<ExportReport, ExportError> {
-    let mut segment_paths = Vec::new();
+    let mut segments = Vec::new();
     let mut rendered_clips = 0usize;
     let mut gap_segments = 0usize;
     let mut cursor = 0.0;
@@ -106,23 +112,23 @@ fn export_inner(
             let gap_duration = clip.timeline_start - cursor;
             let gap_path = work.join(format!("gap-{gap_segments:04}.ts"));
             render_gap(project, gap_duration, &gap_path, config)?;
-            segment_paths.push(gap_path);
+            segments.push(TimelineSegment {
+                path: gap_path,
+                duration: gap_duration,
+                transition_out: None,
+            });
             gap_segments += 1;
         }
         let segment_path = work.join(format!("clip-{rendered_clips:04}.ts"));
         render_clip(project, clip, &segment_path, config)?;
-        segment_paths.push(segment_path);
+        segments.push(TimelineSegment {
+            path: segment_path,
+            duration: clip.duration,
+            transition_out: clip.transition_out.clone(),
+        });
         rendered_clips += 1;
         cursor = cursor.max(clip.end());
     }
-
-    let concat_path = work.join("concat.txt");
-    let concat = segment_paths
-        .iter()
-        .map(|path| format!("file '{}'", escape_concat_path(path)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    fs::write(&concat_path, concat)?;
 
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent)?;
@@ -137,6 +143,69 @@ fn export_inner(
     } else {
         output.to_path_buf()
     };
+    render_primary_timeline(&segments, work, &base_output, config)?;
+    if needs_composite_pass {
+        apply_composite_pass(
+            project,
+            &base_output,
+            output,
+            &overlay_clips,
+            &text_clips,
+            &audio_clips,
+            config,
+        )?;
+    }
+
+    Ok(ExportReport {
+        output: output.to_path_buf(),
+        rendered_clips,
+        gap_segments,
+        duration_seconds: effective_primary_duration(&segments),
+    })
+}
+
+fn effective_primary_duration(segments: &[TimelineSegment]) -> f64 {
+    segments
+        .iter()
+        .map(|segment| {
+            segment.duration
+                - segment
+                    .transition_out
+                    .as_ref()
+                    .map(|transition| transition.duration)
+                    .unwrap_or(0.0)
+        })
+        .sum()
+}
+
+fn render_primary_timeline(
+    segments: &[TimelineSegment],
+    work: &Path,
+    output: &Path,
+    config: &ExportConfig,
+) -> Result<(), ExportError> {
+    let has_transitions = segments
+        .iter()
+        .any(|segment| segment.transition_out.is_some());
+    if !has_transitions {
+        return render_primary_concat(segments, work, output, config);
+    }
+    render_primary_filter(segments, output, config)
+}
+
+fn render_primary_concat(
+    segments: &[TimelineSegment],
+    work: &Path,
+    output: &Path,
+    config: &ExportConfig,
+) -> Result<(), ExportError> {
+    let concat_path = work.join("concat.txt");
+    let concat = segments
+        .iter()
+        .map(|segment| format!("file '{}'", escape_concat_path(&segment.path)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&concat_path, concat)?;
     run_ffmpeg(
         &[
             "-hide_banner".into(),
@@ -161,28 +230,89 @@ fn export_inner(
             config.audio_bitrate.clone(),
             "-movflags".into(),
             "+faststart".into(),
-            base_output.to_string_lossy().into_owned(),
+            output.to_string_lossy().into_owned(),
         ],
         "primary timeline concatenation",
-    )?;
-    if needs_composite_pass {
-        apply_composite_pass(
-            project,
-            &base_output,
-            output,
-            &overlay_clips,
-            &text_clips,
-            &audio_clips,
-            config,
-        )?;
+    )
+}
+
+fn render_primary_filter(
+    segments: &[TimelineSegment],
+    output: &Path,
+    config: &ExportConfig,
+) -> Result<(), ExportError> {
+    let mut args = vec!["-hide_banner".into(), "-y".into()];
+    for segment in segments {
+        args.extend(["-i".into(), segment.path.to_string_lossy().into_owned()]);
     }
 
-    Ok(ExportReport {
-        output: output.to_path_buf(),
-        rendered_clips,
-        gap_segments,
-        duration_seconds: cursor,
-    })
+    let mut filters = Vec::new();
+    for index in 0..segments.len() {
+        filters.push(format!("[{index}:v]setpts=PTS-STARTPTS[sv{index}]"));
+        filters.push(format!("[{index}:a]asetpts=PTS-STARTPTS[sa{index}]"));
+    }
+    let mut video_label = "sv0".to_string();
+    let mut audio_label = "sa0".to_string();
+    let mut current_duration = segments
+        .first()
+        .map(|segment| segment.duration)
+        .unwrap_or(0.0);
+    for index in 1..segments.len() {
+        let output_video = format!("xv{index}");
+        let output_audio = format!("xa{index}");
+        if let Some(transition) = segments[index - 1].transition_out.as_ref() {
+            let duration = transition.duration.min(current_duration).max(0.01);
+            let offset = (current_duration - duration).max(0.0);
+            filters.push(format!(
+                "[{video_label}][sv{index}]xfade=transition={}:duration={}:offset={}[{output_video}]",
+                xfade_transition_name(transition),
+                format_number(duration),
+                format_number(offset),
+            ));
+            filters.push(format!(
+                "[{audio_label}][sa{index}]acrossfade=d={}:c1=tri:c2=tri[{output_audio}]",
+                format_number(duration),
+            ));
+            current_duration += segments[index].duration - duration;
+        } else {
+            filters.push(format!(
+                "[{video_label}][{audio_label}][sv{index}][sa{index}]concat=n=2:v=1:a=1[{output_video}][{output_audio}]",
+            ));
+            current_duration += segments[index].duration;
+        }
+        video_label = output_video;
+        audio_label = output_audio;
+    }
+    filters.push(format!(
+        "[{}]format={}[vfinal]",
+        video_label, config.pixel_format
+    ));
+    filters.push(format!(
+        "[{}]aformat=sample_rates=48000:channel_layouts=stereo[afinal]",
+        audio_label
+    ));
+    args.extend([
+        "-filter_complex".into(),
+        filters.join(";"),
+        "-map".into(),
+        "[vfinal]".into(),
+        "-map".into(),
+        "[afinal]".into(),
+        "-c:v".into(),
+        config.video_codec.clone(),
+        "-preset".into(),
+        config.preset.clone(),
+        "-crf".into(),
+        config.crf.to_string(),
+        "-c:a".into(),
+        config.audio_codec.clone(),
+        "-b:a".into(),
+        config.audio_bitrate.clone(),
+        "-movflags".into(),
+        "+faststart".into(),
+        output.to_string_lossy().into_owned(),
+    ]);
+    run_ffmpeg(&args, "primary timeline transition composition")
 }
 
 /// Renders one approximately composited RGB frame as a binary PPM image.
@@ -915,23 +1045,22 @@ fn keyframed_time_expression_with_var(
     )
 }
 
-fn transition_in_for<'a>(project: &'a Project, clip: &Clip) -> Option<&'a Transition> {
-    project
-        .tracks
-        .iter()
-        .find(|track| track.clips.iter().any(|candidate| candidate.id == clip.id))
-        .and_then(|track| {
-            track.ordered_clips().into_iter().find_map(|candidate| {
-                let transition = candidate.transition_out.as_ref()?;
-                ((candidate.end() - clip.timeline_start).abs() <= 0.000_001).then_some(transition)
-            })
-        })
-}
-
-fn transition_color(transition: &Transition) -> &'static str {
+fn xfade_transition_name(transition: &Transition) -> &'static str {
     match transition.kind {
-        TransitionKind::FadeBlack => "black",
-        TransitionKind::FadeWhite => "white",
+        TransitionKind::FadeBlack => "fadeblack",
+        TransitionKind::FadeWhite => "fadewhite",
+        TransitionKind::Dissolve => "dissolve",
+        TransitionKind::WipeLeft => "wipeleft",
+        TransitionKind::WipeRight => "wiperight",
+        TransitionKind::WipeUp => "wipeup",
+        TransitionKind::WipeDown => "wipedown",
+        TransitionKind::SlideLeft => "slideleft",
+        TransitionKind::SlideRight => "slideright",
+        TransitionKind::SlideUp => "slideup",
+        TransitionKind::SlideDown => "slidedown",
+        TransitionKind::CircleOpen => "circleopen",
+        TransitionKind::CircleClose => "circleclose",
+        TransitionKind::HBlur => "hblur",
     }
 }
 
@@ -1030,22 +1159,6 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
     ]);
     if (clip.speed - 1.0).abs() > 0.000_001 {
         filters.push(format!("setpts=PTS/{}", format_number(clip.speed)));
-    }
-    if let Some(transition) = transition_in_for(project, clip) {
-        filters.push(format!(
-            "fade=t=in:st=0:d={}:color={}",
-            format_number(transition.duration),
-            transition_color(transition)
-        ));
-    }
-    if let Some(transition) = &clip.transition_out {
-        let start = (clip.duration - transition.duration).max(0.0);
-        filters.push(format!(
-            "fade=t=out:st={}:d={}:color={}",
-            format_number(start),
-            format_number(transition.duration),
-            transition_color(transition)
-        ));
     }
     filters.extend(effect_filters(clip));
     filters.push(format!("format={}", config.pixel_format));

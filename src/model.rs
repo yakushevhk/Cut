@@ -128,6 +128,19 @@ pub struct Transition {
 pub enum TransitionKind {
     FadeBlack,
     FadeWhite,
+    Dissolve,
+    WipeLeft,
+    WipeRight,
+    WipeUp,
+    WipeDown,
+    SlideLeft,
+    SlideRight,
+    SlideUp,
+    SlideDown,
+    CircleOpen,
+    CircleClose,
+    #[serde(rename = "hblur")]
+    HBlur,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
