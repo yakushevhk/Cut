@@ -60,6 +60,7 @@ struct RustcutApp {
     selected_clips: Vec<String>,
     clipboard: Vec<(Clip, String)>,
     effects_clipboard: Vec<Effect>,
+    keyframes_clipboard: Vec<KeyframeTrack>,
     paste_insert_mode: bool,
     auto_proxy: bool,
     status: String,
@@ -120,6 +121,7 @@ impl Default for RustcutApp {
             selected_clips: Vec::new(),
             clipboard: Vec::new(),
             effects_clipboard: Vec::new(),
+            keyframes_clipboard: Vec::new(),
             paste_insert_mode: false,
             auto_proxy: true,
             status: "open a project file or start with out/demo.project.json".into(),
@@ -2933,6 +2935,21 @@ impl eframe::App for RustcutApp {
 
                             ui.separator();
                             ui.label("keyframes");
+                            ui.horizontal(|ui| {
+                                ui.label("keyframes");
+                                if ui.small_button("copy").clicked() {
+                                    self.keyframes_clipboard = clip.keyframes.clone();
+                                    self.status = format!("copied {} keyframe tracks", clip.keyframes.len());
+                                }
+                                if ui.small_button("paste").clicked()
+                                    && !self.keyframes_clipboard.is_empty()
+                                {
+                                    self.execute(Command::SetKeyframes {
+                                        clip_id: selected.clone(),
+                                        keyframes: self.keyframes_clipboard.clone(),
+                                    });
+                                }
+                            });
                             let mut keyframes = clip.keyframes.clone();
                             let original_keyframes = keyframes.clone();
                             let local_playhead =
