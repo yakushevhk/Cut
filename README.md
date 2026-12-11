@@ -30,7 +30,7 @@ Implemented:
 - speed ramps with piecewise source-time integration, transition-handle support, and reverse speed-ramp preprocessing/export
 - composited realtime preview using persistent FFmpeg raw-video streaming, adaptive preview scale, safe guides, RGB histogram scopes, filmstrip thumbnails, waveform lanes, loop playback, JKL shuttle, reverse playback, and cached rodio audio synchronized to transport direction/speed
 - multitrack audio mixing with pan, fades, clip/track/master automation, sidechain ducking, noise gate, deesser, voice enhancement, noise reduction, pitch shift, reverb, bass/treble/compressor/loudness effects, overlay-video audio, reverse playback audio, and audio-only export
-- text titles, captions/SRT import/export, lower thirds, alignment, font selection, border/shadow/background/line spacing, and animated fade/slide/pop presets
+- text titles, captions/SRT import/export plus optional local whisper.cpp auto-caption transcription, lower thirds, alignment, font selection, border/shadow/background/line spacing, and animated fade/slide/pop presets
 - social canvas presets, project settings, generated stickers/shapes, freeze-frame image assets, and marker export
 - FFmpeg export with persistent segment cache/resume, cancellation/progress, ranged export, x264/x265/ProRes/VP9 presets, PCM/AAC/Opus audio, BT.709/BT.2020 metadata, embedded marker chapters, audio-only WAV/MP3/M4A/AAC output, PNG frame sequences, and snapshot export
 - native egui UI with project open/save, keyboard shortcuts/help, media bin, interactive timeline, inspector, mixer, keyframe/effect/mask/transition controls, motion tracking, multicam controls, scopes, preview, and non-blocking export
@@ -42,7 +42,7 @@ Remaining gaps versus a finished commercial editor:
 - motion tracking is a local template tracker rather than a production point/planar/face/object tracker
 - audio is filtergraph/cached-mix based rather than a fully sample-accurate incremental audio engine
 - HDR support is metadata/preset oriented, not complete scene-referred color management or tone mapping
-- no cloud collaboration, template marketplace, AI generation, captions recognition, or account/entitlement system; these are deliberate clean-room non-goals unless implemented as open/user-configured services
+- no cloud collaboration, template marketplace, generative AI, or account/entitlement system; these are deliberate clean-room non-goals unless implemented as open/user-configured services
 - exact CapCut UI, proprietary effect catalog, server interoperability, telemetry, ads, paywalls, and signing/provenance enforcement are not copied
 
 ## Build and test
@@ -88,6 +88,8 @@ cargo run -- snapshot project.json 4.0 frame.png
 cargo run -- bundle project.json project-bundle.tar.gz
 cargo run -- markers-export project.json markers.csv
 ```
+
+Optional auto captions use a locally installed `whisper-cli`/`whisper.cpp` executable. Set `RUSTCUT_WHISPER_MODEL` to a ggml model, optionally `RUSTCUT_WHISPER_BIN` and `RUSTCUT_WHISPER_LANGUAGE`.
 
 The generated `out/demo.project.json` is the current schema example.
 

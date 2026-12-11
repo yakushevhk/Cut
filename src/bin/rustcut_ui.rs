@@ -113,6 +113,7 @@ struct RustcutApp {
     thumbnail_tasks: HashMap<String, Receiver<Result<ColorImage, String>>>,
     proxy_tasks: HashMap<String, Receiver<Result<PathBuf, String>>>,
     motion_track_tasks: HashMap<String, MotionTrackReceiver>,
+    caption_task: Option<Receiver<Result<Vec<Caption>, String>>>,
     motion_pick_enabled: bool,
     motion_center: Option<(f64, f64)>,
     media_info_cache: HashMap<String, MediaInfo>,
@@ -186,6 +187,7 @@ impl Default for RustcutApp {
             thumbnail_tasks: HashMap::new(),
             proxy_tasks: HashMap::new(),
             motion_track_tasks: HashMap::new(),
+            caption_task: None,
             motion_pick_enabled: false,
             motion_center: None,
             media_info_cache: HashMap::new(),
@@ -1474,28 +1476,16 @@ impl RustcutApp {
         }
     }
 
-    fn import_captions(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("SubRip captions", &["srt"])
-            .pick_file()
-        else {
+    fn add_caption_clips(&mut self, captions: Vec<Caption>) {
+        if captions.is_empty() {
+            self.status = "no captions found".into();
             return;
-        };
+        }
         let Some(project) = self.project().cloned() else {
             self.status = "open a project first".into();
             return;
         };
-        let captions = match std::fs::read_to_string(&path) {
-            Ok(contents) => parse_srt(&contents),
-            Err(error) => {
-                self.status = format!("caption import failed: {error}");
-                return;
-            }
-        };
-        if captions.is_empty() {
-            self.status = "no captions found in file".into();
-            return;
-        }
+        let caption_count = captions.len();
         let mut commands = Vec::new();
         let track_id = if let Some(track) = project
             .tracks
@@ -1563,7 +1553,42 @@ impl RustcutApp {
             });
         }
         self.execute(Command::Batch { commands });
-        self.status = format!("imported {} captions", captions.len());
+        self.status = format!("imported {caption_count} captions");
+    }
+
+    fn start_auto_captions(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        if self.caption_task.is_some() {
+            self.status = "auto captions already running".into();
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = transcribe_project_captions(&project);
+            let _ = sender.send(result);
+        });
+        self.caption_task = Some(receiver);
+        self.status = "auto captions transcribing project audio...".into();
+    }
+
+    fn import_captions(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("SubRip captions", &["srt"])
+            .pick_file()
+        else {
+            return;
+        };
+        let captions = match std::fs::read_to_string(&path) {
+            Ok(contents) => parse_srt(&contents),
+            Err(error) => {
+                self.status = format!("caption import failed: {error}");
+                return;
+            }
+        };
+        self.add_caption_clips(captions);
     }
 
     fn add_text_clip(&mut self) {
@@ -2532,6 +2557,28 @@ impl eframe::App for RustcutApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
 
+        let mut caption_finished = None;
+        let mut caption_disconnected = false;
+        if let Some(receiver) = &self.caption_task {
+            match receiver.try_recv() {
+                Ok(result) => caption_finished = Some(result),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => caption_disconnected = true,
+            }
+        }
+        if caption_finished.is_some() || caption_disconnected {
+            self.caption_task = None;
+        }
+        if let Some(result) = caption_finished {
+            match result {
+                Ok(captions) => self.add_caption_clips(captions),
+                Err(error) => self.status = format!("auto captions failed: {error}"),
+            }
+        }
+        if self.caption_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
+
         let mut waveform_finished = Vec::new();
         let mut waveform_disconnected = Vec::new();
         for (path, receiver) in &self.waveform_tasks {
@@ -3183,6 +3230,14 @@ impl eframe::App for RustcutApp {
                 ui.horizontal(|ui| {
                     if ui.small_button("import captions").clicked() {
                         self.import_captions();
+                    }
+                    let auto_label = if self.caption_task.is_some() {
+                        "transcribing..."
+                    } else {
+                        "auto captions"
+                    };
+                    if ui.small_button(auto_label).clicked() {
+                        self.start_auto_captions();
                     }
                     if ui.small_button("export captions").clicked() {
                         self.export_captions();
@@ -5610,6 +5665,78 @@ fn draw_vectorscope(ui: &mut egui::Ui, image: &ColorImage) {
                 );
             }
         }
+    }
+}
+
+fn transcribe_project_captions(project: &Project) -> Result<Vec<Caption>, String> {
+    let cache_dir = cache_directory("captions");
+    let audio = render_audio_mix(project, &cache_dir).map_err(|error| error.to_string())?;
+    let executable = std::env::var("RUSTCUT_WHISPER_BIN")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            ["whisper-cli", "whisper.cpp", "whisper"]
+                .into_iter()
+                .find(|candidate| {
+                    ProcessCommand::new("which")
+                        .arg(candidate)
+                        .output()
+                        .is_ok_and(|output| output.status.success())
+                })
+                .map(str::to_owned)
+        })
+        .ok_or_else(|| {
+            "whisper.cpp executable not found; install whisper-cli or set RUSTCUT_WHISPER_BIN"
+                .to_string()
+        })?;
+    let model = std::env::var("RUSTCUT_WHISPER_MODEL")
+        .ok()
+        .filter(|value| Path::new(value).exists())
+        .or_else(|| {
+            let home = std::env::var_os("HOME").map(PathBuf::from)?;
+            [
+                home.join(".cache/whisper/ggml-base.en.bin"),
+                home.join(".cache/whisper/ggml-base.bin"),
+                home.join("models/ggml-base.en.bin"),
+                home.join("models/ggml-base.bin"),
+            ]
+            .into_iter()
+            .find(|path| path.exists())
+            .map(|path| path.to_string_lossy().into_owned())
+        })
+        .ok_or_else(|| {
+            "whisper model not found; set RUSTCUT_WHISPER_MODEL to a ggml model".to_string()
+        })?;
+    let output_base = cache_dir.join(format!("transcript-{}", std::process::id()));
+    let srt_path = output_base.with_extension("srt");
+    let _ = std::fs::remove_file(&srt_path);
+    let mut command = ProcessCommand::new(executable);
+    command
+        .arg("-m")
+        .arg(model)
+        .arg("-f")
+        .arg(audio)
+        .arg("-osrt")
+        .arg("-of")
+        .arg(&output_base);
+    if let Ok(language) = std::env::var("RUSTCUT_WHISPER_LANGUAGE") {
+        if !language.trim().is_empty() {
+            command.arg("-l").arg(language);
+        }
+    }
+    let output = command
+        .output()
+        .map_err(|error| format!("whisper execution failed: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    let contents = std::fs::read_to_string(&srt_path)
+        .map_err(|error| format!("whisper did not write captions: {error}"))?;
+    let captions = parse_srt(&contents);
+    if captions.is_empty() {
+        Err("whisper produced no captions".into())
+    } else {
+        Ok(captions)
     }
 }
 
