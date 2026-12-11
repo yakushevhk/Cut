@@ -3195,6 +3195,7 @@ fn draw_timeline(
             if let Some(command) = draw_clip(
                 &painter,
                 ui,
+                project,
                 &track.id,
                 clip,
                 x_for_time,
@@ -3228,6 +3229,7 @@ fn draw_timeline(
 fn draw_clip(
     painter: &egui::Painter,
     ui: &mut egui::Ui,
+    project: &Project,
     track_id: &str,
     clip: &Clip,
     x_for_time: impl Fn(f64) -> f32,
@@ -3441,6 +3443,25 @@ fn draw_clip(
                 .round()
                 .clamp(0.0, track_ids.len().saturating_sub(1) as f32)
                 as usize;
+            if target_index == current_index as usize
+                && selected_clips.len() > 1
+                && selected_clips.iter().any(|id| id == &clip.id)
+            {
+                let delta = new_start - clip.timeline_start;
+                let mut commands = Vec::new();
+                for selected_id in selected_clips.iter() {
+                    if let Some((selected_track, selected)) = project.find_clip(selected_id) {
+                        commands.push(Command::MoveClip {
+                            clip_id: selected_id.clone(),
+                            target_track_id: selected_track.id.clone(),
+                            new_start: (selected.timeline_start + delta).max(0.0),
+                        });
+                    }
+                }
+                if !commands.is_empty() {
+                    return Some(Command::Batch { commands });
+                }
+            }
             return Some(Command::MoveClip {
                 clip_id: clip.id.clone(),
                 target_track_id: track_ids[target_index].clone(),
