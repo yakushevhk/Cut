@@ -69,6 +69,7 @@ struct RustcutApp {
     export_progress: Option<Arc<ExportProgress>>,
     import_path: String,
     playing: bool,
+    loop_playback: bool,
     preview_task: Option<Receiver<(f64, Option<ColorImage>)>>,
     preview_stream: Option<PreviewStream>,
     preview_stream_buffer: BTreeMap<u64, ColorImage>,
@@ -117,6 +118,7 @@ impl Default for RustcutApp {
             export_progress: None,
             import_path: String::new(),
             playing: false,
+            loop_playback: false,
             preview_task: None,
             preview_stream: None,
             preview_stream_buffer: BTreeMap::new(),
@@ -1221,10 +1223,16 @@ impl eframe::App for RustcutApp {
             self.playhead += dt;
             if let Some(project) = self.project() {
                 if self.playhead >= project.duration() {
-                    self.playhead = project.duration();
-                    self.playing = false;
-                    self.audio_playback = None;
-                    self.pending_play = false;
+                    if self.loop_playback && project.duration() > 0.0 {
+                        self.playhead = 0.0;
+                        self.preview_time = -1.0;
+                        self.restart_audio_at_playhead();
+                    } else {
+                        self.playhead = project.duration();
+                        self.playing = false;
+                        self.audio_playback = None;
+                        self.pending_play = false;
+                    }
                 }
             }
             ctx.request_repaint();
@@ -2639,6 +2647,7 @@ impl eframe::App for RustcutApp {
                                 .logarithmic(true),
                         );
                         ui.checkbox(&mut self.snapping_enabled, "snap");
+                        ui.checkbox(&mut self.loop_playback, "loop");
                         if ui.small_button("fit").clicked() {
                             self.timeline_zoom = 1.0;
                             self.timeline_view_start = 0.0;
