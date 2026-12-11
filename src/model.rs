@@ -278,6 +278,10 @@ pub struct Crop {
     pub bottom: f64,
 }
 
+fn default_clip_enabled() -> bool {
+    true
+}
+
 impl Default for Crop {
     fn default() -> Self {
         Self {
@@ -293,6 +297,8 @@ impl Default for Crop {
 pub struct Clip {
     pub id: String,
     pub name: String,
+    #[serde(default = "default_clip_enabled")]
+    pub enabled: bool,
     #[serde(default)]
     pub color: Option<String>,
     pub asset: AssetRef,

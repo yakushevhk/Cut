@@ -1189,6 +1189,7 @@ impl RustcutApp {
                 clip: Clip {
                     id: id.clone(),
                     name: format!("Caption {}", index + 1),
+                    enabled: true,
                     color: Some("yellow".into()),
                     asset: AssetRef {
                         path: String::new(),
@@ -1263,6 +1264,7 @@ impl RustcutApp {
         let clip = Clip {
             id: id.clone(),
             name: "New text".into(),
+            enabled: true,
             color: None,
             asset: AssetRef {
                 path: String::new(),
@@ -1358,6 +1360,7 @@ impl RustcutApp {
         let clip = Clip {
             id: id.clone(),
             name: format!("{shape} sticker"),
+            enabled: true,
             color: None,
             asset: AssetRef {
                 path: asset_path.to_string_lossy().into_owned(),
@@ -1429,6 +1432,7 @@ impl RustcutApp {
         let clip = Clip {
             id: id.clone(),
             name: "Adjustment".into(),
+            enabled: true,
             color: None,
             asset: AssetRef {
                 path: String::new(),
@@ -1563,6 +1567,7 @@ impl RustcutApp {
                 .and_then(|value| value.to_str())
                 .unwrap_or("imported media")
                 .into(),
+            enabled: true,
             color: None,
             asset: AssetRef {
                 path,
@@ -2896,6 +2901,13 @@ impl eframe::App for RustcutApp {
                                     }
                                 }
                             });
+                            let mut enabled = clip.enabled;
+                            if ui.checkbox(&mut enabled, "enabled").changed() {
+                                self.execute(Command::SetClipEnabled {
+                                    clip_id: selected.clone(),
+                                    enabled,
+                                });
+                            }
                             let mut opacity = clip.opacity;
                             if ui
                                 .add(egui::Slider::new(&mut opacity, 0.0..=1.0).text("opacity"))
@@ -4692,7 +4704,9 @@ fn draw_clip(
     }
     let selected = selected_clip.as_deref() == Some(clip.id.as_str())
         || selected_clips.iter().any(|id| id == &clip.id);
-    let fill = if selected {
+    let fill = if !clip.enabled {
+        Color32::from_rgb(55, 58, 64)
+    } else if selected {
         Color32::from_rgb(70, 130, 210)
     } else {
         clip_color(clip.color.as_deref())

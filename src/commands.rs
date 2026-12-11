@@ -129,6 +129,10 @@ pub enum Command {
         clip_id: String,
         volume: f64,
     },
+    SetClipEnabled {
+        clip_id: String,
+        enabled: bool,
+    },
     SetPan {
         clip_id: String,
         pan: f64,
@@ -844,6 +848,7 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             track.clips.push(Clip {
                 id: freeze_id,
                 name: format!("{} freeze", original.name),
+                enabled: original.enabled,
                 color: original.color.clone(),
                 asset: crate::model::AssetRef {
                     path: image_path,
@@ -891,6 +896,9 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetReverse { clip_id, reverse } => {
             mutate_clip(project, &clip_id, |clip| clip.reverse = reverse)?;
+        }
+        Command::SetClipEnabled { clip_id, enabled } => {
+            mutate_clip(project, &clip_id, |clip| clip.enabled = enabled)?;
         }
         Command::SetVolume { clip_id, volume } => {
             if !volume.is_finite() || !(0.0..=10.0).contains(&volume) {

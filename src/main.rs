@@ -336,6 +336,7 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
             .and_then(|value| value.to_str())
             .unwrap_or("imported clip")
             .into(),
+        enabled: true,
         color: None,
         asset: AssetRef {
             path: path.to_string_lossy().into_owned(),
@@ -542,6 +543,7 @@ fn make_clip(
     Clip {
         id: id.into(),
         name: name.into(),
+        enabled: true,
         color: None,
         asset: AssetRef {
             path: source.to_string_lossy().into_owned(),

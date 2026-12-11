@@ -8,6 +8,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
     Clip {
         id: id.into(),
         name: id.into(),
+        enabled: true,
         color: None,
         asset: AssetRef {
             path: "input.mp4".into(),

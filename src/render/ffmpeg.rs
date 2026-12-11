@@ -165,7 +165,12 @@ fn export_project_with_depth(
     let track = project
         .primary_video_track()
         .ok_or(ExportError::NoVideoTrack)?;
-    let mut clips: Vec<Clip> = track.ordered_clips().into_iter().cloned().collect();
+    let mut clips: Vec<Clip> = track
+        .ordered_clips()
+        .into_iter()
+        .filter(|clip| clip.enabled)
+        .cloned()
+        .collect();
     clips.sort_by(|a, b| a.timeline_start.partial_cmp(&b.timeline_start).unwrap());
 
     let unique = std::time::SystemTime::now()
@@ -1063,7 +1068,7 @@ pub fn render_preview_ppm(
         track
             .clips
             .iter()
-            .find(|clip| clip.timeline_start <= time && time < clip.end())
+            .find(|clip| clip.enabled && clip.timeline_start <= time && time < clip.end())
             .cloned()
     });
     let active_overlays: Vec<Clip> = collect_overlay_clips(project)
@@ -1396,26 +1401,37 @@ fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
         }
         match track.kind {
             crate::model::TrackKind::Video | crate::model::TrackKind::Sticker => {
-                layers.extend(track.ordered_clips().into_iter().map(|clip| VisualLayer {
-                    clip,
-                    kind: VisualLayerKind::Media,
-                }));
+                layers.extend(
+                    track
+                        .ordered_clips()
+                        .into_iter()
+                        .filter(|clip| clip.enabled)
+                        .map(|clip| VisualLayer {
+                            clip,
+                            kind: VisualLayerKind::Media,
+                        }),
+                );
             }
             crate::model::TrackKind::Text => {
                 layers.extend(track.ordered_clips().into_iter().filter_map(|clip| {
-                    (clip.asset.media_type == crate::model::AssetType::Text).then_some(
-                        VisualLayer {
+                    (clip.enabled && clip.asset.media_type == crate::model::AssetType::Text)
+                        .then_some(VisualLayer {
                             clip,
                             kind: VisualLayerKind::Text,
-                        },
-                    )
+                        })
                 }));
             }
             crate::model::TrackKind::Adjustment => {
-                layers.extend(track.ordered_clips().into_iter().map(|clip| VisualLayer {
-                    clip,
-                    kind: VisualLayerKind::Adjustment,
-                }));
+                layers.extend(
+                    track
+                        .ordered_clips()
+                        .into_iter()
+                        .filter(|clip| clip.enabled)
+                        .map(|clip| VisualLayer {
+                            clip,
+                            kind: VisualLayerKind::Adjustment,
+                        }),
+                );
             }
             _ => {}
         }
@@ -1436,7 +1452,13 @@ fn collect_overlay_clips(project: &Project) -> Vec<Clip> {
         ) {
             continue;
         }
-        clips.extend(track.ordered_clips().into_iter().cloned());
+        clips.extend(
+            track
+                .ordered_clips()
+                .into_iter()
+                .filter(|clip| clip.enabled)
+                .cloned(),
+        );
     }
     clips
 }
@@ -1451,7 +1473,9 @@ fn collect_text_clips(project: &Project) -> Vec<Clip> {
             track
                 .ordered_clips()
                 .into_iter()
-                .filter(|clip| clip.asset.media_type == crate::model::AssetType::Text)
+                .filter(|clip| {
+                    clip.enabled && clip.asset.media_type == crate::model::AssetType::Text
+                })
                 .cloned(),
         );
     }
@@ -1474,8 +1498,9 @@ fn collect_audio_clips(project: &Project) -> Vec<Clip> {
                 .ordered_clips()
                 .into_iter()
                 .filter(|clip| {
-                    clip.asset.media_type == crate::model::AssetType::Audio
-                        || clip.asset.media_type == crate::model::AssetType::Video
+                    clip.enabled
+                        && (clip.asset.media_type == crate::model::AssetType::Audio
+                            || clip.asset.media_type == crate::model::AssetType::Video)
                 })
                 .cloned(),
         );
