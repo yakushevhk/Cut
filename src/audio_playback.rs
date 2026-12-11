@@ -37,6 +37,10 @@ impl AudioPlayback {
         })
     }
 
+    pub fn set_speed(&self, speed: f32) {
+        self.sink.set_speed(speed.max(0.1));
+    }
+
     pub fn stop(&self) {
         self.sink.stop();
     }

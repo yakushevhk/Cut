@@ -1658,6 +1658,7 @@ impl RustcutApp {
     fn start_audio_file(&mut self, path: PathBuf) {
         match AudioPlayback::start(path, self.playhead) {
             Ok(playback) => {
+                playback.set_speed(self.playback_rate.max(0.1) as f32);
                 self.audio_playback = Some(playback);
                 self.status = "playing with mixed project audio".into();
             }
@@ -1665,6 +1666,12 @@ impl RustcutApp {
                 self.audio_playback = None;
                 self.status = format!("audio unavailable; video-only playback: {error}");
             }
+        }
+    }
+
+    fn sync_audio_playback_rate(&mut self) {
+        if let Some(playback) = &self.audio_playback {
+            playback.set_speed(self.playback_rate.max(0.1) as f32);
         }
     }
 
@@ -2091,6 +2098,7 @@ impl eframe::App for RustcutApp {
                 } else {
                     self.playback_rate = (self.playback_rate * 2.0).min(8.0);
                 }
+                self.sync_audio_playback_rate();
             }
             if ctx.input(|input| input.key_pressed(egui::Key::J)) {
                 if self.playing && self.playback_rate < 0.0 {
