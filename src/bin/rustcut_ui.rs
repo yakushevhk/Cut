@@ -137,6 +137,48 @@ impl RustcutApp {
         }
     }
 
+    fn save_project(&mut self) {
+        if let Some(project) = self.project() {
+            match project.save_json(&self.project_path) {
+                Ok(()) => self.status = "project saved".into(),
+                Err(error) => self.status = format!("save failed: {error}"),
+            }
+        }
+    }
+
+    fn start_export(&mut self) {
+        if self.export_task.is_some() {
+            return;
+        }
+        if let Some(project) = self.project().cloned() {
+            let output = self.export_path.clone();
+            let (sender, receiver) = mpsc::channel();
+            std::thread::spawn(move || {
+                let result = export_project(&project, &output).map_err(|error| error.to_string());
+                let _ = sender.send(result);
+            });
+            self.export_task = Some(receiver);
+            self.status = "exporting in background...".into();
+        }
+    }
+
+    fn split_selected_at_playhead(&mut self) {
+        if let Some(selected) = self.selected_clip.clone() {
+            self.execute(Command::SplitClip {
+                clip_id: selected.clone(),
+                at: self.playhead,
+                left_id: format!("{selected}-left"),
+                right_id: format!("{selected}-right"),
+            });
+        }
+    }
+
+    fn delete_selected(&mut self) {
+        if let Some(selected) = self.selected_clip.take() {
+            self.execute(Command::RemoveClip { clip_id: selected });
+        }
+    }
+
     fn add_empty_track(&mut self, kind: TrackKind) {
         let Some(project) = self.project().cloned() else {
             self.status = "open a project first".into();
@@ -604,19 +646,72 @@ impl eframe::App for RustcutApp {
             }
             ctx.request_repaint();
         }
-        let undo = ctx.input(|input| input.key_pressed(egui::Key::Z) && input.modifiers.ctrl);
-        let redo = ctx.input(|input| input.key_pressed(egui::Key::Y) && input.modifiers.ctrl);
-        if undo {
-            if let Some(engine) = &mut self.engine {
-                if !engine.undo() {
-                    self.status = "nothing to undo".into();
+        if !ctx.wants_keyboard_input() {
+            let undo = ctx.input(|input| {
+                input.key_pressed(egui::Key::Z) && input.modifiers.ctrl && !input.modifiers.shift
+            });
+            let redo = ctx.input(|input| {
+                (input.key_pressed(egui::Key::Y) && input.modifiers.ctrl)
+                    || (input.key_pressed(egui::Key::Z)
+                        && input.modifiers.ctrl
+                        && input.modifiers.shift)
+            });
+            if undo {
+                if let Some(engine) = &mut self.engine {
+                    if !engine.undo() {
+                        self.status = "nothing to undo".into();
+                    }
                 }
             }
-        }
-        if redo {
-            if let Some(engine) = &mut self.engine {
-                if !engine.redo() {
-                    self.status = "nothing to redo".into();
+            if redo {
+                if let Some(engine) = &mut self.engine {
+                    if !engine.redo() {
+                        self.status = "nothing to redo".into();
+                    }
+                }
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::S) && input.modifiers.ctrl) {
+                self.save_project();
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::E) && input.modifiers.ctrl) {
+                self.start_export();
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::B) && input.modifiers.ctrl) {
+                self.split_selected_at_playhead();
+            }
+            if ctx.input(|input| {
+                input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace)
+            }) {
+                self.delete_selected();
+            }
+            let frame_step = self
+                .project()
+                .map(|project| 1.0 / project.frame_rate.max(1.0))
+                .unwrap_or(1.0 / 30.0);
+            if ctx.input(|input| input.key_pressed(egui::Key::ArrowLeft)) {
+                let multiplier = if ctx.input(|input| input.modifiers.shift) {
+                    10.0
+                } else {
+                    1.0
+                };
+                self.playhead = (self.playhead - frame_step * multiplier).max(0.0);
+                if self.playing {
+                    self.restart_audio_at_playhead();
+                }
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::ArrowRight)) {
+                let multiplier = if ctx.input(|input| input.modifiers.shift) {
+                    10.0
+                } else {
+                    1.0
+                };
+                let duration = self
+                    .project()
+                    .map(|project| project.duration())
+                    .unwrap_or(0.0);
+                self.playhead = (self.playhead + frame_step * multiplier).min(duration);
+                if self.playing {
+                    self.restart_audio_at_playhead();
                 }
             }
         }
@@ -648,12 +743,7 @@ impl eframe::App for RustcutApp {
                     self.open_project(path);
                 }
                 if ui.button("Save").clicked() {
-                    if let Some(project) = self.project() {
-                        match project.save_json(&self.project_path) {
-                            Ok(()) => self.status = "project saved".into(),
-                            Err(error) => self.status = format!("save failed: {error}"),
-                        }
-                    }
+                    self.save_project();
                 }
                 if ui.button("Undo").clicked() {
                     if let Some(engine) = &mut self.engine {
@@ -681,17 +771,7 @@ impl eframe::App for RustcutApp {
                     }),
                 );
                 if export_button.clicked() {
-                    if let Some(project) = self.project().cloned() {
-                        let output = self.export_path.clone();
-                        let (sender, receiver) = mpsc::channel();
-                        std::thread::spawn(move || {
-                            let result = export_project(&project, &output)
-                                .map_err(|error| error.to_string());
-                            let _ = sender.send(result);
-                        });
-                        self.export_task = Some(receiver);
-                        self.status = "exporting in background...".into();
-                    }
+                    self.start_export();
                 }
             });
             ui.horizontal(|ui| {
@@ -1467,14 +1547,7 @@ impl eframe::App for RustcutApp {
                             self.timeline_view_start = 0.0;
                         }
                         if ui.button("Split selected").clicked() {
-                            if let Some(selected) = self.selected_clip.clone() {
-                                self.execute(Command::SplitClip {
-                                    clip_id: selected.clone(),
-                                    at: self.playhead,
-                                    left_id: format!("{selected}-left"),
-                                    right_id: format!("{selected}-right"),
-                                });
-                            }
+                            self.split_selected_at_playhead();
                         }
                     });
                     for clip in project.tracks.iter().flat_map(|track| track.clips.iter()) {
