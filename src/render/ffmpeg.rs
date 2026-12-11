@@ -1782,6 +1782,26 @@ fn audio_filter_chain(clip: &Clip) -> String {
             format_number(right)
         ));
     }
+    for effect in clip.effects.iter().filter(|effect| effect.enabled) {
+        match effect.kind {
+            EffectKind::FadeIn => {
+                let duration =
+                    number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
+                filters.push(format!("afade=t=in:st=0:d={}", format_number(duration)));
+            }
+            EffectKind::FadeOut => {
+                let duration =
+                    number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
+                let start = (clip.duration - duration).max(0.0);
+                filters.push(format!(
+                    "afade=t=out:st={}:d={}",
+                    format_number(start),
+                    format_number(duration)
+                ));
+            }
+            _ => {}
+        }
+    }
     filters.join(",")
 }
 

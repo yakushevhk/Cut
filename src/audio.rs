@@ -1,6 +1,6 @@
 use crate::animation::ffmpeg_keyframed_expression;
 use crate::media::probe_media;
-use crate::model::{AssetType, Clip, Project, TrackKind};
+use crate::model::{AssetType, Clip, EffectKind, Project, TrackKind};
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -128,6 +128,26 @@ pub fn render_audio_mix(
                     format_number(right)
                 ));
             }
+            for effect in clip.effects.iter().filter(|effect| effect.enabled) {
+                match effect.kind {
+                    EffectKind::FadeIn => {
+                        let duration = number_param(&effect.params, "duration", 0.5)
+                            .clamp(0.01, clip.duration);
+                        filters.push(format!("afade=t=in:st=0:d={}", format_number(duration)));
+                    }
+                    EffectKind::FadeOut => {
+                        let duration = number_param(&effect.params, "duration", 0.5)
+                            .clamp(0.01, clip.duration);
+                        let start = (clip.duration - duration).max(0.0);
+                        filters.push(format!(
+                            "afade=t=out:st={}:d={}",
+                            format_number(start),
+                            format_number(duration)
+                        ));
+                    }
+                    _ => {}
+                }
+            }
             let delay_ms = (clip.timeline_start * 1000.0).round().max(0.0) as u64;
             filters.push(format!("adelay={delay_ms}|{delay_ms}"));
             parts.push(format!("[{input_index}:a]{}[{label}]", filters.join(",")));
@@ -182,6 +202,13 @@ fn audible_clips(project: &Project) -> Vec<Clip> {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     clips
+}
+
+fn number_param(params: &serde_json::Value, key: &str, default: f64) -> f64 {
+    params
+        .get(key)
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(default)
 }
 
 fn format_time(value: f64) -> String {
