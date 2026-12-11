@@ -232,6 +232,35 @@ fn source_over(src: [u8; 4], dst: [u8; 4], opacity: f64, blend_mode: BlendMode) 
                     255.0 - 2.0 * (255.0 - sc) * (255.0 - dc) / 255.0
                 }
             }
+            BlendMode::Darken => sc.min(dc),
+            BlendMode::Lighten => sc.max(dc),
+            BlendMode::Difference => (sc - dc).abs(),
+            BlendMode::Exclusion => sc + dc - 2.0 * sc * dc / 255.0,
+            BlendMode::HardLight => {
+                if sc <= 127.5 {
+                    2.0 * sc * dc / 255.0
+                } else {
+                    255.0 - 2.0 * (255.0 - sc) * (255.0 - dc) / 255.0
+                }
+            }
+            BlendMode::SoftLight => {
+                (1.0 - 2.0 * sc / 255.0) * dc * dc / 255.0 + 2.0 * sc * dc / 255.0
+            }
+            BlendMode::Burn => {
+                if sc <= 0.5 {
+                    0.0
+                } else {
+                    (255.0 - (255.0 - dc) * 255.0 / sc).max(0.0)
+                }
+            }
+            BlendMode::Dodge => {
+                if sc >= 254.5 {
+                    255.0
+                } else {
+                    (dc * 255.0 / (255.0 - sc)).min(255.0)
+                }
+            }
+            BlendMode::Subtract => (dc - sc).max(0.0),
         };
         let value = (blended_channel * src_alpha + dc * dst_alpha * (1.0 - src_alpha)) / out_alpha;
         out[channel] = value.round().clamp(0.0, 255.0) as u8;

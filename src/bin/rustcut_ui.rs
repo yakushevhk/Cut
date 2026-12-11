@@ -1370,6 +1370,15 @@ impl eframe::App for RustcutApp {
                                         BlendMode::Multiply,
                                         BlendMode::Screen,
                                         BlendMode::Overlay,
+                                        BlendMode::Darken,
+                                        BlendMode::Lighten,
+                                        BlendMode::Difference,
+                                        BlendMode::Exclusion,
+                                        BlendMode::HardLight,
+                                        BlendMode::SoftLight,
+                                        BlendMode::Burn,
+                                        BlendMode::Dodge,
+                                        BlendMode::Subtract,
                                     ] {
                                         ui.selectable_value(
                                             &mut blend_mode,
@@ -2615,6 +2624,15 @@ fn blend_mode_label(mode: BlendMode) -> &'static str {
         BlendMode::Multiply => "multiply",
         BlendMode::Screen => "screen",
         BlendMode::Overlay => "overlay",
+        BlendMode::Darken => "darken",
+        BlendMode::Lighten => "lighten",
+        BlendMode::Difference => "difference",
+        BlendMode::Exclusion => "exclusion",
+        BlendMode::HardLight => "hard light",
+        BlendMode::SoftLight => "soft light",
+        BlendMode::Burn => "burn",
+        BlendMode::Dodge => "dodge",
+        BlendMode::Subtract => "subtract",
     }
 }
 

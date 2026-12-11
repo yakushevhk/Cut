@@ -164,6 +164,15 @@ pub enum BlendMode {
     Multiply,
     Screen,
     Overlay,
+    Darken,
+    Lighten,
+    Difference,
+    Exclusion,
+    HardLight,
+    SoftLight,
+    Burn,
+    Dodge,
+    Subtract,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]

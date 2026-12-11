@@ -1795,6 +1795,15 @@ fn ffmpeg_blend_mode(mode: BlendMode) -> &'static str {
         BlendMode::Multiply => "multiply",
         BlendMode::Screen => "screen",
         BlendMode::Overlay => "overlay",
+        BlendMode::Darken => "darken",
+        BlendMode::Lighten => "lighten",
+        BlendMode::Difference => "difference",
+        BlendMode::Exclusion => "exclusion",
+        BlendMode::HardLight => "hardlight",
+        BlendMode::SoftLight => "softlight",
+        BlendMode::Burn => "burn",
+        BlendMode::Dodge => "dodge",
+        BlendMode::Subtract => "subtract",
     }
 }
 
