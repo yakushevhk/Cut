@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
 use rustcut::commands::{Command, CommandEngine};
-use rustcut::model::{Clip, Project};
+use rustcut::model::{AssetType, Clip, Project};
 use rustcut::render::{ExportReport, export_project};
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
@@ -223,6 +223,44 @@ impl eframe::App for RustcutApp {
                                     clip_id: selected.clone(),
                                     volume,
                                 });
+                            }
+                            if clip.asset.media_type == AssetType::Text {
+                                ui.separator();
+                                ui.label("text");
+                                let mut text = clip
+                                    .text_content
+                                    .clone()
+                                    .unwrap_or_else(|| clip.asset.path.clone());
+                                if ui.text_edit_singleline(&mut text).changed() {
+                                    self.execute(Command::SetTextContent {
+                                        clip_id: selected.clone(),
+                                        text,
+                                    });
+                                }
+                                let mut style = clip.text_style.clone().unwrap_or_default();
+                                let original_style = style.clone();
+                                ui.add(
+                                    egui::Slider::new(&mut style.font_size, 8.0..=240.0)
+                                        .text("font size"),
+                                );
+                                ui.add(
+                                    egui::Slider::new(&mut style.border_width, 0.0..=20.0)
+                                        .text("border"),
+                                );
+                                ui.horizontal(|ui| {
+                                    ui.label("color");
+                                    ui.text_edit_singleline(&mut style.color);
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("border color");
+                                    ui.text_edit_singleline(&mut style.border_color);
+                                });
+                                if style != original_style {
+                                    self.execute(Command::SetTextStyle {
+                                        clip_id: selected.clone(),
+                                        style,
+                                    });
+                                }
                             }
                             ui.horizontal(|ui| {
                                 if ui.button("Split at playhead").clicked() {

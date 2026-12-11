@@ -25,10 +25,10 @@ Implemented:
   - normalizes canvas, fps, pixel format, audio rate/channels
   - applies clip speed, volume, brightness/contrast/saturation/blur/sharpen/fades
   - renders simple video/image overlays with position/scale/opacity
-  - renders basic timed text overlays
+  - renders timed text overlays with editable content/font size/color/border/line spacing
   - mixes additional audio clips with delay/volume/tempo normalization
 - CLI demo that generates source media and exports a real MP4
-- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders, split/ripple-delete, undo/redo, source-frame preview, and non-blocking background export trigger
+- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/text styling, split/ripple-delete, undo/redo, source-frame preview, and non-blocking background export trigger
 
 Not implemented yet:
 

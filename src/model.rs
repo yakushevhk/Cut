@@ -83,10 +83,37 @@ pub enum TrackKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TextStyle {
+    pub font_file: Option<String>,
+    pub font_size: f64,
+    pub color: String,
+    pub border_color: String,
+    pub border_width: f64,
+    pub line_spacing: f64,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            font_file: None,
+            font_size: 48.0,
+            color: "white".into(),
+            border_color: "black".into(),
+            border_width: 2.0,
+            line_spacing: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Clip {
     pub id: String,
     pub name: String,
     pub asset: AssetRef,
+    #[serde(default)]
+    pub text_content: Option<String>,
+    #[serde(default)]
+    pub text_style: Option<TextStyle>,
     pub timeline_start: Seconds,
     pub duration: Seconds,
     pub source_in: Seconds,
@@ -226,7 +253,7 @@ impl Project {
         frame_rate: f64,
     ) -> Self {
         Self {
-            schema_version: 1,
+            schema_version: 2,
             id: id.into(),
             name: name.into(),
             canvas: Canvas {
@@ -363,8 +390,21 @@ fn validate_clip(clip: &Clip) -> Result<(), ValidationError> {
     if transform_numbers.iter().any(|value| !value.is_finite()) {
         return Err(invalid("transform values must be finite"));
     }
-    if clip.asset.path.trim().is_empty() {
-        return Err(invalid("asset path must not be empty"));
+    if let Some(style) = &clip.text_style {
+        if !style.font_size.is_finite() || style.font_size <= 0.0 {
+            return Err(invalid("text font_size must be finite and positive"));
+        }
+        if !style.border_width.is_finite() || style.border_width < 0.0 {
+            return Err(invalid("text border_width must be finite and non-negative"));
+        }
+        if !style.line_spacing.is_finite() {
+            return Err(invalid("text line_spacing must be finite"));
+        }
+    }
+    if clip.asset.path.trim().is_empty()
+        && clip.text_content.as_deref().unwrap_or("").trim().is_empty()
+    {
+        return Err(invalid("asset path or text content must not be empty"));
     }
     Ok(())
 }

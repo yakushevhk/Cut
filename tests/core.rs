@@ -9,6 +9,8 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
             path: "input.mp4".into(),
             media_type: AssetType::Video,
         },
+        text_content: None,
+        text_style: None,
         timeline_start: start,
         duration,
         source_in: 0.0,

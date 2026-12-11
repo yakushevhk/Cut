@@ -1,6 +1,7 @@
-use crate::model::{Clip, Project, ValidationError};
+use crate::model::{Clip, Project, TextStyle, ValidationError};
 use thiserror::Error;
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum Command {
     AddClip {
@@ -40,6 +41,14 @@ pub enum Command {
     SetVolume {
         clip_id: String,
         volume: f64,
+    },
+    SetTextContent {
+        clip_id: String,
+        text: String,
+    },
+    SetTextStyle {
+        clip_id: String,
+        style: TextStyle,
     },
 }
 
@@ -283,6 +292,16 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 ));
             }
             mutate_clip(project, &clip_id, |clip| clip.volume = volume)?;
+        }
+        Command::SetTextContent { clip_id, text } => {
+            mutate_clip(project, &clip_id, |clip| {
+                clip.text_content = Some(text.clone())
+            })?;
+        }
+        Command::SetTextStyle { clip_id, style } => {
+            mutate_clip(project, &clip_id, |clip| {
+                clip.text_style = Some(style.clone())
+            })?;
         }
     }
     Ok(())

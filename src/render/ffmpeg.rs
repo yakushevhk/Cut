@@ -353,13 +353,30 @@ fn apply_composite_pass(
     }
     for clip in text_clips {
         let output_label = format!("vtext{}", current);
-        let font_size = (52.0 * clip.transform.scale_x.max(0.1)).clamp(8.0, 400.0);
-        let escaped = escape_drawtext(&clip.asset.path);
+        let style = clip.text_style.clone().unwrap_or_default();
+        let font_size = (style.font_size * clip.transform.scale_x.max(0.1)).clamp(8.0, 400.0);
+        let content = clip
+            .text_content
+            .as_deref()
+            .unwrap_or(clip.asset.path.as_str());
+        let escaped = escape_drawtext(content);
+        let font_file = style
+            .font_file
+            .as_deref()
+            .unwrap_or("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+        let font_file = escape_drawtext(font_file);
+        let color = sanitize_color(&style.color, "white");
+        let border_color = sanitize_color(&style.border_color, "black@0.75");
         parts.push(format!(
-            "[{}]drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:text='{}':fontsize={}:fontcolor=white:borderw=2:bordercolor=black@0.75:x=(w-text_w)/2+{}:y=(h-text_h)/2+{}:enable='between(t,{},{})'[{}]",
+            "[{}]drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:line_spacing={}:x=(w-text_w)/2+{}:y=(h-text_h)/2+{}:enable='between(t,{},{})'[{}]",
             current,
+            font_file,
             escaped,
             format_number(font_size),
+            color,
+            format_number(style.border_width),
+            border_color,
+            format_number(style.line_spacing),
             format_number(clip.transform.x),
             format_number(clip.transform.y),
             format_number(clip.timeline_start),
@@ -633,6 +650,19 @@ fn audio_filter_chain(clip: &Clip) -> String {
     }
     filters.push("aresample=48000".into());
     filters.join(",")
+}
+
+fn sanitize_color(value: &str, fallback: &str) -> String {
+    let valid = !value.is_empty()
+        && value.len() <= 64
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '#' | '@' | '.' | 'x'));
+    if valid {
+        value.to_owned()
+    } else {
+        fallback.to_owned()
+    }
 }
 
 fn escape_drawtext(text: &str) -> String {

@@ -253,6 +253,8 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
             path: path.to_string_lossy().into_owned(),
             media_type,
         },
+        text_content: None,
+        text_style: None,
         timeline_start: 0.0,
         duration: info.duration,
         source_in: 0.0,
@@ -386,7 +388,12 @@ fn demo_project(output: &Path) -> (Project, PathBuf) {
         Vec::new(),
     );
     title.asset.media_type = AssetType::Text;
-    title.asset.path = "RUSTCUT EXPORT".into();
+    title.asset.path.clear();
+    title.text_content = Some("RUSTCUT EXPORT".into());
+    title.text_style = Some(rustcut::model::TextStyle {
+        font_size: 54.0,
+        ..Default::default()
+    });
     title.transform.y = 250.0;
     title.transform.scale_x = 0.9;
     project.tracks.push(Track {
@@ -439,6 +446,8 @@ fn make_clip(
             path: source.to_string_lossy().into_owned(),
             media_type: AssetType::Video,
         },
+        text_content: None,
+        text_style: None,
         timeline_start,
         duration,
         source_in,

@@ -2,6 +2,7 @@
 name = "rustcut"
 version = "0.1.0"
 edition = "2024"
+default-run = "rustcut"
 description = "Clean-room Rust video editor core and FFmpeg export vertical slice"
 license = "MIT OR Apache-2.0"
 
