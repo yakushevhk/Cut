@@ -55,6 +55,7 @@ struct RustcutApp {
     timeline_view_start: f64,
     snapping_enabled: bool,
     show_help: bool,
+    show_settings: bool,
     selected_clip: Option<String>,
     selected_clips: Vec<String>,
     clipboard: Vec<(Clip, String)>,
@@ -113,6 +114,7 @@ impl Default for RustcutApp {
             timeline_view_start: 0.0,
             snapping_enabled: true,
             show_help: false,
+            show_settings: false,
             selected_clip: None,
             selected_clips: Vec::new(),
             clipboard: Vec::new(),
@@ -1787,6 +1789,9 @@ impl eframe::App for RustcutApp {
                 if ui.button("Save").clicked() {
                     self.save_project();
                 }
+                if ui.small_button("settings").clicked() {
+                    self.show_settings = !self.show_settings;
+                }
                 if ui.button("Undo").clicked() {
                     if let Some(engine) = &mut self.engine {
                         if !engine.undo() {
@@ -3300,6 +3305,62 @@ impl eframe::App for RustcutApp {
                     ui.label("no timeline loaded");
                 }
             });
+
+        if self.show_settings {
+            egui::Window::new("Project settings")
+                .collapsible(true)
+                .show(ctx, |ui| {
+                    if let Some(project) = self.project().cloned() {
+                        let mut width = project.canvas.width;
+                        let mut height = project.canvas.height;
+                        let mut frame_rate = project.frame_rate;
+                        let mut background = project.canvas.background.clone();
+                        ui.horizontal(|ui| {
+                            ui.label("resolution");
+                            ui.add(egui::DragValue::new(&mut width).range(16..=8192));
+                            ui.label("x");
+                            ui.add(egui::DragValue::new(&mut height).range(16..=8192));
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            for (label, preset_width, preset_height) in [
+                                ("16:9 HD", 1280, 720),
+                                ("4K", 3840, 2160),
+                                ("9:16", 720, 1280),
+                                ("1:1", 1080, 1080),
+                            ] {
+                                if ui.small_button(label).clicked() {
+                                    width = preset_width;
+                                    height = preset_height;
+                                }
+                            }
+                        });
+                        ui.add(egui::Slider::new(&mut frame_rate, 12.0..=120.0).text("frame rate"));
+                        ui.horizontal(|ui| {
+                            ui.label("background");
+                            ui.text_edit_singleline(&mut background);
+                        });
+                        if ui.button("apply").clicked() {
+                            let mut commands = Vec::new();
+                            if width != project.canvas.width
+                                || height != project.canvas.height
+                                || background != project.canvas.background
+                            {
+                                commands.push(Command::SetCanvas {
+                                    width,
+                                    height,
+                                    background,
+                                });
+                            }
+                            if (frame_rate - project.frame_rate).abs() > 0.000_001 {
+                                commands.push(Command::SetFrameRate { frame_rate });
+                            }
+                            if !commands.is_empty() {
+                                self.execute(Command::Batch { commands });
+                            }
+                        }
+                    }
+                });
+        }
 
         if self.show_help {
             egui::Window::new("Keyboard shortcuts")
