@@ -4465,7 +4465,7 @@ impl eframe::App for RustcutApp {
             let project = self.project().cloned();
             if let Some(project) = project {
                 if self.playing
-                    && self.playback_rate == 1.0
+                    && self.playback_rate > 0.0
                     && self.preview_stream.is_none()
                 {
                     match start_primary_preview_stream(&project, self.playhead, &ExportConfig::default())
