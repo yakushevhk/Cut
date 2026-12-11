@@ -277,6 +277,35 @@ impl RustcutApp {
         }
     }
 
+    fn split_all_at_playhead(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let mut commands = Vec::new();
+        for track in &project.tracks {
+            if track.locked {
+                continue;
+            }
+            for clip in &track.clips {
+                if self.playhead > clip.timeline_start && self.playhead < clip.end() {
+                    let unique = unique_id("split");
+                    commands.push(Command::SplitClip {
+                        clip_id: clip.id.clone(),
+                        at: self.playhead,
+                        left_id: format!("{unique}-left"),
+                        right_id: format!("{unique}-right"),
+                    });
+                }
+            }
+        }
+        if commands.is_empty() {
+            self.status = "no unlocked clip under playhead".into();
+            return;
+        }
+        self.execute(Command::Batch { commands });
+        self.status = "split all clips at playhead".into();
+    }
+
     fn compound_selected_clip(&mut self) {
         let Some(primary_selected) = self.selected_clip.clone() else {
             return;
@@ -1214,8 +1243,15 @@ impl eframe::App for RustcutApp {
             if ctx.input(|input| input.key_pressed(egui::Key::E) && input.modifiers.ctrl) {
                 self.start_export();
             }
-            if ctx.input(|input| input.key_pressed(egui::Key::B) && input.modifiers.ctrl) {
+            if ctx.input(|input| {
+                input.key_pressed(egui::Key::B) && input.modifiers.ctrl && !input.modifiers.shift
+            }) {
                 self.split_selected_at_playhead();
+            }
+            if ctx.input(|input| {
+                input.key_pressed(egui::Key::B) && input.modifiers.ctrl && input.modifiers.shift
+            }) {
+                self.split_all_at_playhead();
             }
             if ctx.input(|input| {
                 input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace)
@@ -2488,6 +2524,9 @@ impl eframe::App for RustcutApp {
                                         left_id: format!("{selected}-left"),
                                         right_id: format!("{selected}-right"),
                                     });
+                                }
+                                if ui.small_button("split all").clicked() {
+                                    self.split_all_at_playhead();
                                 }
                                 if ui.button("Compound").clicked() {
                                     self.compound_selected_clip();
