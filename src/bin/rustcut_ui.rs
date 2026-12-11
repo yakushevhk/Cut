@@ -3245,7 +3245,18 @@ fn load_source_preview(project: &Project, playhead: f64) -> Option<ColorImage> {
         .clips
         .iter()
         .find(|clip| clip.timeline_start <= playhead && playhead < clip.end())?;
-    let source_time = clip.source_in + (playhead - clip.timeline_start) * clip.speed;
+    let elapsed = (playhead - clip.timeline_start) * clip.speed;
+    let source_time = if clip.reverse {
+        clip.source_out() - elapsed
+    } else {
+        clip.source_in + elapsed
+    };
+    let input_path = clip
+        .asset
+        .proxy_path
+        .as_deref()
+        .filter(|path| PathBuf::from(path).exists())
+        .unwrap_or(&clip.asset.path);
     let output = ProcessCommand::new("ffmpeg")
         .args([
             "-hide_banner",
@@ -3254,7 +3265,7 @@ fn load_source_preview(project: &Project, playhead: f64) -> Option<ColorImage> {
             "-ss",
             &format!("{source_time:.6}"),
             "-i",
-            &clip.asset.path,
+            input_path,
             "-frames:v",
             "1",
             "-f",
