@@ -622,7 +622,8 @@ fn validate_clip(clip: &Clip) -> Result<(), ValidationError> {
             return Err(invalid("text line_spacing must be finite"));
         }
     }
-    if clip.asset.path.trim().is_empty()
+    if clip.asset.media_type != AssetType::Generated
+        && clip.asset.path.trim().is_empty()
         && clip.text_content.as_deref().unwrap_or("").trim().is_empty()
     {
         return Err(invalid("asset path or text content must not be empty"));

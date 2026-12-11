@@ -224,6 +224,69 @@ impl RustcutApp {
         self.selected_clip = Some(id);
     }
 
+    fn add_adjustment_clip(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let mut commands = Vec::new();
+        let (track_id, existing_track) = if let Some(track) = project
+            .tracks
+            .iter()
+            .find(|track| track.kind == TrackKind::Adjustment && !track.locked)
+        {
+            (track.id.clone(), Some(track.clone()))
+        } else {
+            let track_id = format!("adjustment-track-{}", project.tracks.len() + 1);
+            commands.push(Command::AddTrack {
+                track: Track {
+                    id: track_id.clone(),
+                    name: "Adjustment".into(),
+                    kind: TrackKind::Adjustment,
+                    muted: false,
+                    locked: false,
+                    clips: Vec::new(),
+                },
+                index: None,
+            });
+            (track_id, None)
+        };
+        let duration = 2.0;
+        let start = existing_track
+            .as_ref()
+            .map(|track| find_free_start(track, self.playhead, duration))
+            .unwrap_or(self.playhead);
+        let id = unique_id("adjustment");
+        let clip = Clip {
+            id: id.clone(),
+            name: "Adjustment".into(),
+            asset: AssetRef {
+                path: String::new(),
+                media_type: AssetType::Generated,
+            },
+            text_content: None,
+            text_style: None,
+            timeline_start: start,
+            duration,
+            source_in: 0.0,
+            speed: 1.0,
+            reverse: false,
+            crop: Crop::default(),
+            mask: None,
+            transition_out: None,
+            blend_mode: BlendMode::Normal,
+            transform: Transform::default(),
+            opacity: 1.0,
+            volume: 0.0,
+            pan: 0.0,
+            effects: Vec::new(),
+            keyframes: Vec::new(),
+        };
+        commands.push(Command::AddClip { track_id, clip });
+        self.execute(Command::Batch { commands });
+        self.selected_clip = Some(id);
+    }
+
     fn import_media_clip(&mut self) {
         let path = self.import_path.trim().to_owned();
         if path.is_empty() {
@@ -641,9 +704,15 @@ impl eframe::App for RustcutApp {
                 if ui.small_button("+sticker track").clicked() {
                     self.add_empty_track(TrackKind::Sticker);
                 }
+                if ui.small_button("+adjust track").clicked() {
+                    self.add_empty_track(TrackKind::Adjustment);
+                }
                 ui.separator();
                 if ui.button("Add text").clicked() {
                     self.add_text_clip();
+                }
+                if ui.button("Add adjustment").clicked() {
+                    self.add_adjustment_clip();
                 }
                 ui.separator();
                 ui.label("media path");

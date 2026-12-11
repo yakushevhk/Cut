@@ -536,7 +536,7 @@ pub fn start_primary_preview_stream(
     let visual_layers = collect_visual_layers(project);
     let overlay_clips: Vec<&Clip> = visual_layers
         .iter()
-        .filter(|layer| !layer.is_text)
+        .filter(|layer| layer.kind == VisualLayerKind::Media)
         .map(|layer| layer.clip)
         .collect();
     let first_overlay_input = segments.len();
@@ -917,10 +917,16 @@ pub fn render_preview_ppm(
     Ok(output.stdout)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VisualLayerKind {
+    Media,
+    Text,
+    Adjustment,
+}
+
 struct VisualLayer<'a> {
     clip: &'a Clip,
-    is_text: bool,
+    kind: VisualLayerKind,
 }
 
 fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
@@ -934,7 +940,7 @@ fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
             crate::model::TrackKind::Video | crate::model::TrackKind::Sticker => {
                 layers.extend(track.ordered_clips().into_iter().map(|clip| VisualLayer {
                     clip,
-                    is_text: false,
+                    kind: VisualLayerKind::Media,
                 }));
             }
             crate::model::TrackKind::Text => {
@@ -942,9 +948,15 @@ fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
                     (clip.asset.media_type == crate::model::AssetType::Text).then_some(
                         VisualLayer {
                             clip,
-                            is_text: true,
+                            kind: VisualLayerKind::Text,
                         },
                     )
+                }));
+            }
+            crate::model::TrackKind::Adjustment => {
+                layers.extend(track.ordered_clips().into_iter().map(|clip| VisualLayer {
+                    clip,
+                    kind: VisualLayerKind::Adjustment,
                 }));
             }
             _ => {}
@@ -1028,7 +1040,41 @@ fn append_visual_composite_filters(
     let mut media_index = 0usize;
     for layer in layers {
         let clip = layer.clip;
-        if layer.is_text {
+        if layer.kind == VisualLayerKind::Adjustment {
+            let output_label = format!("vadj{}", current);
+            let filters = adjustment_effect_filters(clip);
+            if !filters.is_empty() {
+                parts.push(format!(
+                    "[{}]{}[{}]",
+                    current,
+                    filters
+                        .iter()
+                        .map(|filter| {
+                            if filter.contains('=') {
+                                format!(
+                                    "{}:enable='between(t,{},{})'",
+                                    filter,
+                                    format_number(clip.timeline_start),
+                                    format_number(clip.end())
+                                )
+                            } else {
+                                format!(
+                                    "{}=enable='between(t,{},{})'",
+                                    filter,
+                                    format_number(clip.timeline_start),
+                                    format_number(clip.end())
+                                )
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    output_label
+                ));
+                current = output_label;
+            }
+            continue;
+        }
+        if layer.kind == VisualLayerKind::Text {
             let output_label = format!("vtext{}", current);
             let style = clip.text_style.clone().unwrap_or_default();
             let base_font_size =
@@ -1245,7 +1291,7 @@ fn apply_composite_pass(
     ];
     let overlay_clips: Vec<&Clip> = visual_layers
         .iter()
-        .filter(|layer| !layer.is_text)
+        .filter(|layer| layer.kind == VisualLayerKind::Media)
         .map(|layer| layer.clip)
         .collect();
     for clip in &overlay_clips {
@@ -1619,6 +1665,67 @@ fn crop_filter(clip: &Clip) -> Option<String> {
             format_number(crop.top)
         )
     })
+}
+
+fn adjustment_effect_filters(clip: &Clip) -> Vec<String> {
+    let mut filters = Vec::new();
+    for effect in clip.effects.iter().filter(|effect| effect.enabled) {
+        match effect.kind {
+            EffectKind::Brightness => {
+                let amount = number_param(&effect.params, "amount", 0.0).clamp(-1.0, 1.0);
+                filters.push(format!("eq=brightness={}", format_number(amount)));
+            }
+            EffectKind::Contrast => {
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
+                filters.push(format!("eq=contrast={}", format_number(amount)));
+            }
+            EffectKind::Saturation => {
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
+                filters.push(format!("eq=saturation={}", format_number(amount)));
+            }
+            EffectKind::Blur => {
+                let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
+                filters.push(format!("gblur=sigma={}", format_number(sigma)));
+            }
+            EffectKind::Sharpen => {
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 3.0);
+                filters.push(format!("unsharp=5:5:{}:5:5:0", format_number(amount)));
+            }
+            EffectKind::Grayscale => filters.push("hue=s=0".into()),
+            EffectKind::Sepia => filters.push(
+                "colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131:0".into(),
+            ),
+            EffectKind::Invert => filters.push("negate".into()),
+            EffectKind::HueRotate => {
+                let degrees = number_param(&effect.params, "degrees", 90.0).clamp(-360.0, 360.0);
+                filters.push(format!("hue=h={}", format_number(degrees)));
+            }
+            EffectKind::Vignette => {
+                let angle = number_param(&effect.params, "angle", 0.7).clamp(0.0, 1.57);
+                filters.push(format!("vignette=angle={}", format_number(angle)));
+            }
+            EffectKind::Noise => {
+                let strength = number_param(&effect.params, "strength", 10.0).clamp(0.0, 100.0);
+                filters.push(format!("noise=alls={}:allf=t+u", format_number(strength)));
+            }
+            EffectKind::Lut => {
+                let path = effect
+                    .params
+                    .get("path")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if !path.trim().is_empty()
+                    && path
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-'))
+                {
+                    filters.push(format!("lut3d=file={}", path));
+                }
+            }
+            _ => {}
+        }
+    }
+    filters
 }
 
 fn effect_filters(clip: &Clip) -> Vec<String> {
