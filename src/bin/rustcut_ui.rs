@@ -1,6 +1,8 @@
 #![allow(clippy::collapsible_if)]
 
 use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
+use rustcut::audio::{audio_cache_path, project_revision, render_audio_mix};
+use rustcut::audio_playback::AudioPlayback;
 use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::probe_media;
 use rustcut::model::{
@@ -47,6 +49,10 @@ struct RustcutApp {
     import_path: String,
     playing: bool,
     preview_task: Option<Receiver<(f64, Option<ColorImage>)>>,
+    audio_task: Option<Receiver<Result<PathBuf, String>>>,
+    audio_task_revision: Option<u64>,
+    pending_play: bool,
+    audio_playback: Option<AudioPlayback>,
 }
 
 impl Default for RustcutApp {
@@ -64,6 +70,10 @@ impl Default for RustcutApp {
             import_path: String::new(),
             playing: false,
             preview_task: None,
+            audio_task: None,
+            audio_task_revision: None,
+            pending_play: false,
+            audio_playback: None,
         }
     }
 }
@@ -77,6 +87,9 @@ impl RustcutApp {
                 self.selected_clip = None;
                 self.playhead = 0.0;
                 self.preview_time = -1.0;
+                self.playing = false;
+                self.pending_play = false;
+                self.audio_playback = None;
                 self.status = "project loaded".into();
             }
             Err(error) => self.status = format!("failed to open project: {error}"),
@@ -86,7 +99,10 @@ impl RustcutApp {
     fn execute(&mut self, command: Command) {
         if let Some(engine) = &mut self.engine {
             match engine.execute(command) {
-                Ok(()) => self.status = "edit applied".into(),
+                Ok(()) => {
+                    self.audio_playback = None;
+                    self.status = "edit applied".into();
+                }
                 Err(error) => self.status = format!("edit rejected: {error}"),
             }
         }
@@ -271,6 +287,62 @@ impl RustcutApp {
         self.selected_clip = Some(id);
     }
 
+    fn start_audio_file(&mut self, path: PathBuf) {
+        match AudioPlayback::start(path, self.playhead) {
+            Ok(playback) => {
+                self.audio_playback = Some(playback);
+                self.status = "playing with mixed project audio".into();
+            }
+            Err(error) => {
+                self.audio_playback = None;
+                self.status = format!("audio unavailable; video-only playback: {error}");
+            }
+        }
+    }
+
+    fn restart_audio_at_playhead(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let cache_path = audio_cache_path(&project, "out/.cache");
+        if cache_path.exists() {
+            self.start_audio_file(cache_path);
+        }
+    }
+
+    fn request_playback(&mut self) {
+        if self.playing {
+            self.playing = false;
+            self.pending_play = false;
+            self.audio_playback = None;
+            return;
+        }
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let revision = project_revision(&project);
+        let cache_path = audio_cache_path(&project, "out/.cache");
+        if cache_path.exists() {
+            self.start_audio_file(cache_path);
+            self.playing = true;
+            self.pending_play = false;
+            return;
+        }
+        if self.audio_task_revision != Some(revision) || self.audio_task.is_none() {
+            let (sender, receiver) = mpsc::channel();
+            std::thread::spawn(move || {
+                let result =
+                    render_audio_mix(&project, "out/.cache").map_err(|error| error.to_string());
+                let _ = sender.send(result);
+            });
+            self.audio_task = Some(receiver);
+            self.audio_task_revision = Some(revision);
+        }
+        self.pending_play = true;
+        self.status = "preparing mixed project audio...".into();
+    }
+
     fn project(&self) -> Option<&Project> {
         self.engine.as_ref().map(CommandEngine::project)
     }
@@ -297,6 +369,37 @@ impl eframe::App for RustcutApp {
         if self.preview_task.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
+        let mut audio_finished = None;
+        let mut audio_disconnected = false;
+        if let Some(receiver) = &self.audio_task {
+            match receiver.try_recv() {
+                Ok(result) => audio_finished = Some(result),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => audio_disconnected = true,
+            }
+        }
+        if audio_disconnected {
+            self.audio_task = None;
+            self.audio_task_revision = None;
+            self.pending_play = false;
+        }
+        if let Some(result) = audio_finished {
+            self.audio_task = None;
+            self.audio_task_revision = None;
+            if self.pending_play {
+                self.pending_play = false;
+                match result {
+                    Ok(path) => self.start_audio_file(path),
+                    Err(error) => {
+                        self.status = format!("audio mix failed; video-only playback: {error}");
+                    }
+                }
+                self.playing = true;
+            }
+        }
+        if self.audio_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
         let mut export_finished = None;
         if let Some(receiver) = &self.export_task {
             if let Ok(result) = receiver.try_recv() {
@@ -318,7 +421,7 @@ impl eframe::App for RustcutApp {
         }
         let space_pressed = ctx.input(|input| input.key_pressed(egui::Key::Space));
         if space_pressed && !ctx.wants_keyboard_input() {
-            self.playing = !self.playing;
+            self.request_playback();
         }
         if self.playing {
             let dt = f64::from(ctx.input(|input| input.stable_dt));
@@ -327,6 +430,8 @@ impl eframe::App for RustcutApp {
                 if self.playhead >= project.duration() {
                     self.playhead = project.duration();
                     self.playing = false;
+                    self.audio_playback = None;
+                    self.pending_play = false;
                 }
             }
             ctx.request_repaint();
@@ -365,6 +470,9 @@ impl eframe::App for RustcutApp {
                     self.selected_clip = None;
                     self.playhead = 0.0;
                     self.preview_texture = None;
+                    self.playing = false;
+                    self.pending_play = false;
+                    self.audio_playback = None;
                     self.status = "new empty project; import media or add text".into();
                 }
                 if ui.button("Open").clicked() {
@@ -806,7 +914,7 @@ impl eframe::App for RustcutApp {
                             .button(if self.playing { "Pause" } else { "Play" })
                             .clicked()
                         {
-                            self.playing = !self.playing;
+                            self.request_playback();
                         }
                         if ui.button("Split selected").clicked() {
                             if let Some(selected) = self.selected_clip.clone() {
@@ -819,6 +927,7 @@ impl eframe::App for RustcutApp {
                             }
                         }
                     });
+                    let playhead_before_timeline = self.playhead;
                     let mut commands = Vec::new();
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         commands = draw_timeline(
@@ -830,6 +939,9 @@ impl eframe::App for RustcutApp {
                     });
                     for command in commands {
                         self.execute(command);
+                    }
+                    if self.playing && (self.playhead - playhead_before_timeline).abs() > 0.12 {
+                        self.restart_audio_at_playhead();
                     }
                 } else {
                     ui.label("no timeline loaded");

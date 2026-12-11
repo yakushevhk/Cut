@@ -1,0 +1,183 @@
+use crate::media::probe_media;
+use crate::model::{AssetType, Clip, Project, TrackKind};
+use std::collections::hash_map::DefaultHasher;
+use std::fs;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum AudioRenderError {
+    #[error("failed to create audio cache directory: {0}")]
+    CacheDirectory(std::io::Error),
+    #[error("failed to start ffmpeg: {0}")]
+    Spawn(std::io::Error),
+    #[error("ffmpeg audio mix failed: {0}")]
+    Ffmpeg(String),
+}
+
+pub fn project_revision(project: &Project) -> u64 {
+    let serialized = serde_json::to_vec(project).unwrap_or_default();
+    let mut hasher = DefaultHasher::new();
+    serialized.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub fn audio_cache_path(project: &Project, cache_dir: impl AsRef<Path>) -> PathBuf {
+    cache_dir
+        .as_ref()
+        .join(format!("audio-{:016x}.wav", project_revision(project)))
+}
+
+pub fn render_audio_mix(
+    project: &Project,
+    cache_dir: impl AsRef<Path>,
+) -> Result<PathBuf, AudioRenderError> {
+    let cache_dir = cache_dir.as_ref();
+    fs::create_dir_all(cache_dir).map_err(AudioRenderError::CacheDirectory)?;
+    let output = audio_cache_path(project, cache_dir);
+    if output.exists() {
+        return Ok(output);
+    }
+
+    let duration = project.duration().max(0.01);
+    let clips = audible_clips(project);
+    let mut args = vec![
+        "-hide_banner".into(),
+        "-y".into(),
+        "-f".into(),
+        "lavfi".into(),
+        "-t".into(),
+        format_time(duration),
+        "-i".into(),
+        "anullsrc=r=48000:cl=stereo".into(),
+    ];
+    let mut audible_inputs = Vec::new();
+    for clip in clips {
+        if !matches!(clip.asset.media_type, AssetType::Audio | AssetType::Video) {
+            continue;
+        }
+        let Ok(info) = probe_media(&clip.asset.path) else {
+            continue;
+        };
+        if info.audio_codec.is_none() {
+            continue;
+        }
+        args.extend([
+            "-ss".into(),
+            format_time(clip.source_in),
+            "-t".into(),
+            format_time(clip.source_duration()),
+            "-i".into(),
+            clip.asset.path.clone(),
+        ]);
+        audible_inputs.push(clip);
+    }
+
+    if audible_inputs.is_empty() {
+        args.extend([
+            "-map".into(),
+            "0:a".into(),
+            "-t".into(),
+            format_time(duration),
+            "-c:a".into(),
+            "pcm_s16le".into(),
+            "-ar".into(),
+            "48000".into(),
+            "-ac".into(),
+            "2".into(),
+            output.to_string_lossy().into_owned(),
+        ]);
+    } else {
+        let mut parts = Vec::new();
+        let mut input_labels = vec!["[0:a]".to_string()];
+        for (index, clip) in audible_inputs.iter().enumerate() {
+            let input_index = index + 1;
+            let label = format!("a{index}");
+            let mut filters = vec!["aresample=48000".to_string()];
+            if (clip.volume - 1.0).abs() > 0.000_001 {
+                filters.push(format!("volume={}", format_number(clip.volume)));
+            }
+            if (clip.speed - 1.0).abs() > 0.000_001 {
+                let mut remaining = clip.speed;
+                while remaining > 2.0 {
+                    filters.push("atempo=2.0".into());
+                    remaining /= 2.0;
+                }
+                while remaining < 0.5 {
+                    filters.push("atempo=0.5".into());
+                    remaining /= 0.5;
+                }
+                filters.push(format!("atempo={}", format_number(remaining)));
+            }
+            let delay_ms = (clip.timeline_start * 1000.0).round().max(0.0) as u64;
+            filters.push(format!("adelay={delay_ms}|{delay_ms}"));
+            parts.push(format!("[{input_index}:a]{}[{label}]", filters.join(",")));
+            input_labels.push(format!("[{label}]"));
+        }
+        parts.push(format!(
+            "{}amix=inputs={}:duration=longest:dropout_transition=0,alimiter=limit=0.95,atrim=0:{},asetpts=PTS-STARTPTS[outa]",
+            input_labels.concat(),
+            input_labels.len(),
+            format_time(duration)
+        ));
+        args.extend([
+            "-filter_complex".into(),
+            parts.join(";"),
+            "-map".into(),
+            "[outa]".into(),
+            "-t".into(),
+            format_time(duration),
+            "-c:a".into(),
+            "pcm_s16le".into(),
+            "-ar".into(),
+            "48000".into(),
+            "-ac".into(),
+            "2".into(),
+            output.to_string_lossy().into_owned(),
+        ]);
+    }
+
+    let result = Command::new("ffmpeg")
+        .args(&args)
+        .output()
+        .map_err(AudioRenderError::Spawn)?;
+    if !result.status.success() {
+        return Err(AudioRenderError::Ffmpeg(
+            String::from_utf8_lossy(&result.stderr).trim().to_string(),
+        ));
+    }
+    Ok(output)
+}
+
+fn audible_clips(project: &Project) -> Vec<Clip> {
+    let mut clips = Vec::new();
+    for track in &project.tracks {
+        if track.muted || matches!(track.kind, TrackKind::Text | TrackKind::Adjustment) {
+            continue;
+        }
+        clips.extend(track.ordered_clips().into_iter().cloned());
+    }
+    clips.sort_by(|a, b| {
+        a.timeline_start
+            .partial_cmp(&b.timeline_start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    clips
+}
+
+fn format_time(value: f64) -> String {
+    format!("{value:.6}")
+}
+
+fn format_number(value: f64) -> String {
+    let mut text = format!("{value:.6}");
+    while text.contains('.') && text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    if text == "-0" { "0".into() } else { text }
+}

@@ -1,3 +1,4 @@
+use rustcut::audio::render_audio_mix;
 use rustcut::commands::{Command as EditCommand, CommandEngine};
 use rustcut::media::{extract_waveform, probe_media};
 use rustcut::model::{
@@ -44,6 +45,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or(256);
             let peaks = extract_waveform(path, buckets)?;
             println!("{}", serde_json::to_string(&peaks)?);
+        }
+        Some("audio") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut audio PROJECT.json [CACHE_DIR]")?;
+            let cache_dir = args.next().unwrap_or_else(|| "out/.cache".into());
+            let project = Project::load_json(project_path)?;
+            let output = render_audio_mix(&project, cache_dir)?;
+            println!("audio mix: {}", output.display());
         }
         Some("import") => {
             let media_path = args

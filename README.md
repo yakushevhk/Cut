@@ -2,6 +2,15 @@
 
 Clean-room Rust video-editor engine inspired by the architecture reverse-engineered from CapCut. It does not contain or copy ByteDance proprietary code, assets, telemetry, ads, account enforcement, signing keys, or server logic.
 
+
+## Linux build prerequisites
+
+Install FFmpeg plus ALSA development files used by the audio playback backend:
+
+```bash
+sudo apt-get install -y ffmpeg pkg-config libasound2-dev
+```
+
 ## Current state
 
 This is a working first vertical slice, not a finished CapCut replacement.
@@ -28,15 +37,15 @@ Implemented:
   - renders timed text overlays with editable content/font size/color/border/line spacing
   - mixes additional audio clips with delay/volume/tempo normalization
 - CLI demo that generates source media and exports a real MP4
-- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/effect/transform/crop/keyframe controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview, and non-blocking background export trigger
+- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/effect/transform/crop/keyframe controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview, cached mixed project-audio playback through rodio, and non-blocking background export trigger
 
 Not implemented yet:
 
 - full z-order compositor for arbitrary overlapping layers
-- arbitrary transform order, crop/masks/blend modes
-- animated keyframe rendering
+- arbitrary transform order, masks/blend modes
+- complete animated keyframe rendering in export (overlay x/y is implemented; scale/rotation/opacity remain static)
 - transitions
-- true composited realtime preview
+- true low-latency realtime composited preview (current preview is composited but still FFmpeg-per-frame)
 - hardware encoding
 - crash-recoverable chunked export
 - full CapCut feature parity
