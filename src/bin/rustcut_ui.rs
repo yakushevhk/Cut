@@ -65,6 +65,8 @@ struct RustcutApp {
     audio_playback: Option<AudioPlayback>,
     waveforms: HashMap<String, Vec<f64>>,
     waveform_tasks: HashMap<String, Receiver<Result<Vec<f64>, String>>>,
+    thumbnail_textures: HashMap<String, egui::TextureHandle>,
+    thumbnail_tasks: HashMap<String, Receiver<Result<ColorImage, String>>>,
     media_info_cache: HashMap<String, MediaInfo>,
     media_info_errors: HashMap<String, String>,
     autosave_revision: Option<u64>,
@@ -97,6 +99,8 @@ impl Default for RustcutApp {
             audio_playback: None,
             waveforms: HashMap::new(),
             waveform_tasks: HashMap::new(),
+            thumbnail_textures: HashMap::new(),
+            thumbnail_tasks: HashMap::new(),
             media_info_cache: HashMap::new(),
             media_info_errors: HashMap::new(),
             autosave_revision: None,
@@ -636,6 +640,29 @@ impl eframe::App for RustcutApp {
             self.waveform_tasks.remove(&path);
         }
         if !self.waveform_tasks.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+
+        let mut thumbnail_finished = Vec::new();
+        let mut thumbnail_disconnected = Vec::new();
+        for (key, receiver) in &self.thumbnail_tasks {
+            match receiver.try_recv() {
+                Ok(result) => thumbnail_finished.push((key.clone(), result)),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => thumbnail_disconnected.push(key.clone()),
+            }
+        }
+        for (key, result) in thumbnail_finished {
+            self.thumbnail_tasks.remove(&key);
+            if let Ok(image) = result {
+                let texture = ctx.load_texture(format!("thumb-{key}"), image, Default::default());
+                self.thumbnail_textures.insert(key, texture);
+            }
+        }
+        for key in thumbnail_disconnected {
+            self.thumbnail_tasks.remove(&key);
+        }
+        if !self.thumbnail_tasks.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
 
@@ -1644,6 +1671,28 @@ impl eframe::App for RustcutApp {
                         });
                         self.waveform_tasks.insert(path, receiver);
                     }
+                    for clip in project.tracks.iter().flat_map(|track| track.clips.iter()) {
+                        if !matches!(clip.asset.media_type, AssetType::Video | AssetType::Image)
+                            || clip.asset.path.is_empty()
+                        {
+                            continue;
+                        }
+                        let key = thumbnail_key(clip);
+                        if self.thumbnail_textures.contains_key(&key)
+                            || self.thumbnail_tasks.contains_key(&key)
+                        {
+                            continue;
+                        }
+                        let path = clip.asset.path.clone();
+                        let time = clip.source_in + clip.source_duration() * 0.5;
+                        let (sender, receiver) = mpsc::channel();
+                        std::thread::spawn(move || {
+                            let result =
+                                extract_thumbnail(&path, time).map_err(|error| error.to_string());
+                            let _ = sender.send(result);
+                        });
+                        self.thumbnail_tasks.insert(key, receiver);
+                    }
                     if !self.waveform_tasks.is_empty() {
                         ui.ctx()
                             .request_repaint_after(std::time::Duration::from_millis(150));
@@ -1657,6 +1706,7 @@ impl eframe::App for RustcutApp {
                             &mut self.playhead,
                             &mut self.selected_clip,
                             &self.waveforms,
+                            &self.thumbnail_textures,
                             &mut self.timeline_zoom,
                             &mut self.timeline_view_start,
                         );
@@ -1914,12 +1964,14 @@ fn unique_id(prefix: &str) -> String {
     format!("{prefix}-{nanos}")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_timeline(
     ui: &mut egui::Ui,
     project: &Project,
     playhead: &mut f64,
     selected_clip: &mut Option<String>,
     waveforms: &HashMap<String, Vec<f64>>,
+    thumbnails: &HashMap<String, egui::TextureHandle>,
     timeline_zoom: &mut f64,
     timeline_view_start: &mut f64,
 ) -> Vec<Command> {
@@ -2186,6 +2238,7 @@ fn draw_timeline(
                 row_height,
                 selected_clip,
                 waveforms.get(&clip.asset.path),
+                thumbnails.get(&thumbnail_key(clip)),
                 &snap_points,
                 &track_ids,
             ) {
@@ -2217,6 +2270,7 @@ fn draw_clip(
     row_height: f32,
     selected_clip: &mut Option<String>,
     waveform: Option<&Vec<f64>>,
+    thumbnail: Option<&egui::TextureHandle>,
     snap_points: &[f64],
     track_ids: &[String],
 ) -> Option<Command> {
@@ -2288,6 +2342,14 @@ fn draw_clip(
         Color32::from_rgb(55, 90, 145)
     };
     painter.rect_filled(clip_rect, 3.0, fill);
+    if let Some(texture) = thumbnail {
+        painter.image(
+            texture.id(),
+            clip_rect.shrink2(Vec2::new(2.0, 2.0)),
+            Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 120),
+        );
+    }
     if let Some(peaks) = waveform {
         if peaks.len() > 1 && clip_rect.width() > 8.0 {
             let middle = clip_rect.center().y;
@@ -2435,6 +2497,42 @@ fn draw_clip(
         }
     }
     None
+}
+
+fn thumbnail_key(clip: &Clip) -> String {
+    format!(
+        "{}@{}",
+        clip.id,
+        ((clip.source_in + clip.source_duration() * 0.5) * 1000.0).round() as u64
+    )
+}
+
+fn extract_thumbnail(path: &str, time: f64) -> Result<ColorImage, String> {
+    let output = ProcessCommand::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{time:.3}"),
+            "-i",
+            path,
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=160:-2",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "ppm",
+            "-",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    parse_ppm(&output.stdout).ok_or_else(|| "invalid thumbnail image".into())
 }
 
 fn accumulated_drag(
