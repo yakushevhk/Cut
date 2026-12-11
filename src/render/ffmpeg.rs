@@ -2404,6 +2404,12 @@ fn effect_filters(clip: &Clip) -> Vec<String> {
                     format_number(range)
                 ));
             }
+            EffectKind::MotionBlur => {
+                let frames = number_param(&effect.params, "frames", 3.0)
+                    .clamp(2.0, 16.0)
+                    .round();
+                filters.push(format!("tmix=frames={}", format_number(frames)));
+            }
             EffectKind::FadeIn => {
                 let duration =
                     number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);

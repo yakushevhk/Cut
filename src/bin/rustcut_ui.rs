@@ -3318,6 +3318,15 @@ impl eframe::App for RustcutApp {
                                             effect.params = json!({"range": range});
                                         }
                                     }
+                                    EffectKind::MotionBlur => {
+                                        let mut frames = effect_amount(effect, "frames", 3.0);
+                                        if ui
+                                            .add(egui::Slider::new(&mut frames, 2.0..=16.0).text("frames"))
+                                            .changed()
+                                        {
+                                            effect.params = json!({"frames": frames.round()});
+                                        }
+                                    }
                                     EffectKind::Lut => {
                                         let mut path = effect_string(effect, "path", "");
                                         if ui
@@ -3442,6 +3451,7 @@ impl eframe::App for RustcutApp {
                                     ("+noise", EffectKind::Noise),
                                     ("+pixel", EffectKind::Pixelate),
                                     ("+stabilize", EffectKind::Stabilize),
+                                    ("+motion blur", EffectKind::MotionBlur),
                                     ("+lut", EffectKind::Lut),
                                     ("+echo", EffectKind::Echo),
                                     ("+comp", EffectKind::Compressor),
@@ -4398,6 +4408,7 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::Noise => "noise",
         EffectKind::Pixelate => "pixelate",
         EffectKind::Stabilize => "stabilize",
+        EffectKind::MotionBlur => "motion blur",
         EffectKind::Echo => "echo",
         EffectKind::Compressor => "compressor",
         EffectKind::Bass => "bass",
@@ -4427,6 +4438,7 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::Noise => json!({"strength": 10.0}),
         EffectKind::Pixelate => json!({"size": 8.0}),
         EffectKind::Stabilize => json!({"range": 16.0}),
+        EffectKind::MotionBlur => json!({"frames": 3.0}),
         EffectKind::Lut => json!({"path": ""}),
         EffectKind::Echo => json!({"delay": 120.0, "decay": 0.35}),
         EffectKind::Compressor => {

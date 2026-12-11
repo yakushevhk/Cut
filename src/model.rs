@@ -421,6 +421,7 @@ pub enum EffectKind {
     Noise,
     Pixelate,
     Stabilize,
+    MotionBlur,
     Echo,
     Compressor,
     Bass,
