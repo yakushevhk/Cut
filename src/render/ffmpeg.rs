@@ -2348,6 +2348,17 @@ fn effect_filters(clip: &Clip) -> Vec<String> {
                     format_number(blend)
                 ));
             }
+            EffectKind::Custom(ref filter) => {
+                let filter = filter.trim();
+                if !filter.is_empty()
+                    && filter.len() <= 300
+                    && filter.chars().all(|ch| {
+                        ch.is_ascii_graphic() && !matches!(ch, ';' | '[' | ']' | '\'' | '"' | '\\')
+                    })
+                {
+                    filters.push(filter.to_string());
+                }
+            }
             EffectKind::FadeOut => {
                 let duration =
                     number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);

@@ -2886,6 +2886,15 @@ impl eframe::App for RustcutApp {
                                             effect.params = json!({"duration": duration});
                                         }
                                     }
+                                    EffectKind::Custom(_) => {
+                                        if let EffectKind::Custom(filter) = &mut effect.kind {
+                                            ui.add(
+                                                egui::TextEdit::singleline(filter)
+                                                    .hint_text("ffmpeg filter")
+                                                    .desired_width(210.0),
+                                            );
+                                        }
+                                    }
                                     _ => {}
                                 }
                             }
@@ -2920,6 +2929,7 @@ impl eframe::App for RustcutApp {
                                     ("+chroma", EffectKind::ChromaKey),
                                     ("+fade in", EffectKind::FadeIn),
                                     ("+fade out", EffectKind::FadeOut),
+                                    ("+custom", EffectKind::Custom("hflip".into())),
                                 ] {
                                     if ui.small_button(label).clicked() {
                                         effects.push(make_effect(kind));
@@ -2934,7 +2944,6 @@ impl eframe::App for RustcutApp {
                             }
 
                             ui.separator();
-                            ui.label("keyframes");
                             ui.horizontal(|ui| {
                                 ui.label("keyframes");
                                 if ui.small_button("copy").clicked() {
