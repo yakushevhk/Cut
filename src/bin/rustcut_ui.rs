@@ -2400,6 +2400,16 @@ impl eframe::App for RustcutApp {
                                     speed,
                                 });
                             }
+                            ui.horizontal_wrapped(|ui| {
+                                for preset in [0.25, 0.5, 1.0, 2.0, 4.0] {
+                                    if ui.small_button(format!("{preset}x")).clicked() {
+                                        self.execute(Command::SetSpeed {
+                                            clip_id: selected.clone(),
+                                            speed: preset,
+                                        });
+                                    }
+                                }
+                            });
                             let mut reverse = clip.reverse;
                             if ui.checkbox(&mut reverse, "reverse").changed() {
                                 self.execute(Command::SetReverse {
