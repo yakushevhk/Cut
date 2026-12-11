@@ -84,6 +84,7 @@ struct RustcutApp {
     proxy_tasks: HashMap<String, Receiver<Result<PathBuf, String>>>,
     media_info_cache: HashMap<String, MediaInfo>,
     media_info_errors: HashMap<String, String>,
+    navigation_stack: Vec<PathBuf>,
     autosave_revision: Option<u64>,
     last_autosave: std::time::Instant,
 }
@@ -129,6 +130,7 @@ impl Default for RustcutApp {
             proxy_tasks: HashMap::new(),
             media_info_cache: HashMap::new(),
             media_info_errors: HashMap::new(),
+            navigation_stack: Vec::new(),
             autosave_revision: None,
             last_autosave: std::time::Instant::now(),
         }
@@ -202,6 +204,28 @@ impl RustcutApp {
                 Ok(()) => self.status = "project saved".into(),
                 Err(error) => self.status = format!("save failed: {error}"),
             }
+        }
+    }
+
+    fn open_compound_clip(&mut self, clip: &Clip) {
+        if clip.asset.media_type != AssetType::Compound {
+            return;
+        }
+        let path = PathBuf::from(&clip.asset.path);
+        if !path.exists() {
+            self.status = "compound project file is missing".into();
+            return;
+        }
+        self.navigation_stack
+            .push(PathBuf::from(self.project_path.clone()));
+        self.open_project(path);
+        self.status = "editing nested compound; use back to return".into();
+    }
+
+    fn navigate_back(&mut self) {
+        if let Some(path) = self.navigation_stack.pop() {
+            self.open_project(path);
+            self.status = "returned to parent project".into();
         }
     }
 
@@ -1193,7 +1217,11 @@ impl eframe::App for RustcutApp {
                 }
                 if ui.button("Open").clicked() {
                     let path = PathBuf::from(self.project_path.clone());
+                    self.navigation_stack.clear();
                     self.open_project(path);
+                }
+                if !self.navigation_stack.is_empty() && ui.small_button("back").clicked() {
+                    self.navigate_back();
                 }
                 if PathBuf::from(self.autosave_path()).exists()
                     && ui.small_button("Recover autosave").clicked()
@@ -1522,6 +1550,16 @@ impl eframe::App for RustcutApp {
                                     }
                                 }
                             });
+                            if clip.asset.media_type == AssetType::Compound {
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.small_button("edit compound").clicked() {
+                                        self.open_compound_clip(&clip);
+                                    }
+                                    ui.label("nested project");
+                                });
+                            } else if ui.small_button("make compound").clicked() {
+                                self.compound_selected_clip();
+                            }
                             let mut transform = clip.transform.clone();
                             let original_transform = transform.clone();
                             ui.horizontal(|ui| {
