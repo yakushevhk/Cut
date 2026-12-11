@@ -45,6 +45,8 @@ struct RustcutApp {
     engine: Option<CommandEngine>,
     project_path: String,
     playhead: f64,
+    timeline_zoom: f64,
+    timeline_view_start: f64,
     selected_clip: Option<String>,
     status: String,
     preview_time: f64,
@@ -73,6 +75,8 @@ impl Default for RustcutApp {
             engine: None,
             project_path: "out/demo.project.json".into(),
             playhead: 0.0,
+            timeline_zoom: 1.0,
+            timeline_view_start: 0.0,
             selected_clip: None,
             status: "open a project file or start with out/demo.project.json".into(),
             preview_time: -1.0,
@@ -105,6 +109,8 @@ impl RustcutApp {
                 self.engine = Some(CommandEngine::new(project));
                 self.selected_clip = None;
                 self.playhead = 0.0;
+                self.timeline_zoom = 1.0;
+                self.timeline_view_start = 0.0;
                 self.preview_time = -1.0;
                 self.playing = false;
                 self.pending_play = false;
@@ -1363,6 +1369,15 @@ impl eframe::App for RustcutApp {
                         {
                             self.request_playback();
                         }
+                        ui.add(
+                            egui::Slider::new(&mut self.timeline_zoom, 1.0..=24.0)
+                                .text("zoom")
+                                .logarithmic(true),
+                        );
+                        if ui.small_button("fit").clicked() {
+                            self.timeline_zoom = 1.0;
+                            self.timeline_view_start = 0.0;
+                        }
                         if ui.button("Split selected").clicked() {
                             if let Some(selected) = self.selected_clip.clone() {
                                 self.execute(Command::SplitClip {
@@ -1409,10 +1424,23 @@ impl eframe::App for RustcutApp {
                             &mut self.playhead,
                             &mut self.selected_clip,
                             &self.waveforms,
+                            &mut self.timeline_zoom,
+                            &mut self.timeline_view_start,
                         );
                     });
                     for command in commands {
                         self.execute(command);
+                    }
+                    if self.playing {
+                        let duration = project.duration().max(1.0);
+                        let visible_duration = (duration / self.timeline_zoom.max(1.0)).max(0.05);
+                        if self.playhead < self.timeline_view_start
+                            || self.playhead > self.timeline_view_start + visible_duration
+                        {
+                            let max_start = (duration - visible_duration).max(0.0);
+                            self.timeline_view_start =
+                                (self.playhead - visible_duration * 0.35).clamp(0.0, max_start);
+                        }
                     }
                     if self.playing && (self.playhead - playhead_before_timeline).abs() > 0.12 {
                         self.restart_audio_at_playhead();
@@ -1659,6 +1687,8 @@ fn draw_timeline(
     playhead: &mut f64,
     selected_clip: &mut Option<String>,
     waveforms: &HashMap<String, Vec<f64>>,
+    timeline_zoom: &mut f64,
+    timeline_view_start: &mut f64,
 ) -> Vec<Command> {
     let available = ui.available_size();
     let timeline_height = 45.0 + project.tracks.len() as f32 * 50.0;
@@ -1670,8 +1700,28 @@ fn draw_timeline(
     let duration = project.duration().max(1.0);
     let content_left = rect.left() + 110.0;
     let content_width = (rect.width() - 120.0).max(1.0);
-    let x_for_time = |time: f64| content_left + (time / duration) as f32 * content_width;
-    let pixels_per_second = content_width / duration as f32;
+    *timeline_zoom = timeline_zoom.clamp(1.0, 24.0);
+    let visible_duration = (duration / *timeline_zoom).max(0.05);
+    let max_view_start = (duration - visible_duration).max(0.0);
+    *timeline_view_start = timeline_view_start.clamp(0.0, max_view_start);
+    if rect.contains(
+        ui.ctx()
+            .input(|input| input.pointer.hover_pos().unwrap_or_default()),
+    ) {
+        let scroll_x = ui.ctx().input(|input| {
+            input.smooth_scroll_delta.x + input.raw_scroll_delta.x + input.smooth_scroll_delta.y
+        });
+        if scroll_x.abs() > 0.01 {
+            let pixels_per_second_now = content_width / visible_duration as f32;
+            *timeline_view_start = (*timeline_view_start
+                + f64::from(scroll_x) / f64::from(pixels_per_second_now.max(1.0)))
+            .clamp(0.0, max_view_start);
+        }
+    }
+    let view_start = *timeline_view_start;
+    let x_for_time =
+        |time: f64| content_left + ((time - view_start) / visible_duration) as f32 * content_width;
+    let pixels_per_second = content_width / visible_duration as f32;
     let row_height = 42.0f32;
     let lane_gap = 8.0f32;
 
@@ -1686,7 +1736,8 @@ fn draw_timeline(
     );
     if ruler_response.clicked() || ruler_response.dragged() {
         if let Some(position) = ruler_response.interact_pointer_pos() {
-            *playhead = (((position.x - content_left) / content_width) as f64 * duration)
+            *playhead = (view_start
+                + ((position.x - content_left) / content_width) as f64 * visible_duration)
                 .clamp(0.0, duration);
         }
     }
@@ -1700,6 +1751,34 @@ fn draw_timeline(
     }
     snap_points.sort_by(|left, right| left.total_cmp(right));
     snap_points.dedup_by(|left, right| (*left - *right).abs() < 0.000_001);
+
+    let target_tick_seconds = visible_duration / 8.0;
+    let tick_step = [
+        0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0,
+    ]
+    .into_iter()
+    .find(|step| *step >= target_tick_seconds)
+    .unwrap_or(600.0);
+    let first_tick = (view_start / tick_step).ceil() * tick_step;
+    let mut tick = first_tick;
+    while tick <= view_start + visible_duration + 0.000_001 {
+        let x = x_for_time(tick);
+        painter.line_segment(
+            [
+                Pos2::new(x, ruler_rect.top()),
+                Pos2::new(x, rect.bottom() - 8.0),
+            ],
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(120, 125, 140, 60)),
+        );
+        painter.text(
+            Pos2::new(x + 3.0, ruler_rect.top() + 2.0),
+            egui::Align2::LEFT_TOP,
+            format!("{tick:.1}s"),
+            egui::FontId::proportional(10.0),
+            Color32::from_gray(180),
+        );
+        tick += tick_step;
+    }
 
     for (track_index, track) in project.tracks.iter().enumerate() {
         let top = rect.top() + 30.0 + track_index as f32 * (row_height + lane_gap);
