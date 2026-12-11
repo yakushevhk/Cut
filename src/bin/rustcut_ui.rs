@@ -20,7 +20,7 @@ use serde_json::json;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command as ProcessCommand, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -97,6 +97,8 @@ struct RustcutApp {
     last_playhead: f64,
     audio_task: Option<Receiver<Result<PathBuf, String>>>,
     audio_task_revision: Option<u64>,
+    reverse_audio_task: Option<Receiver<Result<PathBuf, String>>>,
+    reverse_audio_revision: Option<u64>,
     pending_play: bool,
     audio_playback: Option<AudioPlayback>,
     waveforms: HashMap<String, Vec<f64>>,
@@ -165,6 +167,8 @@ impl Default for RustcutApp {
             last_playhead: 0.0,
             audio_task: None,
             audio_task_revision: None,
+            reverse_audio_task: None,
+            reverse_audio_revision: None,
             pending_play: false,
             audio_playback: None,
             waveforms: HashMap::new(),
@@ -2038,7 +2042,7 @@ impl RustcutApp {
     fn start_audio_file(&mut self, path: PathBuf) {
         match AudioPlayback::start(path, self.playhead) {
             Ok(playback) => {
-                playback.set_speed(self.playback_rate.max(0.1) as f32);
+                playback.set_speed(self.playback_rate.abs().max(0.1) as f32);
                 self.audio_playback = Some(playback);
                 self.status = "playing with mixed project audio".into();
             }
@@ -2051,7 +2055,7 @@ impl RustcutApp {
 
     fn sync_audio_playback_rate(&mut self) {
         if let Some(playback) = &self.audio_playback {
-            playback.set_speed(self.playback_rate.max(0.1) as f32);
+            playback.set_speed(self.playback_rate.abs().max(0.1) as f32);
         }
     }
 
@@ -2059,10 +2063,63 @@ impl RustcutApp {
         let Some(project) = self.project().cloned() else {
             return;
         };
+        if self.playback_rate < 0.0 {
+            let reversed = reverse_audio_cache_path(&project);
+            if reversed.exists() {
+                self.start_reversed_audio_file(reversed);
+            } else {
+                self.request_reverse_audio();
+            }
+            return;
+        }
         let cache_path = audio_cache_path(&project, "out/.cache");
         if cache_path.exists() {
             self.start_audio_file(cache_path);
         }
+    }
+
+    fn start_reversed_audio_file(&mut self, path: PathBuf) {
+        let duration = self
+            .project()
+            .map(|project| project.duration())
+            .unwrap_or(0.0);
+        let offset = (duration - self.playhead).max(0.0);
+        match AudioPlayback::start(path, offset) {
+            Ok(playback) => {
+                playback.set_speed(self.playback_rate.abs().max(0.1) as f32);
+                self.audio_playback = Some(playback);
+                self.status = "reverse playing with mixed project audio".into();
+            }
+            Err(error) => {
+                self.audio_playback = None;
+                self.status = format!("reverse audio unavailable; video-only playback: {error}");
+            }
+        }
+    }
+
+    fn request_reverse_audio(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let revision = project_revision(&project);
+        let output = reverse_audio_cache_path(&project);
+        if output.exists() {
+            self.start_reversed_audio_file(output);
+            return;
+        }
+        if self.reverse_audio_revision == Some(revision) && self.reverse_audio_task.is_some() {
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = render_audio_mix(&project, "out/.cache")
+                .map_err(|error| error.to_string())
+                .and_then(|mix| reverse_audio_file(&mix, &output).map(|_| output));
+            let _ = sender.send(result);
+        });
+        self.reverse_audio_task = Some(receiver);
+        self.reverse_audio_revision = Some(revision);
+        self.status = "preparing reversed project audio...".into();
     }
 
     fn request_playback(&mut self) {
@@ -2205,7 +2262,13 @@ impl eframe::App for RustcutApp {
             if self.pending_play {
                 self.pending_play = false;
                 match result {
-                    Ok(path) => self.start_audio_file(path),
+                    Ok(path) => {
+                        if self.playback_rate < 0.0 {
+                            self.request_reverse_audio();
+                        } else {
+                            self.start_audio_file(path);
+                        }
+                    }
                     Err(error) => {
                         self.status = format!("audio mix failed; video-only playback: {error}");
                     }
@@ -2216,6 +2279,32 @@ impl eframe::App for RustcutApp {
         if self.audio_task.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
+        let mut reverse_finished = None;
+        let mut reverse_disconnected = false;
+        if let Some(receiver) = &self.reverse_audio_task {
+            match receiver.try_recv() {
+                Ok(result) => reverse_finished = Some(result),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => reverse_disconnected = true,
+            }
+        }
+        if reverse_finished.is_some() || reverse_disconnected {
+            self.reverse_audio_task = None;
+        }
+        if let Some(result) = reverse_finished {
+            match result {
+                Ok(path) => {
+                    if self.playing && self.playback_rate < 0.0 {
+                        self.start_reversed_audio_file(path);
+                    }
+                }
+                Err(error) => self.status = format!("reverse audio preparation failed: {error}"),
+            }
+        }
+        if self.reverse_audio_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+
         let mut motion_finished = Vec::new();
         let mut motion_disconnected = Vec::new();
         for (clip_id, receiver) in &self.motion_track_tasks {
@@ -2533,6 +2622,7 @@ impl eframe::App for RustcutApp {
                     self.playback_rate = -1.0;
                     self.pending_play = false;
                     self.audio_playback = None;
+                    self.request_reverse_audio();
                 }
             }
             for (key, angle) in [
@@ -2578,7 +2668,7 @@ impl eframe::App for RustcutApp {
                     1.0
                 };
                 self.playhead = (self.playhead - frame_step * multiplier).max(0.0);
-                if self.playing && self.playback_rate > 0.0 {
+                if self.playing && self.playback_rate.abs() > 0.0 {
                     self.restart_audio_at_playhead();
                 }
             }
@@ -2593,7 +2683,7 @@ impl eframe::App for RustcutApp {
                     .map(|project| project.duration())
                     .unwrap_or(0.0);
                 self.playhead = (self.playhead + frame_step * multiplier).min(duration);
-                if self.playing && self.playback_rate > 0.0 {
+                if self.playing && self.playback_rate.abs() > 0.0 {
                     self.restart_audio_at_playhead();
                 }
             }
@@ -6285,6 +6375,38 @@ fn cache_directory(kind: &str) -> PathBuf {
         .join(".cache")
         .join("rustcut")
         .join(kind)
+}
+
+fn reverse_audio_cache_path(project: &Project) -> PathBuf {
+    audio_cache_path(project, "out/.cache").with_extension("reverse.wav")
+}
+
+fn reverse_audio_file(input: &Path, output: &Path) -> Result<(), String> {
+    if output.exists() {
+        return Ok(());
+    }
+    let temporary = output.with_extension("reverse-tmp.wav");
+    let status = ProcessCommand::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            &input.to_string_lossy(),
+            "-af",
+            "areverse",
+            "-c:a",
+            "pcm_s16le",
+        ])
+        .arg(&temporary)
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() {
+        let _ = std::fs::remove_file(&temporary);
+        return Err("ffmpeg areverse failed".into());
+    }
+    std::fs::rename(&temporary, output).map_err(|error| error.to_string())
 }
 
 fn track_center_motion(
