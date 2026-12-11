@@ -53,6 +53,8 @@ pub struct LayerTransform {
     pub y: f64,
     pub scale_x: f64,
     pub scale_y: f64,
+    pub anchor_x: f64,
+    pub anchor_y: f64,
 }
 
 impl Default for LayerTransform {
@@ -62,6 +64,8 @@ impl Default for LayerTransform {
             y: 0.0,
             scale_x: 1.0,
             scale_y: 1.0,
+            anchor_x: 0.5,
+            anchor_y: 0.5,
         }
     }
 }

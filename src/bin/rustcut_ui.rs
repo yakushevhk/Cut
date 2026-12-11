@@ -1699,6 +1699,11 @@ impl eframe::App for RustcutApp {
                                 egui::Slider::new(&mut transform.scale_y, 0.05..=4.0)
                                     .text("scale y"),
                             );
+                            ui.horizontal(|ui| {
+                                ui.label("anchor");
+                                ui.add(egui::DragValue::new(&mut transform.anchor_x).speed(0.01));
+                                ui.add(egui::DragValue::new(&mut transform.anchor_y).speed(0.01));
+                            });
                             ui.add(
                                 egui::Slider::new(&mut transform.rotation_degrees, -180.0..=180.0)
                                     .text("rotation"),
