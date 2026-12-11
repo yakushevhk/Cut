@@ -386,6 +386,77 @@ impl RustcutApp {
         self.status = format!("nested {} clip(s) into compound", selected.len());
     }
 
+    fn freeze_selected_frame(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((_, clip)) = project.find_clip(&selected) else {
+            return;
+        };
+        if clip.asset.media_type != AssetType::Video
+            || self.playhead <= clip.timeline_start
+            || self.playhead >= clip.end()
+        {
+            self.status = "place the playhead inside a video clip to freeze".into();
+            return;
+        }
+        let elapsed = (self.playhead - clip.timeline_start) * clip.speed;
+        let source_time = if clip.reverse {
+            clip.source_out() - elapsed
+        } else {
+            clip.source_in + elapsed
+        };
+        let output = PathBuf::from(&clip.asset.path)
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join(format!(
+                ".rustcut-freeze-{}-{}.png",
+                clip.id,
+                (self.playhead * 1000.0).round() as u64
+            ));
+        let result = ProcessCommand::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-ss",
+                &format!("{source_time:.3}"),
+                "-i",
+                &clip.asset.path,
+                "-frames:v",
+                "1",
+                output.to_string_lossy().as_ref(),
+            ])
+            .output();
+        match result {
+            Ok(process) if process.status.success() && output.exists() => {
+                let unique = unique_id("freeze");
+                self.execute(Command::InsertFreezeFrame {
+                    clip_id: selected.clone(),
+                    at: self.playhead,
+                    duration: 2.0,
+                    image_path: output.to_string_lossy().into_owned(),
+                    freeze_id: unique.clone(),
+                    left_id: format!("{unique}-left"),
+                    right_id: format!("{unique}-right"),
+                });
+                self.selected_clip = Some(unique);
+                self.status = "freeze frame inserted".into();
+            }
+            Ok(process) => {
+                self.status = format!(
+                    "freeze extraction failed: {}",
+                    String::from_utf8_lossy(&process.stderr).trim()
+                );
+            }
+            Err(error) => self.status = format!("freeze extraction failed: {error}"),
+        }
+    }
+
     fn copy_selected(&mut self) {
         let Some(project) = self.project().cloned() else {
             return;
@@ -1557,8 +1628,15 @@ impl eframe::App for RustcutApp {
                                     }
                                     ui.label("nested project");
                                 });
-                            } else if ui.small_button("make compound").clicked() {
-                                self.compound_selected_clip();
+                            } else {
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.small_button("make compound").clicked() {
+                                        self.compound_selected_clip();
+                                    }
+                                    if ui.small_button("freeze frame").clicked() {
+                                        self.freeze_selected_frame();
+                                    }
+                                });
                             }
                             let mut transform = clip.transform.clone();
                             let original_transform = transform.clone();

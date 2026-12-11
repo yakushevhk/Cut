@@ -743,3 +743,27 @@ fn close_gap_shifts_following_clips() {
     let second = engine.project().find_clip("b").unwrap().1;
     assert!((second.timeline_start - 2.0).abs() < 0.000_001);
 }
+
+#[test]
+fn freeze_frame_inserts_image_and_ripples_following_media() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::InsertFreezeFrame {
+            clip_id: "a".into(),
+            at: 1.0,
+            duration: 2.0,
+            image_path: "freeze.png".into(),
+            freeze_id: "freeze".into(),
+            left_id: "a-left".into(),
+            right_id: "a-right".into(),
+        })
+        .unwrap();
+    let freeze = engine.project().find_clip("freeze").unwrap().1;
+    assert_eq!(freeze.timeline_start, 1.0);
+    assert_eq!(freeze.duration, 2.0);
+    assert_eq!(freeze.asset.media_type, AssetType::Image);
+    let right = engine.project().find_clip("a-right").unwrap().1;
+    assert_eq!(right.timeline_start, 3.0);
+    let following = engine.project().find_clip("b").unwrap().1;
+    assert_eq!(following.timeline_start, 5.0);
+}

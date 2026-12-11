@@ -96,6 +96,15 @@ pub enum Command {
         left_id: String,
         right_id: String,
     },
+    InsertFreezeFrame {
+        clip_id: String,
+        at: f64,
+        duration: f64,
+        image_path: String,
+        freeze_id: String,
+        left_id: String,
+        right_id: String,
+    },
     SetOpacity {
         clip_id: String,
         opacity: f64,
@@ -648,6 +657,97 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             right.name = format!("{} B", right.name);
             track.clips.push(left);
             track.clips.push(right);
+        }
+        Command::InsertFreezeFrame {
+            clip_id,
+            at,
+            duration,
+            image_path,
+            freeze_id,
+            left_id,
+            right_id,
+        } => {
+            if duration <= 0.0 || !duration.is_finite() {
+                return Err(CommandError::Invalid(
+                    "freeze duration must be positive".into(),
+                ));
+            }
+            if project.find_clip(&freeze_id).is_some()
+                || project.find_clip(&left_id).is_some()
+                || project.find_clip(&right_id).is_some()
+                || freeze_id == left_id
+                || freeze_id == right_id
+                || left_id == right_id
+            {
+                return Err(CommandError::Invalid(
+                    "freeze frame ids must be distinct and unused".into(),
+                ));
+            }
+            let track = project
+                .tracks
+                .iter_mut()
+                .find(|track| track.clips.iter().any(|clip| clip.id == clip_id))
+                .ok_or_else(|| CommandError::ClipNotFound(clip_id.clone()))?;
+            ensure_unlocked(track.id.clone(), track.locked)?;
+            let index = track
+                .clips
+                .iter()
+                .position(|clip| clip.id == clip_id)
+                .expect("checked above");
+            let original = track.clips.remove(index);
+            if at <= original.timeline_start || at >= original.end() {
+                track.clips.insert(index, original);
+                return Err(CommandError::Invalid(
+                    "freeze point must be inside the clip".into(),
+                ));
+            }
+            let left_duration = at - original.timeline_start;
+            let mut left = original.clone();
+            left.id = left_id;
+            left.duration = left_duration;
+            left.name = format!("{} A", original.name);
+            let mut right = original.clone();
+            right.id = right_id;
+            right.timeline_start = at;
+            right.duration -= left_duration;
+            right.source_in += left_duration * right.speed;
+            right.name = format!("{} B", original.name);
+            track.clips.push(left);
+            track.clips.push(right);
+            for clip in track
+                .clips
+                .iter_mut()
+                .filter(|clip| clip.timeline_start >= at - 0.000_001)
+            {
+                clip.timeline_start += duration;
+            }
+            track.clips.push(Clip {
+                id: freeze_id,
+                name: format!("{} freeze", original.name),
+                color: original.color.clone(),
+                asset: crate::model::AssetRef {
+                    path: image_path,
+                    proxy_path: None,
+                    media_type: crate::model::AssetType::Image,
+                },
+                text_content: None,
+                text_style: None,
+                timeline_start: at,
+                duration,
+                source_in: 0.0,
+                speed: 1.0,
+                reverse: false,
+                crop: crate::model::Crop::default(),
+                mask: None,
+                transition_out: None,
+                blend_mode: crate::model::BlendMode::Normal,
+                transform: crate::model::Transform::default(),
+                opacity: 1.0,
+                volume: 0.0,
+                pan: 0.0,
+                effects: Vec::new(),
+                keyframes: Vec::new(),
+            });
         }
         Command::SetOpacity { clip_id, opacity } => {
             if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
