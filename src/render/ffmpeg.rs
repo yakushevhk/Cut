@@ -360,40 +360,148 @@ pub fn start_primary_preview_stream(
     let Some(track) = project.primary_video_track() else {
         return Ok(None);
     };
-    if track.clips.len() != 1
-        || !collect_overlay_clips(project).is_empty()
-        || !collect_text_clips(project).is_empty()
+    let clips = track.ordered_clips();
+    if clips.is_empty()
+        || clips.iter().any(|clip| clip.transition_out.is_some())
+        || time < 0.0
+        || time >= track.clips.iter().map(Clip::end).fold(0.0, f64::max)
     {
         return Ok(None);
     }
-    let clip = &track.clips[0];
-    if clip.transition_out.is_some()
-        || (clip.speed - 1.0).abs() > 0.000_001
-        || time < clip.timeline_start
-        || time >= clip.end()
-    {
-        return Ok(None);
+
+    let mut args = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
+    enum Segment<'a> {
+        Clip(&'a Clip),
+        Gap(f64),
     }
-    let source_time = clip.source_in + (time - clip.timeline_start) * clip.speed;
-    let video_filter = format!("{},format=rgba", video_filter_chain(project, clip, config));
+    let mut segments = Vec::new();
+    let mut cursor = 0.0;
+    for clip in clips {
+        if clip.timeline_start > cursor + 0.000_001 {
+            segments.push(Segment::Gap(clip.timeline_start - cursor));
+        }
+        segments.push(Segment::Clip(clip));
+        cursor = cursor.max(clip.end());
+    }
+
+    let mut filters = Vec::new();
+    let mut concat_inputs = Vec::new();
+    for (index, segment) in segments.iter().enumerate() {
+        let label = format!("ps{index}");
+        match segment {
+            Segment::Gap(duration) => {
+                args.extend([
+                    "-f".into(),
+                    "lavfi".into(),
+                    "-i".into(),
+                    format!(
+                        "color=c={}:s={}x{}:r={}:d={}",
+                        project.canvas.background,
+                        project.canvas.width,
+                        project.canvas.height,
+                        format_number(project.frame_rate),
+                        format_number(*duration)
+                    ),
+                ]);
+                filters.push(format!(
+                    "[{index}:v]fps={},format={}[{}]",
+                    format_number(project.frame_rate),
+                    config.pixel_format,
+                    label
+                ));
+            }
+            Segment::Clip(clip) => {
+                match clip.asset.media_type {
+                    crate::model::AssetType::Image => {
+                        args.extend([
+                            "-loop".into(),
+                            "1".into(),
+                            "-t".into(),
+                            format_time(clip.source_duration()),
+                            "-i".into(),
+                            clip.asset.path.clone(),
+                        ]);
+                    }
+                    _ => {
+                        args.extend([
+                            "-ss".into(),
+                            format_time(clip.source_in),
+                            "-t".into(),
+                            format_time(clip.source_duration()),
+                            "-i".into(),
+                            clip.asset.path.clone(),
+                        ]);
+                    }
+                }
+                filters.push(format!(
+                    "[{index}:v]{},setpts=PTS-STARTPTS[{}]",
+                    video_filter_chain(project, clip, config),
+                    label
+                ));
+            }
+        }
+        concat_inputs.push(format!("[{label}]"));
+    }
+    let overlay_clips = collect_overlay_clips(project);
+    let text_clips = collect_text_clips(project);
+    let first_overlay_input = segments.len();
+    for clip in &overlay_clips {
+        match clip.asset.media_type {
+            crate::model::AssetType::Image => {
+                args.extend([
+                    "-loop".into(),
+                    "1".into(),
+                    "-t".into(),
+                    format_time(clip.duration),
+                    "-i".into(),
+                    clip.asset.path.clone(),
+                ]);
+            }
+            _ => {
+                args.extend([
+                    "-ss".into(),
+                    format_time(clip.source_in),
+                    "-t".into(),
+                    format_time(clip.source_duration()),
+                    "-i".into(),
+                    clip.asset.path.clone(),
+                ]);
+            }
+        }
+    }
+    filters.push(format!(
+        "{}concat=n={}:v=1:a=0[pcat]",
+        concat_inputs.join(""),
+        segments.len()
+    ));
+    filters.push(format!(
+        "[pcat]trim=start={},format=rgba[pbase]",
+        format_time(time)
+    ));
+    let visual_output = append_visual_composite_filters(
+        project,
+        &mut filters,
+        "pbase".into(),
+        &overlay_clips,
+        &text_clips,
+        first_overlay_input,
+    );
+    filters.push(format!("[{visual_output}]format=rgba[pout]"));
+    args.extend([
+        "-filter_complex".into(),
+        filters.join(";"),
+        "-map".into(),
+        "[pout]".into(),
+        "-an".into(),
+        "-f".into(),
+        "rawvideo".into(),
+        "-pix_fmt".into(),
+        "rgba".into(),
+        "pipe:1".into(),
+    ]);
+
     let mut child = Command::new("ffmpeg")
-        .args([
-            "-hide_banner".into(),
-            "-loglevel".into(),
-            "error".into(),
-            "-ss".into(),
-            format_time(source_time),
-            "-i".into(),
-            clip.asset.path.clone(),
-            "-an".into(),
-            "-vf".into(),
-            video_filter,
-            "-f".into(),
-            "rawvideo".into(),
-            "-pix_fmt".into(),
-            "rgba".into(),
-            "pipe:1".into(),
-        ])
+        .args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -735,68 +843,16 @@ fn collect_audio_clips(project: &Project) -> Vec<Clip> {
     clips
 }
 
-fn apply_composite_pass(
+fn append_visual_composite_filters(
     project: &Project,
-    base_input: &Path,
-    output: &Path,
+    parts: &mut Vec<String>,
+    mut current: String,
     clips: &[Clip],
     text_clips: &[Clip],
-    audio_clips: &[Clip],
-    config: &ExportConfig,
-) -> Result<(), ExportError> {
-    let mut args = vec![
-        "-hide_banner".into(),
-        "-y".into(),
-        "-i".into(),
-        base_input.to_string_lossy().into_owned(),
-    ];
-    for clip in clips {
-        match clip.asset.media_type {
-            crate::model::AssetType::Image => {
-                args.extend([
-                    "-loop".into(),
-                    "1".into(),
-                    "-t".into(),
-                    format_time(clip.duration),
-                    "-i".into(),
-                    clip.asset.path.clone(),
-                ]);
-            }
-            _ => {
-                args.extend([
-                    "-ss".into(),
-                    format_time(clip.source_in),
-                    "-t".into(),
-                    format_time(clip.source_duration()),
-                    "-i".into(),
-                    clip.asset.path.clone(),
-                ]);
-            }
-        }
-    }
-
-    let mut next_audio_input = 1 + clips.len();
-    let mut audible_inputs = Vec::new();
-    for clip in audio_clips {
-        if !probe_has_audio(&clip.asset.path)? {
-            continue;
-        }
-        args.extend([
-            "-ss".into(),
-            format_time(clip.source_in),
-            "-t".into(),
-            format_time(clip.source_duration()),
-            "-i".into(),
-            clip.asset.path.clone(),
-        ]);
-        audible_inputs.push((next_audio_input, clip));
-        next_audio_input += 1;
-    }
-
-    let mut parts = Vec::new();
-    let mut current = "0:v".to_string();
+    first_input_index: usize,
+) -> String {
     for (index, clip) in clips.iter().enumerate() {
-        let input_index = index + 1;
+        let input_index = first_input_index + index;
         let overlay_label = format!("ov{index}");
         let output_label = format!("vout{index}");
         let start = clip.timeline_start;
@@ -952,6 +1008,71 @@ fn apply_composite_pass(
         ));
         current = output_label;
     }
+    current
+}
+
+fn apply_composite_pass(
+    project: &Project,
+    base_input: &Path,
+    output: &Path,
+    clips: &[Clip],
+    text_clips: &[Clip],
+    audio_clips: &[Clip],
+    config: &ExportConfig,
+) -> Result<(), ExportError> {
+    let mut args = vec![
+        "-hide_banner".into(),
+        "-y".into(),
+        "-i".into(),
+        base_input.to_string_lossy().into_owned(),
+    ];
+    for clip in clips {
+        match clip.asset.media_type {
+            crate::model::AssetType::Image => {
+                args.extend([
+                    "-loop".into(),
+                    "1".into(),
+                    "-t".into(),
+                    format_time(clip.duration),
+                    "-i".into(),
+                    clip.asset.path.clone(),
+                ]);
+            }
+            _ => {
+                args.extend([
+                    "-ss".into(),
+                    format_time(clip.source_in),
+                    "-t".into(),
+                    format_time(clip.source_duration()),
+                    "-i".into(),
+                    clip.asset.path.clone(),
+                ]);
+            }
+        }
+    }
+
+    let mut next_audio_input = 1 + clips.len();
+    let mut audible_inputs = Vec::new();
+    for clip in audio_clips {
+        if !probe_has_audio(&clip.asset.path)? {
+            continue;
+        }
+        args.extend([
+            "-ss".into(),
+            format_time(clip.source_in),
+            "-t".into(),
+            format_time(clip.source_duration()),
+            "-i".into(),
+            clip.asset.path.clone(),
+        ]);
+        audible_inputs.push((next_audio_input, clip));
+        next_audio_input += 1;
+    }
+
+    let mut parts = Vec::new();
+    let current = "0:v".to_string();
+    let current =
+        append_visual_composite_filters(project, &mut parts, current, clips, text_clips, 1);
     let mut audio_inputs = vec!["[0:a]".to_string()];
     for (input_index, clip) in &audible_inputs {
         let label = format!("amixsrc{input_index}");
@@ -1389,11 +1510,11 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
             "pad={}:{}:(ow-iw)/2:(oh-ih)/2:color={}",
             project.canvas.width, project.canvas.height, project.canvas.background
         ),
-        format!("fps={}", format_number(project.frame_rate)),
     ]);
     if (clip.speed - 1.0).abs() > 0.000_001 {
         filters.push(format!("setpts=PTS/{}", format_number(clip.speed)));
     }
+    filters.push(format!("fps={}", format_number(project.frame_rate)));
     filters.extend(effect_filters(clip));
     filters.push(format!("format={}", config.pixel_format));
     filters.join(",")
