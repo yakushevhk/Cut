@@ -66,6 +66,7 @@ struct RustcutApp {
     status: String,
     preview_time: f64,
     preview_scale: f64,
+    show_safe_guides: bool,
     preview_texture: Option<egui::TextureHandle>,
     preview_image: Option<ColorImage>,
     export_path: String,
@@ -131,6 +132,7 @@ impl Default for RustcutApp {
             status: "open a project file or start with out/demo.project.json".into(),
             preview_time: -1.0,
             preview_scale: 0.5,
+            show_safe_guides: false,
             preview_texture: None,
             preview_image: None,
             export_path: "out/export.mp4".into(),
@@ -4011,6 +4013,7 @@ impl eframe::App for RustcutApp {
                         ui.selectable_value(&mut self.preview_scale, 0.5, "half");
                         ui.selectable_value(&mut self.preview_scale, 1.0, "full");
                     });
+                ui.checkbox(&mut self.show_safe_guides, "safe guides");
             });
             let project = self.project().cloned();
             if let Some(project) = project {
@@ -4051,7 +4054,33 @@ impl eframe::App for RustcutApp {
                     let width = available.x.min(available.y * image_aspect);
                     let size = Vec2::new(width, width / image_aspect);
                     ui.centered_and_justified(|ui| {
-                        ui.image((texture.id(), size));
+                        let response = ui.image((texture.id(), size));
+                        if self.show_safe_guides {
+                            let painter = ui.painter();
+                            let rect = response.rect;
+                            for (fraction, color) in [
+                                (0.9, Color32::from_rgba_unmultiplied(255, 210, 60, 180)),
+                                (0.8, Color32::from_rgba_unmultiplied(255, 100, 100, 180)),
+                            ] {
+                                let width = rect.width() * fraction;
+                                let height = rect.height() * fraction;
+                                let guide = Rect::from_center_size(rect.center(), Vec2::new(width, height));
+                                painter.rect_stroke(
+                                    guide,
+                                    0.0,
+                                    Stroke::new(1.0_f32, color),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            painter.line_segment(
+                                [rect.center_top(), rect.center_bottom()],
+                                Stroke::new(0.7_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 80)),
+                            );
+                            painter.line_segment(
+                                [rect.left_center(), rect.right_center()],
+                                Stroke::new(0.7_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 80)),
+                            );
+                        }
                     });
                 } else {
                     ui.label("no decodable source frame at playhead");
