@@ -800,3 +800,20 @@ fn reverse_split_keeps_correct_source_window() {
     assert_eq!(right.source_in, before.source_in);
     assert!((right.source_out() - before.source_out() + 1.0).abs() < 0.000_001);
 }
+
+#[test]
+fn ripple_insert_splits_and_shifts_timeline() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::RippleInsertTime {
+            at: 1.0,
+            duration: 2.0,
+        })
+        .unwrap();
+    let left = engine.project().find_clip("a-ripple-left").unwrap().1;
+    assert_eq!(left.end(), 1.0);
+    let right = engine.project().find_clip("a-ripple-right").unwrap().1;
+    assert_eq!(right.timeline_start, 3.0);
+    let following = engine.project().find_clip("b").unwrap().1;
+    assert_eq!(following.timeline_start, 5.0);
+}

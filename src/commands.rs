@@ -80,6 +80,10 @@ pub enum Command {
         track_id: String,
         at: f64,
     },
+    RippleInsertTime {
+        at: f64,
+        duration: f64,
+    },
     SlipClip {
         clip_id: String,
         source_delta: f64,
@@ -471,6 +475,52 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             mutate_clip(project, &clip_id, |clip| {
                 clip.source_in = (clip.source_in + source_delta).max(0.0);
             })?;
+        }
+        Command::RippleInsertTime { at, duration } => {
+            if !at.is_finite() || at < 0.0 || !duration.is_finite() || duration <= 0.0 {
+                return Err(CommandError::Invalid(
+                    "ripple insert requires a positive finite duration".into(),
+                ));
+            }
+            for track in &mut project.tracks {
+                if track.locked {
+                    continue;
+                }
+                let spanning: Vec<String> = track
+                    .clips
+                    .iter()
+                    .filter(|clip| at > clip.timeline_start && at < clip.end())
+                    .map(|clip| clip.id.clone())
+                    .collect();
+                for clip_id in spanning {
+                    let index = track
+                        .clips
+                        .iter()
+                        .position(|clip| clip.id == clip_id)
+                        .expect("collected above");
+                    let original = track.clips.remove(index);
+                    let left_duration = at - original.timeline_start;
+                    let mut left = original.clone();
+                    left.id = format!("{}-ripple-left", original.id);
+                    left.duration = left_duration;
+                    let mut right = original;
+                    right.id = format!("{}-ripple-right", right.id);
+                    right.timeline_start = at;
+                    right.duration -= left_duration;
+                    if !right.reverse {
+                        right.source_in += left_duration * right.speed;
+                    }
+                    track.clips.push(left);
+                    track.clips.push(right);
+                }
+                for clip in track
+                    .clips
+                    .iter_mut()
+                    .filter(|clip| clip.timeline_start >= at - 0.000_001)
+                {
+                    clip.timeline_start += duration;
+                }
+            }
         }
         Command::CloseGap { track_id, at } => {
             let track = project

@@ -56,6 +56,7 @@ struct RustcutApp {
     selected_clip: Option<String>,
     selected_clips: Vec<String>,
     clipboard: Vec<(Clip, String)>,
+    paste_insert_mode: bool,
     status: String,
     preview_time: f64,
     preview_texture: Option<egui::TextureHandle>,
@@ -110,6 +111,7 @@ impl Default for RustcutApp {
             selected_clip: None,
             selected_clips: Vec::new(),
             clipboard: Vec::new(),
+            paste_insert_mode: false,
             status: "open a project file or start with out/demo.project.json".into(),
             preview_time: -1.0,
             preview_texture: None,
@@ -545,7 +547,18 @@ impl RustcutApp {
             .iter()
             .map(|(clip, _)| clip.timeline_start)
             .fold(f64::INFINITY, f64::min);
+        let clipboard_span = self
+            .clipboard
+            .iter()
+            .map(|(clip, _)| clip.end() - first_start)
+            .fold(0.0, f64::max);
         let mut commands = Vec::new();
+        if self.paste_insert_mode && clipboard_span > 0.0 {
+            commands.push(Command::RippleInsertTime {
+                at: self.playhead,
+                duration: clipboard_span,
+            });
+        }
         let mut pasted_ids = Vec::new();
         for (template, source_track_id) in &self.clipboard {
             let Some(source_track) = project
@@ -571,7 +584,11 @@ impl RustcutApp {
             let mut clip = template.clone();
             clip.id = unique_id("paste");
             let desired = self.playhead + (template.timeline_start - first_start);
-            clip.timeline_start = find_free_start(target_track, desired.max(0.0), clip.duration);
+            clip.timeline_start = if self.paste_insert_mode {
+                desired.max(0.0)
+            } else {
+                find_free_start(target_track, desired.max(0.0), clip.duration)
+            };
             pasted_ids.push(clip.id.clone());
             commands.push(Command::AddClip {
                 track_id: target_track.id.clone(),
@@ -2723,6 +2740,7 @@ impl eframe::App for RustcutApp {
                         );
                         ui.checkbox(&mut self.snapping_enabled, "snap");
                         ui.checkbox(&mut self.loop_playback, "loop");
+                        ui.checkbox(&mut self.paste_insert_mode, "ripple paste");
                         if ui.small_button("fit").clicked() {
                             self.timeline_zoom = 1.0;
                             self.timeline_view_start = 0.0;
