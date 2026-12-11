@@ -69,6 +69,14 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                 let amount = number_param(&effect.params, "amount", 12.0).clamp(1.0, 97.0);
                 filters.push(format!("afftdn=nr={}", format_number(amount)));
             }
+            EffectKind::PitchShift => {
+                let semitones = number_param(&effect.params, "semitones", 0.0).clamp(-24.0, 24.0);
+                let ratio = 2.0_f64.powf(semitones / 12.0);
+                filters.push(format!(
+                    "rubberband=pitch={}:formant=preserved",
+                    format_number(ratio)
+                ));
+            }
             EffectKind::LoudnessNormalize => {
                 filters.push("loudnorm=I=-16:TP=-1.5:LRA=11".into());
             }

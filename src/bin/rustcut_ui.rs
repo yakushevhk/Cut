@@ -3653,6 +3653,18 @@ impl eframe::App for RustcutApp {
                                             effect.params = json!({"strength": strength});
                                         }
                                     }
+                                    EffectKind::PitchShift => {
+                                        let mut semitones = effect_amount(effect, "semitones", 0.0);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut semitones, -12.0..=12.0)
+                                                    .text("semitones"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"semitones": semitones});
+                                        }
+                                    }
                                     EffectKind::NoiseReduction => {
                                         let mut amount = effect_amount(effect, "amount", 12.0);
                                         if ui
@@ -3766,6 +3778,7 @@ impl eframe::App for RustcutApp {
                                     ("+treble", EffectKind::Treble),
                                     ("+loudnorm", EffectKind::LoudnessNormalize),
                                     ("+denoise", EffectKind::NoiseReduction),
+                                    ("+pitch", EffectKind::PitchShift),
                                     ("+video denoise", EffectKind::VideoDenoise),
                                     ("+curves", EffectKind::Curves),
                                     ("+color balance", EffectKind::ColorBalance),
@@ -4944,6 +4957,7 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::Treble => "treble",
         EffectKind::LoudnessNormalize => "loudness normalize",
         EffectKind::NoiseReduction => "noise reduction",
+        EffectKind::PitchShift => "pitch shift",
         EffectKind::VideoDenoise => "video denoise",
         EffectKind::Curves => "curves",
         EffectKind::ColorBalance => "color balance",
@@ -4978,6 +4992,7 @@ fn make_effect(kind: EffectKind) -> Effect {
         }
         EffectKind::Bass | EffectKind::Treble => json!({"gain": 0.0}),
         EffectKind::NoiseReduction => json!({"amount": 12.0}),
+        EffectKind::PitchShift => json!({"semitones": 0.0}),
         EffectKind::VideoDenoise => json!({"strength": 4.0}),
         EffectKind::Curves => json!({"shadows": 0.0, "midtones": 0.0, "highlights": 0.0}),
         EffectKind::ColorBalance => {
