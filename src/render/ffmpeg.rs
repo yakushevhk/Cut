@@ -2504,33 +2504,37 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<Stri
     let y0 = format!("({mask_y})*H");
     let x1 = format!("({mask_x}+{mask_width})*W");
     let y1 = format!("({mask_y}+{mask_height})*H");
-    let cx_norm = format_number(mask.x + mask.width / 2.0);
-    let cy_norm = format_number(mask.y + mask.height / 2.0);
-    let radians = mask.rotation_degrees.to_radians();
-    let (xu, yv) = if radians.abs() > 0.000_001 {
-        let cos = format_number(radians.cos());
-        let sin = format_number(radians.sin());
-        (
-            format!("({cx_norm}+((X/W-{cx_norm})*{cos}+(Y/H-{cy_norm})*{sin}))"),
-            format!("({cy_norm}+(-(X/W-{cx_norm})*{sin}+(Y/H-{cy_norm})*{cos}))"),
-        )
-    } else {
-        ("X/W".to_string(), "Y/H".to_string())
-    };
+    let cx_norm = format!("({mask_x}+({mask_width})/2)");
+    let cy_norm = format!("({mask_y}+({mask_height})/2)");
+    let rotation_degrees = keyframed_time_expression_with_var(
+        clip,
+        "mask.rotation",
+        mask.rotation_degrees,
+        time_origin,
+        "T",
+    );
+    let radians = format!("(({rotation_degrees})*PI/180)");
+    let cos = format!("cos({radians})");
+    let sin = format!("sin({radians})");
+    let xu = format!("({cx_norm}+((X/W-{cx_norm})*{cos}+(Y/H-{cy_norm})*{sin}))");
+    let yv = format!("({cy_norm}+(-(X/W-{cx_norm})*{sin}+(Y/H-{cy_norm})*{cos}))");
     let coverage = match mask.kind {
         MaskKind::Rectangle => {
+            let xp = format!("({xu})*W");
+            let yp = format!("({yv})*H");
             if mask.feather <= 0.000_001 {
-                format!("between(X,{x0},{x1})*between(Y,{y0},{y1})")
+                format!("between({xp},{x0},{x1})*between({yp},{y0},{y1})")
             } else {
                 let feather = format!("max({mask_feather},0.000001)*min(W,H)");
-                format!(
-                    "min(max(min((X-({x0}))/({feather}),(({x1})-X)/({feather}),min((Y-({y0}))/({feather}),(({y1})-Y)/({feather}))),0),1)"
-                )
+                let horizontal =
+                    format!("min(({xp}-({x0}))/({feather}),(({x1})-{xp})/({feather}))");
+                let vertical = format!("min(({yp}-({y0}))/({feather}),(({y1})-{yp})/({feather}))");
+                format!("min(max(min({horizontal},{vertical}),0),1)")
             }
         }
         MaskKind::Linear => {
             let width = format!("max({mask_width},0.000001)");
-            let progress = format!("(X/W-({mask_x}))/{width}");
+            let progress = format!("(({xu})-({mask_x}))/{width}");
             if mask.feather <= 0.000_001 {
                 format!("min(max({progress},0),1)")
             } else {
@@ -2541,7 +2545,7 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<Stri
         MaskKind::Mirror => {
             let center = format!("({mask_x}+({mask_width})/2)");
             let half_width = format!("max(({mask_width})/2,0.000001)");
-            let distance = format!("abs((X/W-{center})/{half_width})");
+            let distance = format!("abs(({xu}-{center})/{half_width})");
             if mask.feather <= 0.000_001 {
                 format!("min(max(1-({distance}),0),1)")
             } else {

@@ -4004,6 +4004,7 @@ impl eframe::App for RustcutApp {
                                 "mask.width".to_string(),
                                 "mask.height".to_string(),
                                 "mask.feather".to_string(),
+                                "mask.rotation".to_string(),
                             ];
                             for effect in &clip.effects {
                                 let effect_name = match effect.kind {
@@ -4847,6 +4848,11 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
         "mask.width" => clip.mask.as_ref().map(|mask| mask.width).unwrap_or(1.0),
         "mask.height" => clip.mask.as_ref().map(|mask| mask.height).unwrap_or(1.0),
         "mask.feather" => clip.mask.as_ref().map(|mask| mask.feather).unwrap_or(0.0),
+        "mask.rotation" => clip
+            .mask
+            .as_ref()
+            .map(|mask| mask.rotation_degrees)
+            .unwrap_or(0.0),
         _ => {
             if let Some(property) = property.strip_prefix("effect.") {
                 let mut parts = property.split('.');
