@@ -2413,6 +2413,16 @@ fn adjustment_effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
                 let strength = number_param(&effect.params, "strength", 10.0).clamp(0.0, 100.0);
                 filters.push(format!("noise=alls={}:allf=t+u", format_number(strength)));
             }
+            EffectKind::VideoDenoise => {
+                let strength = number_param(&effect.params, "strength", 4.0).clamp(0.0, 16.0);
+                filters.push(format!(
+                    "hqdn3d={}:{}:{}:{}",
+                    format_number(strength),
+                    format_number(strength * 0.75),
+                    format_number(strength * 1.5),
+                    format_number(strength * 1.5)
+                ));
+            }
             EffectKind::Lut => {
                 let path = effect
                     .params
@@ -2523,6 +2533,16 @@ fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
             EffectKind::Noise => {
                 let strength = number_param(&effect.params, "strength", 10.0).clamp(0.0, 100.0);
                 filters.push(format!("noise=alls={}:allf=t+u", format_number(strength)));
+            }
+            EffectKind::VideoDenoise => {
+                let strength = number_param(&effect.params, "strength", 4.0).clamp(0.0, 16.0);
+                filters.push(format!(
+                    "hqdn3d={}:{}:{}:{}",
+                    format_number(strength),
+                    format_number(strength * 0.75),
+                    format_number(strength * 1.5),
+                    format_number(strength * 1.5)
+                ));
             }
             EffectKind::Pixelate => {
                 let size = number_param(&effect.params, "size", 8.0).clamp(1.0, 128.0);
