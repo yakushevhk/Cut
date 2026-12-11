@@ -4223,6 +4223,103 @@ impl eframe::App for RustcutApp {
                                         style,
                                     });
                                 }
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label("animation");
+                                    let mut apply_text_animation = |kind: &str| {
+                                        let mut keyframes = clip.keyframes.clone();
+                                        let duration = clip.duration.max(0.1);
+                                        match kind {
+                                            "fade" => {
+                                                upsert_keyframe(&mut keyframes, "opacity", 0.0, 0.0);
+                                                upsert_keyframe(
+                                                    &mut keyframes,
+                                                    "opacity",
+                                                    (0.45_f64).min(duration * 0.3),
+                                                    1.0,
+                                                );
+                                                upsert_keyframe(
+                                                    &mut keyframes,
+                                                    "opacity",
+                                                    (duration - 0.45).max(duration * 0.7),
+                                                    1.0,
+                                                );
+                                                upsert_keyframe(
+                                                    &mut keyframes,
+                                                    "opacity",
+                                                    duration,
+                                                    0.0,
+                                                );
+                                            }
+                                            "slide" => {
+                                                upsert_keyframe(
+                                                    &mut keyframes,
+                                                    "transform.y",
+                                                    0.0,
+                                                    90.0,
+                                                );
+                                                upsert_keyframe(
+                                                    &mut keyframes,
+                                                    "transform.y",
+                                                    (0.55_f64).min(duration * 0.35),
+                                                    0.0,
+                                                );
+                                            }
+                                            "pop" => {
+                                                upsert_keyframe(
+                                                    &mut keyframes,
+                                                    "transform.scale_x",
+                                                    0.0,
+                                                    0.65,
+                                                );
+                                                upsert_keyframe(
+                                                    &mut keyframes,
+                                                    "transform.scale_y",
+                                                    0.0,
+                                                    0.65,
+                                                );
+                                                upsert_keyframe(
+                                                    &mut keyframes,
+                                                    "transform.scale_x",
+                                                    (0.38_f64).min(duration * 0.3),
+                                                    1.0,
+                                                );
+                                                upsert_keyframe(
+                                                    &mut keyframes,
+                                                    "transform.scale_y",
+                                                    (0.38_f64).min(duration * 0.3),
+                                                    1.0,
+                                                );
+                                            }
+                                            _ => {
+                                                keyframes.retain(|track| {
+                                                    !matches!(
+                                                        track.property.as_str(),
+                                                        "opacity"
+                                                            | "transform.y"
+                                                            | "transform.scale_x"
+                                                            | "transform.scale_y"
+                                                    )
+                                                });
+                                            }
+                                        }
+                                        self.execute(Command::SetKeyframes {
+                                            clip_id: selected.clone(),
+                                            keyframes,
+                                        });
+                                    };
+                                    if ui.small_button("fade").clicked() {
+                                        apply_text_animation("fade");
+                                    }
+                                    if ui.small_button("slide up").clicked() {
+                                        apply_text_animation("slide");
+                                    }
+                                    if ui.small_button("pop").clicked() {
+                                        apply_text_animation("pop");
+                                    }
+                                    if ui.small_button("clear").clicked() {
+                                        apply_text_animation("clear");
+                                    }
+                                });
                             }
                             ui.horizontal(|ui| {
                                 if ui.button("Split at playhead").clicked() {
