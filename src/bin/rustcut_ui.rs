@@ -67,6 +67,7 @@ struct RustcutApp {
     preview_time: f64,
     preview_scale: f64,
     preview_texture: Option<egui::TextureHandle>,
+    preview_image: Option<ColorImage>,
     export_path: String,
     export_video_codec: String,
     export_pixel_format: String,
@@ -130,6 +131,7 @@ impl Default for RustcutApp {
             preview_time: -1.0,
             preview_scale: 0.5,
             preview_texture: None,
+            preview_image: None,
             export_path: "out/export.mp4".into(),
             export_video_codec: "libx264".into(),
             export_pixel_format: "yuv420p".into(),
@@ -1733,6 +1735,7 @@ impl eframe::App for RustcutApp {
         if let Some((time, image)) = preview_finished {
             self.preview_task = None;
             if let Some(image) = image {
+                self.preview_image = Some(image.clone());
                 self.preview_texture =
                     Some(ctx.load_texture("rustcut-preview", image, egui::TextureOptions::LINEAR));
                 self.preview_time = time;
@@ -1776,6 +1779,7 @@ impl eframe::App for RustcutApp {
             if let Some((frame_index, image)) = selected {
                 let frame_time = stream.frame_time(frame_index);
                 if (frame_time - self.preview_time).abs() > 0.001 {
+                    self.preview_image = Some(image.clone());
                     self.preview_texture = Some(ctx.load_texture(
                         "rustcut-preview-stream",
                         image,
@@ -3939,6 +3943,11 @@ impl eframe::App for RustcutApp {
                 } else {
                     ui.label("no decodable source frame at playhead");
                 }
+                if let Some(image) = &self.preview_image {
+                    egui::CollapsingHeader::new("scopes")
+                        .default_open(false)
+                        .show(ui, |ui| draw_rgb_histogram(ui, image));
+                }
                 ui.label("preview is composited asynchronously; export additionally renders timing, fades, speed, and audio");
             } else {
                 ui.label("open a project to preview");
@@ -3946,6 +3955,53 @@ impl eframe::App for RustcutApp {
         });
         self.last_playhead = self.playhead;
     }
+}
+
+fn draw_rgb_histogram(ui: &mut egui::Ui, image: &ColorImage) {
+    const BINS: usize = 64;
+    let mut red = [0u32; BINS];
+    let mut green = [0u32; BINS];
+    let mut blue = [0u32; BINS];
+    let mut luma = [0u32; BINS];
+    for pixel in &image.pixels {
+        red[(usize::from(pixel.r()) * BINS / 256).min(BINS - 1)] += 1;
+        green[(usize::from(pixel.g()) * BINS / 256).min(BINS - 1)] += 1;
+        blue[(usize::from(pixel.b()) * BINS / 256).min(BINS - 1)] += 1;
+        let luminance = (0.2126 * f32::from(pixel.r())
+            + 0.7152 * f32::from(pixel.g())
+            + 0.0722 * f32::from(pixel.b())) as usize;
+        luma[(luminance * BINS / 256).min(BINS - 1)] += 1;
+    }
+    let maximum = red
+        .iter()
+        .chain(green.iter())
+        .chain(blue.iter())
+        .chain(luma.iter())
+        .copied()
+        .max()
+        .unwrap_or(1)
+        .max(1) as f32;
+    let desired = Vec2::new(ui.available_width().max(180.0), 82.0);
+    let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 3.0, Color32::from_rgb(18, 20, 25));
+    let draw_series = |values: &[u32; BINS], color: Color32| {
+        let points = values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| {
+                Pos2::new(
+                    rect.left() + rect.width() * index as f32 / (BINS - 1) as f32,
+                    rect.bottom() - (rect.height() - 5.0) * (*value as f32 / maximum).sqrt() - 2.0,
+                )
+            })
+            .collect::<Vec<_>>();
+        painter.add(egui::Shape::line(points, Stroke::new(1.2_f32, color)));
+    };
+    draw_series(&red, Color32::from_rgb(230, 60, 60));
+    draw_series(&green, Color32::from_rgb(70, 220, 90));
+    draw_series(&blue, Color32::from_rgb(70, 130, 240));
+    draw_series(&luma, Color32::from_rgba_unmultiplied(240, 240, 240, 180));
 }
 
 fn clip_property_value(clip: &Clip, property: &str) -> f64 {
