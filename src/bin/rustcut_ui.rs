@@ -533,8 +533,15 @@ impl eframe::App for RustcutApp {
                             }
                         }
                     });
-                    let commands =
-                        draw_timeline(ui, &project, &mut self.playhead, &mut self.selected_clip);
+                    let mut commands = Vec::new();
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        commands = draw_timeline(
+                            ui,
+                            &project,
+                            &mut self.playhead,
+                            &mut self.selected_clip,
+                        );
+                    });
                     for command in commands {
                         self.execute(command);
                     }
@@ -620,7 +627,8 @@ fn draw_timeline(
     selected_clip: &mut Option<String>,
 ) -> Vec<Command> {
     let available = ui.available_size();
-    let desired = Vec2::new(available.x, available.y.max(150.0));
+    let timeline_height = 45.0 + project.tracks.len() as f32 * 50.0;
+    let desired = Vec2::new(available.x, timeline_height.max(150.0));
     let (rect, _timeline_frame_response) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, Color32::from_rgb(18, 20, 25));
