@@ -48,6 +48,10 @@ pub enum Command {
         track_id: String,
         muted: bool,
     },
+    SetTrackSolo {
+        track_id: String,
+        solo: bool,
+    },
     SetTrackLocked {
         track_id: String,
         locked: bool,
@@ -386,6 +390,14 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 .find(|track| track.id == *track_id)
                 .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
             track.volume = volume;
+        }
+        Command::SetTrackSolo { track_id, solo } => {
+            let track = project
+                .tracks
+                .iter_mut()
+                .find(|track| track.id == *track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            track.solo = solo;
         }
         Command::SetTrackLocked { track_id, locked } => {
             let track = project

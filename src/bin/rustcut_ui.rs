@@ -534,6 +534,7 @@ impl RustcutApp {
                     name: track.name.clone(),
                     kind: track.kind,
                     muted: false,
+                    solo: false,
                     locked: false,
                     volume: 1.0,
                     height: 42.0,
@@ -872,6 +873,7 @@ impl RustcutApp {
                     name: "Detached audio".into(),
                     kind: TrackKind::Audio,
                     muted: false,
+                    solo: false,
                     locked: false,
                     volume: 1.0,
                     height: 42.0,
@@ -1102,6 +1104,7 @@ impl RustcutApp {
                 name: format!("{} {}", kind_name, project.tracks.len() + 1),
                 kind,
                 muted: false,
+                solo: false,
                 locked: false,
                 volume: 1.0,
                 height: 42.0,
@@ -1184,6 +1187,7 @@ impl RustcutApp {
                     name: "Captions".into(),
                     kind: TrackKind::Text,
                     muted: false,
+                    solo: false,
                     locked: false,
                     volume: 1.0,
                     height: 42.0,
@@ -1254,6 +1258,7 @@ impl RustcutApp {
                     name: "Text".into(),
                     kind: TrackKind::Text,
                     muted: false,
+                    solo: false,
                     locked: false,
                     volume: 1.0,
                     height: 42.0,
@@ -1355,6 +1360,7 @@ impl RustcutApp {
                     name: "Stickers".into(),
                     kind: TrackKind::Sticker,
                     muted: false,
+                    solo: false,
                     locked: false,
                     volume: 1.0,
                     height: 42.0,
@@ -1428,6 +1434,7 @@ impl RustcutApp {
                     name: "Adjustment".into(),
                     kind: TrackKind::Adjustment,
                     muted: false,
+                    solo: false,
                     locked: false,
                     volume: 1.0,
                     height: 42.0,
@@ -1561,6 +1568,7 @@ impl RustcutApp {
                     },
                     kind: desired_kind,
                     muted: false,
+                    solo: false,
                     locked: false,
                     volume: 1.0,
                     height: 42.0,
@@ -3719,19 +3727,29 @@ impl eframe::App for RustcutApp {
                             ui.horizontal_wrapped(|ui| {
                                 for track in &project.tracks {
                                     if matches!(track.kind, TrackKind::Audio | TrackKind::Video) {
-                                        let mut volume = track.volume;
-                                        if ui
-                                            .add(
-                                                egui::Slider::new(&mut volume, 0.0..=2.0)
-                                                    .text(track.name.clone()),
-                                            )
-                                            .changed()
-                                        {
-                                            self.execute(Command::SetTrackVolume {
-                                                track_id: track.id.clone(),
-                                                volume,
-                                            });
-                                        }
+                                        ui.vertical(|ui| {
+                                            let mut solo = track.solo;
+                                            if ui.checkbox(&mut solo, track.name.clone()).changed()
+                                            {
+                                                self.execute(Command::SetTrackSolo {
+                                                    track_id: track.id.clone(),
+                                                    solo,
+                                                });
+                                            }
+                                            let mut volume = track.volume;
+                                            if ui
+                                                .add(
+                                                    egui::Slider::new(&mut volume, 0.0..=2.0)
+                                                        .text("volume"),
+                                                )
+                                                .changed()
+                                            {
+                                                self.execute(Command::SetTrackVolume {
+                                                    track_id: track.id.clone(),
+                                                    volume,
+                                                });
+                                            }
+                                        });
                                     }
                                 }
                             });

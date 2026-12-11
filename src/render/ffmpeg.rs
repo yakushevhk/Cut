@@ -173,7 +173,12 @@ fn export_project_with_depth(
         .filter(|clip| clip.enabled)
         .map(|clip| {
             let mut clip = clip.clone();
-            clip.volume *= track.volume;
+            let solo_active = project.tracks.iter().any(|track| track.solo);
+            clip.volume *= if solo_active && !track.solo {
+                0.0
+            } else {
+                track.volume
+            };
             clip
         })
         .collect();
@@ -1495,8 +1500,12 @@ fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
 
 fn collect_audio_clips(project: &Project) -> Vec<Clip> {
     let mut clips = Vec::new();
+    let solo_active = project.tracks.iter().any(|track| track.solo);
     for track in &project.tracks {
-        if track.muted || track.kind != crate::model::TrackKind::Audio {
+        if track.muted
+            || (solo_active && !track.solo)
+            || track.kind != crate::model::TrackKind::Audio
+        {
             continue;
         }
         clips.extend(

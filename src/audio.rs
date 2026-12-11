@@ -241,8 +241,12 @@ pub fn render_audio_mix(
 
 fn audible_clips(project: &Project) -> Vec<Clip> {
     let mut clips = Vec::new();
+    let solo_active = project.tracks.iter().any(|track| track.solo);
     for track in &project.tracks {
-        if track.muted || matches!(track.kind, TrackKind::Text | TrackKind::Adjustment) {
+        if track.muted
+            || (solo_active && !track.solo)
+            || matches!(track.kind, TrackKind::Text | TrackKind::Adjustment)
+        {
             continue;
         }
         clips.extend(track.ordered_clips().into_iter().map(|clip| {

@@ -74,6 +74,8 @@ pub struct Track {
     pub name: String,
     pub kind: TrackKind,
     pub muted: bool,
+    #[serde(default)]
+    pub solo: bool,
     pub locked: bool,
     #[serde(default = "default_track_volume")]
     pub volume: f64,
