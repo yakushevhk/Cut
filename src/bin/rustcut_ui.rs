@@ -1815,7 +1815,7 @@ impl eframe::App for RustcutApp {
                                     .text_content
                                     .clone()
                                     .unwrap_or_else(|| clip.asset.path.clone());
-                                if ui.text_edit_singleline(&mut text).changed() {
+                                if ui.add(egui::TextEdit::multiline(&mut text).desired_rows(3)).changed() {
                                     self.execute(Command::SetTextContent {
                                         clip_id: selected.clone(),
                                         text,
