@@ -126,3 +126,31 @@ fn opacity_and_volume_commands_validate_ranges() {
             .is_err()
     );
 }
+
+#[test]
+fn ripple_delete_shifts_following_clips() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::RippleDeleteClip {
+            clip_id: "a".into(),
+        })
+        .unwrap();
+    assert!(engine.project().find_clip("a").is_none());
+    let (_, b) = engine.project().find_clip("b").unwrap();
+    assert_eq!(b.timeline_start, 1.0);
+    assert_eq!(engine.project().duration(), 3.0);
+}
+
+#[test]
+fn slip_changes_source_without_moving_timeline() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::SlipClip {
+            clip_id: "b".into(),
+            source_delta: 0.75,
+        })
+        .unwrap();
+    let (_, b) = engine.project().find_clip("b").unwrap();
+    assert_eq!(b.timeline_start, 3.0);
+    assert_eq!(b.source_in, 0.75);
+}

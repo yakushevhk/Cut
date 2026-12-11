@@ -13,7 +13,7 @@ Implemented:
 - video/audio/text/sticker/adjustment track types in the model
 - clips with timeline/source timing, speed, transform, opacity, volume, effects, keyframes
 - overlap validation
-- transactional commands with undo/redo
+- transactional commands with undo/redo, including move/trim/split/ripple-delete/slip
 - scalar keyframe interpolation with linear/cubic easing/hold
 - CPU reference RGBA compositor primitive with center-relative transforms and source-over alpha blending
 - render-graph node/dependency/cache-invalidation foundation

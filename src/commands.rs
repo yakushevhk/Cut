@@ -10,6 +10,13 @@ pub enum Command {
     RemoveClip {
         clip_id: String,
     },
+    RippleDeleteClip {
+        clip_id: String,
+    },
+    SlipClip {
+        clip_id: String,
+        source_delta: f64,
+    },
     MoveClip {
         clip_id: String,
         target_track_id: String,
@@ -132,6 +139,37 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             if !found {
                 return Err(CommandError::ClipNotFound(clip_id));
             }
+        }
+        Command::RippleDeleteClip { clip_id } => {
+            let track = project
+                .tracks
+                .iter_mut()
+                .find(|track| track.clips.iter().any(|clip| clip.id == clip_id))
+                .ok_or_else(|| CommandError::ClipNotFound(clip_id.clone()))?;
+            ensure_unlocked(track.id.clone(), track.locked)?;
+            let index = track
+                .clips
+                .iter()
+                .position(|clip| clip.id == clip_id)
+                .expect("checked above");
+            let removed = track.clips.remove(index);
+            let shift = removed.duration;
+            for clip in &mut track.clips {
+                if clip.timeline_start >= removed.end() - 1e-9 {
+                    clip.timeline_start -= shift;
+                }
+            }
+        }
+        Command::SlipClip {
+            clip_id,
+            source_delta,
+        } => {
+            if !source_delta.is_finite() {
+                return Err(CommandError::Invalid("slip delta must be finite".into()));
+            }
+            mutate_clip(project, &clip_id, |clip| {
+                clip.source_in = (clip.source_in + source_delta).max(0.0);
+            })?;
         }
         Command::MoveClip {
             clip_id,
