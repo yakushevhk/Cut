@@ -1850,7 +1850,7 @@ impl eframe::App for RustcutApp {
                                 if let Entry::Vacant(entry) = self.thumbnail_tasks.entry(key) {
                                     let (sender, receiver) = mpsc::channel();
                                     std::thread::spawn(move || {
-                                        let result = extract_thumbnail(&task_path, time)
+                                        let result = extract_thumbnail_cached(&task_path, time)
                                             .map_err(|error| error.to_string());
                                         let _ = sender.send(result);
                                     });
@@ -3093,7 +3093,7 @@ impl eframe::App for RustcutApp {
                                     / THUMBNAILS_PER_CLIP as f64;
                             let (sender, receiver) = mpsc::channel();
                             std::thread::spawn(move || {
-                                let result = extract_thumbnail(&path, time)
+                                let result = extract_thumbnail_cached(&path, time)
                                     .map_err(|error| error.to_string());
                                 let _ = sender.send(result);
                             });
@@ -4229,32 +4229,52 @@ fn thumbnail_key(clip: &Clip, index: usize) -> String {
     format!("{}-{index}@{}", clip.id, (time * 1000.0).round() as u64)
 }
 
-fn extract_thumbnail(path: &str, time: f64) -> Result<ColorImage, String> {
-    let output = ProcessCommand::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-ss",
-            &format!("{time:.3}"),
-            "-i",
-            path,
-            "-frames:v",
-            "1",
-            "-vf",
-            "scale=160:-2",
-            "-f",
-            "image2pipe",
-            "-vcodec",
-            "ppm",
-            "-",
-        ])
-        .output()
-        .map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+fn extract_thumbnail_cached(path: &str, time: f64) -> Result<ColorImage, String> {
+    let cache_dir = PathBuf::from(".rustcut-thumbnail-cache");
+    std::fs::create_dir_all(&cache_dir).map_err(|error| error.to_string())?;
+    let mut key = format!("{path}:{time:.3}");
+    if let Ok(metadata) = std::fs::metadata(path) {
+        key.push_str(&format!(":{}", metadata.len()));
+        if let Ok(modified) = metadata.modified()
+            && let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH)
+        {
+            key.push_str(&format!(":{}", duration.as_nanos()));
+        }
     }
-    parse_ppm(&output.stdout).ok_or_else(|| "invalid thumbnail image".into())
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    let cache_path = cache_dir.join(format!("{:016x}.ppm", hasher.finish()));
+    let bytes = if cache_path.exists() {
+        std::fs::read(&cache_path).map_err(|error| error.to_string())?
+    } else {
+        let output = ProcessCommand::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                &format!("{time:.3}"),
+                "-i",
+                path,
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=160:-2",
+                "-f",
+                "image2pipe",
+                "-vcodec",
+                "ppm",
+                "-",
+            ])
+            .output()
+            .map_err(|error| error.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+        }
+        let _ = std::fs::write(&cache_path, &output.stdout);
+        output.stdout
+    };
+    parse_ppm(&bytes).ok_or_else(|| "invalid thumbnail image".into())
 }
 
 fn accumulated_drag(
