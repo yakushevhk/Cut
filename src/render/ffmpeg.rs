@@ -2109,6 +2109,100 @@ fn speed_ramp_track(clip: &Clip) -> Option<crate::model::KeyframeTrack> {
         .cloned()
 }
 
+fn stabilization_effect(clip: &Clip) -> Option<&crate::model::Effect> {
+    clip.effects
+        .iter()
+        .find(|effect| effect.enabled && effect.kind == crate::model::EffectKind::Stabilize)
+}
+
+fn render_stabilized_intermediate(clip: &Clip, output: &Path) -> Result<Option<Clip>, ExportError> {
+    let Some(effect) = stabilization_effect(clip) else {
+        return Ok(None);
+    };
+    if clip.reverse || !matches!(clip.asset.media_type, crate::model::AssetType::Video) {
+        return Ok(None);
+    }
+    let range = number_param(&effect.params, "range", 16.0).clamp(4.0, 64.0);
+    let transforms = output.with_extension("trf");
+    let _ = fs::remove_file(&transforms);
+    let detect_filter = format!(
+        "vidstabdetect=shakiness=5:accuracy=15:result={}",
+        escape_filter_path(&transforms)
+    );
+    let detect_args = [
+        "-hide_banner".into(),
+        "-y".into(),
+        "-ss".into(),
+        format_time(clip.source_in),
+        "-t".into(),
+        format_time(clip.source_duration()),
+        "-i".into(),
+        clip.asset.path.clone(),
+        "-vf".into(),
+        detect_filter,
+        "-an".into(),
+        "-f".into(),
+        "null".into(),
+        "-".into(),
+    ];
+    run_ffmpeg(&detect_args, "stabilization analysis")?;
+
+    let transform_filter = format!(
+        "vidstabtransform=input={}:smoothing={}:zoom=1:optzoom=1:interpol=bilinear",
+        escape_filter_path(&transforms),
+        format_number(range)
+    );
+    let mut args = vec![
+        "-hide_banner".into(),
+        "-y".into(),
+        "-ss".into(),
+        format_time(clip.source_in),
+        "-t".into(),
+        format_time(clip.source_duration()),
+        "-i".into(),
+        clip.asset.path.clone(),
+        "-vf".into(),
+        transform_filter,
+        "-map".into(),
+        "0:v:0".into(),
+        "-map".into(),
+        "0:a?".into(),
+        "-c:v".into(),
+        "libx264".into(),
+        "-preset".into(),
+        "veryfast".into(),
+        "-crf".into(),
+        "12".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-b:a".into(),
+        "192k".into(),
+        output.to_string_lossy().into_owned(),
+    ];
+    if !output
+        .extension()
+        .is_some_and(|extension| extension == "mp4")
+    {
+        args.push("-f".into());
+        args.push("mp4".into());
+    }
+    run_ffmpeg(&args, "stabilization render")?;
+    let _ = fs::remove_file(&transforms);
+
+    let mut stabilized = clip.clone();
+    stabilized.asset.path = output.to_string_lossy().into_owned();
+    stabilized.asset.proxy_path = None;
+    stabilized.source_in = 0.0;
+    for effect in &mut stabilized.effects {
+        if effect.kind == crate::model::EffectKind::Stabilize {
+            effect.enabled = false;
+        }
+    }
+    Ok(Some(stabilized))
+}
+
 fn render_speed_ramp_intermediate(
     clip: &Clip,
     output: &Path,
@@ -2248,12 +2342,20 @@ fn render_clip(
     pre_extension: f64,
     post_extension: f64,
 ) -> Result<(), ExportError> {
+    let mut stabilized_clip = None;
     let mut ramped_clip = None;
     if pre_extension.abs() < 0.000_001 && post_extension.abs() < 0.000_001 {
+        let stabilized_path = output.with_extension("stabilized.mp4");
+        stabilized_clip = render_stabilized_intermediate(clip, &stabilized_path)?;
+        let ramp_input = stabilized_clip.as_ref().unwrap_or(clip);
         let intermediate = output.with_extension("speedramp.mp4");
-        ramped_clip = render_speed_ramp_intermediate(clip, &intermediate, project.frame_rate)?;
+        ramped_clip =
+            render_speed_ramp_intermediate(ramp_input, &intermediate, project.frame_rate)?;
     }
-    let clip = ramped_clip.as_ref().unwrap_or(clip);
+    let clip = ramped_clip
+        .as_ref()
+        .or(stabilized_clip.as_ref())
+        .unwrap_or(clip);
     let desired_source_start = clip.source_in - pre_extension * clip.speed;
     let desired_source_end = clip.source_out() + post_extension * clip.speed;
     let media_duration = crate::media::probe_media(&clip.asset.path)
@@ -3373,6 +3475,13 @@ fn format_number(value: f64) -> String {
 
 fn format_time(value: f64) -> String {
     format!("{value:.6}")
+}
+
+fn escape_filter_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace(':', "\\:")
+        .replace('\'', "\\'")
 }
 
 fn escape_concat_path(path: &Path) -> String {
