@@ -2170,9 +2170,19 @@ impl eframe::App for RustcutApp {
                             let mut effects = clip.effects.clone();
                             let original_effects = effects.clone();
                             let mut remove_effect = None;
+                            let mut move_effect = None;
+                            let effect_count = effects.len();
                             for (effect_index, effect) in effects.iter_mut().enumerate() {
                                 ui.horizontal(|ui| {
                                     ui.checkbox(&mut effect.enabled, effect_label(&effect.kind));
+                                    if effect_index > 0 && ui.small_button("up").clicked() {
+                                        move_effect = Some((effect_index, effect_index - 1));
+                                    }
+                                    if effect_index + 1 < effect_count
+                                        && ui.small_button("down").clicked()
+                                    {
+                                        move_effect = Some((effect_index, effect_index + 1));
+                                    }
                                     if ui.small_button("remove").clicked() {
                                         remove_effect = Some(effect_index);
                                     }
@@ -2412,6 +2422,9 @@ impl eframe::App for RustcutApp {
                                     }
                                     _ => {}
                                 }
+                            }
+                            if let Some((from, to)) = move_effect {
+                                effects.swap(from, to);
                             }
                             if let Some(index) = remove_effect {
                                 effects.remove(index);
