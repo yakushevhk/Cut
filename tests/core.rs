@@ -594,6 +594,34 @@ fn roll_edit_moves_shared_boundary_without_changing_span() {
 }
 
 #[test]
+fn slide_edit_moves_clip_inside_neighbors_without_changing_span() {
+    let mut project = project();
+    project.tracks[0].clips.clear();
+    project.tracks[0].clips.push(clip("left", 0.0, 2.0));
+    project.tracks[0].clips.push(clip("middle", 2.0, 2.0));
+    let mut right = clip("right", 4.0, 2.0);
+    right.source_in = 3.0;
+    project.tracks[0].clips.push(right);
+    let mut engine = CommandEngine::new(project);
+    engine
+        .execute(Command::SlideEdit {
+            clip_id: "middle".into(),
+            delta: 0.5,
+        })
+        .unwrap();
+    let track = &engine.project().tracks[0];
+    let left = track.clips.iter().find(|clip| clip.id == "left").unwrap();
+    let middle = track.clips.iter().find(|clip| clip.id == "middle").unwrap();
+    let right = track.clips.iter().find(|clip| clip.id == "right").unwrap();
+    assert_eq!(left.end(), 2.5);
+    assert_eq!(middle.timeline_start, 2.5);
+    assert_eq!(middle.end(), 4.5);
+    assert_eq!(right.timeline_start, 4.5);
+    assert_eq!(right.source_in, 3.5);
+    assert_eq!(right.end(), 6.0);
+}
+
+#[test]
 fn markers_are_transactional_and_serialized() {
     let mut engine = CommandEngine::new(project());
     engine

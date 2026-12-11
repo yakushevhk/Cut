@@ -1344,6 +1344,30 @@ impl eframe::App for RustcutApp {
                                         }
                                     }
                                 });
+                                if let Some(index) = clip_index {
+                                    let previous_adjacent = index
+                                        .checked_sub(1)
+                                        .and_then(|previous| ordered.get(previous))
+                                        .is_some_and(|previous| {
+                                            (previous.end() - clip.timeline_start).abs() <= 0.000_001
+                                        });
+                                    let next_adjacent = (clip.end() - next.timeline_start).abs()
+                                        <= 0.000_001;
+                                    if previous_adjacent && next_adjacent {
+                                        ui.horizontal(|ui| {
+                                            ui.label("slide");
+                                            for (label, direction) in [("-1f", -1.0), ("+1f", 1.0)] {
+                                                if ui.small_button(label).clicked() {
+                                                    self.execute(Command::SlideEdit {
+                                                        clip_id: selected.clone(),
+                                                        delta: direction
+                                                            / project.frame_rate.max(1.0),
+                                                    });
+                                                }
+                                            }
+                                        });
+                                    }
+                                }
                                 let mut transition = clip.transition_out.clone();
                                 let original_transition = transition.clone();
                                 ui.horizontal_wrapped(|ui| {

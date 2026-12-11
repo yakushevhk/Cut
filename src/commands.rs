@@ -65,6 +65,10 @@ pub enum Command {
         clip_id: String,
         delta: f64,
     },
+    SlideEdit {
+        clip_id: String,
+        delta: f64,
+    },
     MoveClip {
         clip_id: String,
         target_track_id: String,
@@ -412,6 +416,66 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             right.source_in += delta * right.speed;
             right.timeline_start = new_boundary;
             right.duration = right_duration;
+        }
+        Command::SlideEdit { clip_id, delta } => {
+            if !delta.is_finite() {
+                return Err(CommandError::Invalid("slide delta must be finite".into()));
+            }
+            let mut found = None;
+            'tracks: for track in &project.tracks {
+                let ordered = track.ordered_clips();
+                for index in 1..ordered.len().saturating_sub(1) {
+                    if ordered[index].id == clip_id {
+                        let previous = ordered[index - 1];
+                        let current = ordered[index];
+                        let next = ordered[index + 1];
+                        if (previous.end() - current.timeline_start).abs() > 0.000_001
+                            || (current.end() - next.timeline_start).abs() > 0.000_001
+                        {
+                            return Err(CommandError::Invalid(
+                                "slide edit requires adjacent clips on both sides".into(),
+                            ));
+                        }
+                        found = Some((track.id.clone(), previous.id.clone(), next.id.clone()));
+                        break 'tracks;
+                    }
+                }
+            }
+            let Some((track_id, previous_id, next_id)) = found else {
+                return Err(CommandError::ClipNotFound(clip_id));
+            };
+            let track = project
+                .track_mut(&track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            ensure_unlocked(track.id.clone(), track.locked)?;
+            let previous_index = track
+                .clips
+                .iter()
+                .position(|clip| clip.id == previous_id)
+                .ok_or_else(|| CommandError::ClipNotFound(previous_id.clone()))?;
+            let current_index = track
+                .clips
+                .iter()
+                .position(|clip| clip.id == clip_id)
+                .ok_or_else(|| CommandError::ClipNotFound(clip_id.clone()))?;
+            let next_index = track
+                .clips
+                .iter()
+                .position(|clip| clip.id == next_id)
+                .ok_or_else(|| CommandError::ClipNotFound(next_id.clone()))?;
+            let previous_duration = track.clips[previous_index].duration + delta;
+            let next_duration = track.clips[next_index].duration - delta;
+            if previous_duration <= 0.000_001 || next_duration <= 0.000_001 {
+                return Err(CommandError::Invalid(
+                    "slide edit would collapse a neighboring clip".into(),
+                ));
+            }
+            track.clips[previous_index].duration = previous_duration;
+            track.clips[current_index].timeline_start += delta;
+            let next = &mut track.clips[next_index];
+            next.timeline_start += delta;
+            next.source_in += delta * next.speed;
+            next.duration = next_duration;
         }
         Command::MoveClip {
             clip_id,
