@@ -1755,13 +1755,6 @@ impl eframe::App for RustcutApp {
             self.preview_stream = None;
             self.preview_stream_buffer.clear();
         }
-        if self
-            .project()
-            .is_some_and(|project| has_active_composite_layers(project, self.playhead))
-        {
-            self.preview_stream = None;
-            self.preview_stream_buffer.clear();
-        }
         if let Some(stream) = &self.preview_stream {
             while let Ok((frame_index, bytes)) = stream.try_recv() {
                 let image = ColorImage::from_rgba_unmultiplied(
@@ -3904,7 +3897,6 @@ impl eframe::App for RustcutApp {
                 if self.playing
                     && self.playback_rate == 1.0
                     && self.preview_stream.is_none()
-                    && !has_active_composite_layers(&project, self.playhead)
                 {
                     match start_primary_preview_stream(&project, self.playhead, &ExportConfig::default())
                     {
@@ -5146,31 +5138,6 @@ fn accumulated_drag(
         active_delta.y,
         total_drag_delta.y,
     )
-}
-
-fn has_active_composite_layers(project: &Project, playhead: f64) -> bool {
-    project
-        .tracks
-        .iter()
-        .filter(|track| !track.muted)
-        .filter(|track| {
-            !project
-                .primary_video_track()
-                .is_some_and(|primary| primary.id == track.id)
-        })
-        .flat_map(|track| track.clips.iter())
-        .any(|clip| {
-            clip.timeline_start <= playhead
-                && playhead < clip.end()
-                && matches!(
-                    clip.asset.media_type,
-                    AssetType::Video
-                        | AssetType::Image
-                        | AssetType::Text
-                        | AssetType::Generated
-                        | AssetType::Compound
-                )
-        })
 }
 
 fn load_preview_frame(project: &Project, playhead: f64, preview_scale: f64) -> Option<ColorImage> {

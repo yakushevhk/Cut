@@ -818,3 +818,96 @@ fn ripple_insert_splits_and_shifts_timeline() {
     let following = engine.project().find_clip("b").unwrap().1;
     assert_eq!(following.timeline_start, 5.0);
 }
+
+#[test]
+fn persistent_stream_outputs_composited_overlay_frames() {
+    let directory =
+        std::env::temp_dir().join(format!("rustcut-stream-test-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let video = directory.join("primary.mp4");
+    let overlay = directory.join("overlay.png");
+    let video_status = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x180:rate=30:duration=3",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(&video)
+        .status()
+        .unwrap();
+    assert!(video_status.success());
+    let overlay_status = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=64x64",
+            "-frames:v",
+            "1",
+        ])
+        .arg(&overlay)
+        .status()
+        .unwrap();
+    assert!(overlay_status.success());
+
+    let mut project = Project::new("stream", "stream", 320, 180, 30.0);
+    let mut primary = clip("primary", 0.0, 3.0);
+    primary.asset.path = video.to_string_lossy().into_owned();
+    project.tracks.push(Track {
+        id: "video".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        locked: false,
+        height: 42.0,
+        clips: vec![primary],
+    });
+    let mut sticker = clip("sticker", 0.0, 3.0);
+    sticker.asset.path = overlay.to_string_lossy().into_owned();
+    sticker.asset.media_type = AssetType::Image;
+    project.tracks.push(Track {
+        id: "overlay".into(),
+        name: "overlay".into(),
+        kind: TrackKind::Sticker,
+        muted: false,
+        locked: false,
+        height: 42.0,
+        clips: vec![sticker],
+    });
+    project.validate().unwrap();
+
+    let stream = rustcut::render::start_primary_preview_stream(
+        &project,
+        0.5,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap()
+    .expect("stream should start");
+    let mut frame = None;
+    for _ in 0..60 {
+        if let Ok((_, bytes)) = stream.try_recv() {
+            frame = Some(bytes);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let frame = frame.expect("stream should produce a frame");
+    assert_eq!(frame.len(), 320 * 180 * 4);
+    let center = (90 * 320 + 160) * 4;
+    assert!(
+        frame[center] > 180,
+        "center pixel should contain red overlay"
+    );
+    assert!(frame[center + 1] < 100);
+}
