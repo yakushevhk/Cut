@@ -1308,6 +1308,18 @@ impl eframe::App for RustcutApp {
             }) {
                 self.delete_selected();
             }
+            if ctx.input(|input| input.key_pressed(egui::Key::M) && !input.modifiers.ctrl) {
+                if let Some(project) = self.project() {
+                    self.execute(Command::AddMarker {
+                        marker: Marker {
+                            id: unique_id("marker"),
+                            name: format!("M{}", project.markers.len() + 1),
+                            time: self.playhead,
+                            color: "#ffcc33".into(),
+                        },
+                    });
+                }
+            }
             if ctx.input(|input| input.key_pressed(egui::Key::Equals)) {
                 self.timeline_zoom = (self.timeline_zoom * 1.25).clamp(1.0, 24.0);
             }
