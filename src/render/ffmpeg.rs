@@ -1,6 +1,5 @@
 use crate::animation::{
     animated_property, clip_volume_expression, ffmpeg_keyframed_expression, master_volume_filter,
-    sample_keyframes,
 };
 use crate::model::{
     BlendMode, Clip, EffectKind, MaskKind, Project, Transition, TransitionKind, ValidationError,
@@ -1232,7 +1231,7 @@ pub fn render_preview_ppm(
             }
             _ => {
                 let local_time = (time - clip.timeline_start).max(0.0);
-                let elapsed = local_time * clip.speed;
+                let elapsed = crate::animation::speed_ramp_source_offset(clip, local_time);
                 let source_time = if clip.reverse {
                     clip.source_out() - elapsed
                 } else {
@@ -2045,9 +2044,9 @@ fn render_speed_ramp_intermediate(
     output: &Path,
     frame_rate: f64,
 ) -> Result<Option<Clip>, ExportError> {
-    let Some(track) = speed_ramp_track(clip) else {
+    if speed_ramp_track(clip).is_none() {
         return Ok(None);
-    };
+    }
     if clip.reverse || !matches!(clip.asset.media_type, crate::model::AssetType::Video) {
         return Ok(None);
     }
@@ -2057,27 +2056,26 @@ fn render_speed_ramp_intermediate(
     let chunk_count = ((duration / chunk_duration).ceil() as usize).clamp(1, 96);
     let has_audio = probe_has_audio(&clip.asset.path)?;
     let mut args = vec!["-hide_banner".into(), "-y".into()];
-    let mut source_cursor = clip.source_in;
     let mut chunks = Vec::new();
     for index in 0..chunk_count {
         let output_start = duration * index as f64 / chunk_count as f64;
         let output_end = duration * (index + 1) as f64 / chunk_count as f64;
         let output_duration = (output_end - output_start).max(frame_duration * 0.5);
-        let center = (output_start + output_end) / 2.0;
-        let speed = sample_keyframes(&track.points, center)
-            .unwrap_or(clip.speed)
-            .clamp(0.1, 10.0);
-        let source_duration = (output_duration * speed).max(0.01);
+        let source_start =
+            clip.source_in + crate::animation::speed_ramp_source_offset(clip, output_start);
+        let source_end =
+            clip.source_in + crate::animation::speed_ramp_source_offset(clip, output_end);
+        let source_duration = (source_end - source_start).max(0.01);
+        let speed = (source_duration / output_duration).clamp(0.1, 10.0);
         args.extend([
             "-ss".into(),
-            format_time(source_cursor),
+            format_time(source_start),
             "-t".into(),
             format_time(source_duration),
             "-i".into(),
             clip.asset.path.clone(),
         ]);
         chunks.push((index, speed, output_duration));
-        source_cursor += source_duration;
     }
     if !has_audio {
         args.extend([
