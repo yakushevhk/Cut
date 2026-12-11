@@ -672,7 +672,9 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             right.id = right_id;
             right.timeline_start = at;
             right.duration -= left_duration;
-            right.source_in += left_duration * right.speed;
+            if !right.reverse {
+                right.source_in += left_duration * right.speed;
+            }
             right.name = format!("{} B", right.name);
             track.clips.push(left);
             track.clips.push(right);
@@ -729,7 +731,9 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             right.id = right_id;
             right.timeline_start = at;
             right.duration -= left_duration;
-            right.source_in += left_duration * right.speed;
+            if !right.reverse {
+                right.source_in += left_duration * right.speed;
+            }
             right.name = format!("{} B", original.name);
             track.clips.push(left);
             track.clips.push(right);

@@ -767,3 +767,26 @@ fn freeze_frame_inserts_image_and_ripples_following_media() {
     let following = engine.project().find_clip("b").unwrap().1;
     assert_eq!(following.timeline_start, 5.0);
 }
+
+#[test]
+fn reverse_split_keeps_correct_source_window() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::SetReverse {
+            clip_id: "a".into(),
+            reverse: true,
+        })
+        .unwrap();
+    let before = engine.project().find_clip("a").unwrap().1.clone();
+    engine
+        .execute(Command::SplitClip {
+            clip_id: "a".into(),
+            at: 1.0,
+            left_id: "a-left".into(),
+            right_id: "a-right".into(),
+        })
+        .unwrap();
+    let right = engine.project().find_clip("a-right").unwrap().1;
+    assert_eq!(right.source_in, before.source_in);
+    assert!((right.source_out() - before.source_out() + 1.0).abs() < 0.000_001);
+}
