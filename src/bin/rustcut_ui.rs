@@ -1507,6 +1507,15 @@ impl eframe::App for RustcutApp {
                             ui.label(details);
                         } else if let Some(error) = error {
                             ui.label(format!("probe failed: {error}"));
+                            if ui.small_button("relink").clicked() {
+                                if let Some(new_path) = rfd::FileDialog::new().pick_file() {
+                                    self.execute(Command::RelinkAsset {
+                                        old_path: path.clone(),
+                                        new_path: new_path.to_string_lossy().into_owned(),
+                                    });
+                                    self.media_info_errors.remove(&path);
+                                }
+                            }
                         }
                         let has_proxy = self.project().is_some_and(|project| {
                             project

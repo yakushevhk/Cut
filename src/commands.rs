@@ -26,6 +26,10 @@ pub enum Command {
         source_path: String,
         proxy_path: Option<String>,
     },
+    RelinkAsset {
+        old_path: String,
+        new_path: String,
+    },
     AddMarker {
         marker: Marker,
     },
@@ -275,6 +279,21 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 .filter(|clip| clip.asset.path == source_path)
             {
                 clip.asset.proxy_path = proxy_path.clone();
+            }
+        }
+        Command::RelinkAsset { old_path, new_path } => {
+            let mut changed = false;
+            for track in &mut project.tracks {
+                for clip in &mut track.clips {
+                    if clip.asset.path == old_path {
+                        clip.asset.path = new_path.clone();
+                        clip.asset.proxy_path = None;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                return Err(CommandError::Invalid(format!("asset not used: {old_path}")));
             }
         }
         Command::AddMarker { marker } => {
