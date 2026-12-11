@@ -7109,9 +7109,6 @@ fn track_center_motion(
     base_y: f64,
     invert: bool,
 ) -> Result<Vec<KeyframeTrack>, String> {
-    if (clip.speed - 1.0).abs() > 0.000_001 {
-        return Err("motion tracking currently requires speed 1x".into());
-    }
     let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
     let source_width = info.width.ok_or("video width unavailable")?;
     let source_height = info.height.ok_or("video height unavailable")?;
@@ -7125,7 +7122,7 @@ fn track_center_motion(
         return Err("video is too small for template tracking".into());
     }
     let fps = frame_rate.clamp(4.0, 12.0);
-    let duration = clip.duration.clamp(0.2, 20.0);
+    let duration = clip.source_duration().clamp(0.2, 20.0);
     let output = ProcessCommand::new("ffmpeg")
         .args([
             "-hide_banner",
@@ -7263,7 +7260,7 @@ fn track_center_motion(
             smooth_y = smooth_y * 0.55 + best_y as f64 * 0.45;
         }
         if frame_index % 2 == 0 || frame_index + 1 == frame_count {
-            let time = (frame_index as f64 / fps).min(clip.duration);
+            let time = (frame_index as f64 / fps / clip.speed.max(0.000_001)).min(clip.duration);
             let dx = (smooth_x - center_x) * x_scale;
             let dy = (smooth_y - center_y) * y_scale;
             let direction = if invert { -1.0 } else { 1.0 };
