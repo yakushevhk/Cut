@@ -1,6 +1,6 @@
 use crate::animation::animated_property;
 use crate::model::{
-    Clip, EffectKind, MaskKind, Project, Transition, TransitionKind, ValidationError,
+    BlendMode, Clip, EffectKind, MaskKind, Project, Transition, TransitionKind, ValidationError,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -731,16 +731,70 @@ fn apply_composite_pass(
         ));
         let x_expression = keyframed_time_expression(clip, "transform.x", clip.transform.x, start);
         let y_expression = keyframed_time_expression(clip, "transform.y", clip.transform.y, start);
-        parts.push(format!(
-            "[{}][{}]overlay=x='(W-w)/2+{}':y='(H-h)/2+{}':enable='between(t,{},{})'[{}]",
-            current,
-            overlay_label,
-            x_expression,
-            y_expression,
-            format_number(start),
-            format_number(end),
-            output_label
-        ));
+        if clip.blend_mode == BlendMode::Normal {
+            parts.push(format!(
+                "[{}][{}]overlay=x='(W-w)/2+{}':y='(H-h)/2+{}':enable='between(t,{},{})'[{}]",
+                current,
+                overlay_label,
+                x_expression,
+                y_expression,
+                format_number(start),
+                format_number(end),
+                output_label
+            ));
+        } else {
+            let blend_base = format!("bb{index}");
+            let canvas_base = format!("bc{index}");
+            let final_base = format!("bf{index}");
+            let canvas = format!("canvas{index}");
+            let positioned = format!("pos{index}");
+            let blended = format!("blend{index}");
+            parts.push(format!(
+                "[{}]split=3[{}][{}][{}]",
+                current, blend_base, canvas_base, final_base
+            ));
+            parts.push(format!(
+                "[{}]format=rgba,colorchannelmixer=aa=0[{}]",
+                canvas_base, canvas
+            ));
+            let positioned_split_a = format!("posblendin{index}");
+            let positioned_split_b = format!("posalphain{index}");
+            parts.push(format!(
+                "[{}][{}]overlay=x='(W-w)/2+{}':y='(H-h)/2+{}':enable='between(t,{},{})'[{}]",
+                canvas,
+                overlay_label,
+                x_expression,
+                y_expression,
+                format_number(start),
+                format_number(end),
+                positioned
+            ));
+            parts.push(format!("[{}]format=rgba[{}fmt]", positioned, positioned));
+            parts.push(format!(
+                "[{}fmt]split=2[{}][{}]",
+                positioned, positioned_split_a, positioned_split_b
+            ));
+            let alpha = format!("posalpha{index}");
+            let blend_rgb = format!("blendrgb{index}");
+            let masked = format!("masked{index}");
+            parts.push(format!(
+                "[{}][{}]blend=all_mode={}:all_opacity=1[{}]",
+                blend_base,
+                positioned_split_a,
+                ffmpeg_blend_mode(clip.blend_mode),
+                blended
+            ));
+            parts.push(format!(
+                "[{}]extractplanes=a[{}]",
+                positioned_split_b, alpha
+            ));
+            parts.push(format!("[{}]format=rgb24[{}]", blended, blend_rgb));
+            parts.push(format!("[{}][{}]alphamerge[{}]", blend_rgb, alpha, masked));
+            parts.push(format!(
+                "[{}][{}]overlay=0:0[{}]",
+                final_base, masked, output_label
+            ));
+        }
         current = output_label;
     }
     for clip in text_clips {
@@ -1067,6 +1121,16 @@ fn xfade_transition_name(transition: &Transition) -> &'static str {
         TransitionKind::CircleOpen => "circleopen",
         TransitionKind::CircleClose => "circleclose",
         TransitionKind::HBlur => "hblur",
+    }
+}
+
+fn ffmpeg_blend_mode(mode: BlendMode) -> &'static str {
+    match mode {
+        BlendMode::Normal => "normal",
+        BlendMode::Add => "addition",
+        BlendMode::Multiply => "multiply",
+        BlendMode::Screen => "screen",
+        BlendMode::Overlay => "overlay",
     }
 }
 
