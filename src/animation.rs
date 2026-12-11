@@ -44,7 +44,10 @@ pub fn speed_ramp_source_offset(clip: &Clip, local_time: f64) -> f64 {
     if points.is_empty() {
         return local_time.max(0.0) * clip.speed;
     }
-    let time = local_time.max(0.0);
+    if local_time < 0.0 {
+        return local_time * points[0].value.max(0.01);
+    }
+    let time = local_time;
     let mut consumed = 0.0;
     let mut cursor_time = 0.0;
     let mut cursor_speed = points[0].value.max(0.01);

@@ -2209,6 +2209,8 @@ fn render_speed_ramp_intermediate(
     clip: &Clip,
     output: &Path,
     frame_rate: f64,
+    pre_extension: f64,
+    post_extension: f64,
 ) -> Result<Option<Clip>, ExportError> {
     if speed_ramp_track(clip).is_none() {
         return Ok(None);
@@ -2217,20 +2219,26 @@ fn render_speed_ramp_intermediate(
         return Ok(None);
     }
     let duration = clip.duration.max(0.01);
+    let pre_extension = pre_extension.max(0.0);
+    let post_extension = post_extension.max(0.0);
+    let extended_duration = (duration + pre_extension + post_extension).max(0.01);
     let frame_duration = 1.0 / frame_rate.max(1.0);
-    let chunk_duration = (duration / 64.0).max(frame_duration).min(0.25);
-    let chunk_count = ((duration / chunk_duration).ceil() as usize).clamp(1, 96);
+    let chunk_duration = (extended_duration / 64.0).max(frame_duration).min(0.25);
+    let chunk_count = ((extended_duration / chunk_duration).ceil() as usize).clamp(1, 128);
     let has_audio = probe_has_audio(&clip.asset.path)?;
     let mut args = vec!["-hide_banner".into(), "-y".into()];
     let mut chunks = Vec::new();
     for index in 0..chunk_count {
-        let output_start = duration * index as f64 / chunk_count as f64;
-        let output_end = duration * (index + 1) as f64 / chunk_count as f64;
+        let output_start = -pre_extension + extended_duration * index as f64 / chunk_count as f64;
+        let output_end =
+            -pre_extension + extended_duration * (index + 1) as f64 / chunk_count as f64;
         let output_duration = (output_end - output_start).max(frame_duration * 0.5);
         let source_start =
             clip.source_in + crate::animation::speed_ramp_source_offset(clip, output_start);
         let source_end =
             clip.source_in + crate::animation::speed_ramp_source_offset(clip, output_end);
+        let source_start = source_start.max(0.0);
+        let source_end = source_end.max(source_start + 0.01);
         let source_duration = (source_end - source_start).max(0.01);
         let speed = (source_duration / output_duration).clamp(0.1, 10.0);
         args.extend([
@@ -2248,7 +2256,7 @@ fn render_speed_ramp_intermediate(
             "-f".into(),
             "lavfi".into(),
             "-t".into(),
-            format_time(duration),
+            format_time(extended_duration),
             "-i".into(),
             "anullsrc=channel_layout=stereo:sample_rate=48000".into(),
         ]);
@@ -2328,7 +2336,7 @@ fn render_speed_ramp_intermediate(
     let mut ramped = clip.clone();
     ramped.asset.path = output.to_string_lossy().into_owned();
     ramped.asset.proxy_path = None;
-    ramped.source_in = 0.0;
+    ramped.source_in = pre_extension;
     ramped.speed = 1.0;
     ramped
         .keyframes
@@ -2345,15 +2353,21 @@ fn render_clip(
     post_extension: f64,
 ) -> Result<(), ExportError> {
     let mut stabilized_clip = None;
-    let mut ramped_clip = None;
     if pre_extension.abs() < 0.000_001 && post_extension.abs() < 0.000_001 {
         let stabilized_path = output.with_extension("stabilized.mp4");
         stabilized_clip = render_stabilized_intermediate(clip, &stabilized_path)?;
+    }
+    let ramped_clip = {
         let ramp_input = stabilized_clip.as_ref().unwrap_or(clip);
         let intermediate = output.with_extension("speedramp.mp4");
-        ramped_clip =
-            render_speed_ramp_intermediate(ramp_input, &intermediate, project.frame_rate)?;
-    }
+        render_speed_ramp_intermediate(
+            ramp_input,
+            &intermediate,
+            project.frame_rate,
+            pre_extension,
+            post_extension,
+        )?
+    };
     let clip = ramped_clip
         .as_ref()
         .or(stabilized_clip.as_ref())
