@@ -53,6 +53,15 @@ pub fn ffmpeg_keyframed_expression(
     else {
         return format_number(base);
     };
+    ffmpeg_keyframe_track_expression(track, base, clip_start, time_var)
+}
+
+pub fn ffmpeg_keyframe_track_expression(
+    track: &crate::model::KeyframeTrack,
+    base: f64,
+    clip_start: f64,
+    time_var: &str,
+) -> String {
     if track.points.is_empty() {
         return format_number(base);
     }
@@ -116,6 +125,15 @@ pub fn ffmpeg_keyframed_expression(
         format_number(first.value),
         expression
     )
+}
+
+pub fn master_volume_filter(project: &crate::model::Project) -> Option<String> {
+    let track = project
+        .master_keyframes
+        .iter()
+        .find(|track| track.property == "master.volume" && !track.points.is_empty())?;
+    let expression = ffmpeg_keyframe_track_expression(track, project.master_volume, 0.0, "t");
+    Some(format!("volume='{}':eval=frame", expression))
 }
 
 fn format_number(value: f64) -> String {

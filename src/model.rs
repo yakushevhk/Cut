@@ -55,6 +55,8 @@ pub struct Project {
     #[serde(default = "default_master_volume")]
     pub master_volume: f64,
     #[serde(default)]
+    pub master_keyframes: Vec<KeyframeTrack>,
+    #[serde(default)]
     pub markers: Vec<Marker>,
     pub tracks: Vec<Track>,
 }
@@ -523,6 +525,7 @@ impl Project {
             },
             frame_rate,
             master_volume: 1.0,
+            master_keyframes: Vec::new(),
             markers: Vec::new(),
             tracks: Vec::new(),
         }

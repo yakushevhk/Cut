@@ -1,4 +1,4 @@
-use crate::animation::{animated_property, ffmpeg_keyframed_expression};
+use crate::animation::{animated_property, ffmpeg_keyframed_expression, master_volume_filter};
 use crate::model::{
     BlendMode, Clip, EffectKind, MaskKind, Project, Transition, TransitionKind, ValidationError,
 };
@@ -1872,10 +1872,14 @@ fn apply_composite_pass(
     let audio_map = if audible_inputs.is_empty() {
         "0:a?".to_string()
     } else {
+        let master = master_volume_filter(project)
+            .map(|filter| format!(",{filter}"))
+            .unwrap_or_default();
         parts.push(format!(
-            "{}amix=inputs={}:duration=first:dropout_transition=0,alimiter=limit=0.95[aout]",
+            "{}amix=inputs={}:duration=first:dropout_transition=0,alimiter=limit=0.95{}[aout]",
             audio_inputs.join(""),
-            audio_inputs.len()
+            audio_inputs.len(),
+            master
         ));
         "[aout]".to_string()
     };

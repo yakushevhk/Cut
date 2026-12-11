@@ -1,4 +1,4 @@
-use crate::animation::ffmpeg_keyframed_expression;
+use crate::animation::{ffmpeg_keyframed_expression, master_volume_filter};
 use crate::media::probe_media;
 use crate::model::{AssetType, Clip, EffectKind, Project, TrackKind};
 use std::collections::hash_map::DefaultHasher;
@@ -204,11 +204,15 @@ pub fn render_audio_mix(
             parts.push(format!("[{input_index}:a]{}[{label}]", filters.join(",")));
             input_labels.push(format!("[{label}]"));
         }
+        let master = master_volume_filter(project)
+            .map(|filter| format!(",{filter}"))
+            .unwrap_or_default();
         parts.push(format!(
-            "{}amix=inputs={}:duration=longest:dropout_transition=0,alimiter=limit=0.95,atrim=0:{},asetpts=PTS-STARTPTS[outa]",
+            "{}amix=inputs={}:duration=longest:dropout_transition=0,alimiter=limit=0.95,atrim=0:{},asetpts=PTS-STARTPTS{}[outa]",
             input_labels.concat(),
             input_labels.len(),
-            format_time(duration)
+            format_time(duration),
+            master
         ));
         args.extend([
             "-filter_complex".into(),

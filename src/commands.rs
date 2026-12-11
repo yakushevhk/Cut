@@ -25,6 +25,9 @@ pub enum Command {
     SetMasterVolume {
         volume: f64,
     },
+    SetMasterKeyframes {
+        keyframes: Vec<crate::model::KeyframeTrack>,
+    },
     SetAssetProxy {
         source_path: String,
         proxy_path: Option<String>,
@@ -306,6 +309,9 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 ));
             }
             project.master_volume = volume;
+        }
+        Command::SetMasterKeyframes { keyframes } => {
+            project.master_keyframes = keyframes;
         }
         Command::SetAssetProxy {
             source_path,

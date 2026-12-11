@@ -4165,6 +4165,61 @@ impl eframe::App for RustcutApp {
                                 volume: master_volume,
                             });
                         }
+                        let mut master_keyframes = project.master_keyframes.clone();
+                        let original_master_keyframes = master_keyframes.clone();
+                        ui.horizontal(|ui| {
+                            ui.label("master automation");
+                            if ui.small_button("key volume").clicked() {
+                                upsert_keyframe(
+                                    &mut master_keyframes,
+                                    "master.volume",
+                                    self.playhead,
+                                    master_volume,
+                                );
+                            }
+                        });
+                        let mut remove_master_point = None;
+                        for (track_index, track) in master_keyframes.iter_mut().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.label(&track.property);
+                                if ui.small_button("clear").clicked() {
+                                    track.points.clear();
+                                }
+                            });
+                            draw_keyframe_curve(ui, track, project.duration().max(0.01));
+                            for (point_index, point) in track.points.iter_mut().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.label("t");
+                                    ui.add(egui::DragValue::new(&mut point.time).speed(0.01));
+                                    ui.label("v");
+                                    ui.add(
+                                        egui::DragValue::new(&mut point.value)
+                                            .range(0.0..=4.0)
+                                            .speed(0.01),
+                                    );
+                                    if ui.small_button("x").clicked() {
+                                        remove_master_point = Some((track_index, point_index));
+                                    }
+                                });
+                            }
+                            track.points.retain(|point| point.time.is_finite());
+                            track
+                                .points
+                                .sort_by(|left, right| left.time.total_cmp(&right.time));
+                        }
+                        if let Some((track_index, point_index)) = remove_master_point {
+                            if let Some(track) = master_keyframes.get_mut(track_index) {
+                                if point_index < track.points.len() {
+                                    track.points.remove(point_index);
+                                }
+                            }
+                        }
+                        master_keyframes.retain(|track| !track.points.is_empty());
+                        if master_keyframes != original_master_keyframes {
+                            self.execute(Command::SetMasterKeyframes {
+                                keyframes: master_keyframes,
+                            });
+                        }
                         ui.horizontal(|ui| {
                             ui.label("background");
                             color_picker(ui, &mut background);
