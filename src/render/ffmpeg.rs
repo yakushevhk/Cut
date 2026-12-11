@@ -2546,6 +2546,9 @@ fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
                     .round();
                 filters.push(format!("tmix=frames={}", format_number(frames)));
             }
+            EffectKind::MotionInterpolate => {
+                filters.push("minterpolate=mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1".into());
+            }
             EffectKind::FadeIn => {
                 let duration =
                     number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
