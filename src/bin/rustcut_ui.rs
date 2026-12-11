@@ -53,7 +53,8 @@ struct RustcutApp {
     timeline_view_start: f64,
     snapping_enabled: bool,
     selected_clip: Option<String>,
-    clipboard: Option<(Clip, TrackKind)>,
+    selected_clips: Vec<String>,
+    clipboard: Vec<(Clip, String)>,
     status: String,
     preview_time: f64,
     preview_texture: Option<egui::TextureHandle>,
@@ -97,7 +98,8 @@ impl Default for RustcutApp {
             timeline_view_start: 0.0,
             snapping_enabled: true,
             selected_clip: None,
-            clipboard: None,
+            selected_clips: Vec::new(),
+            clipboard: Vec::new(),
             status: "open a project file or start with out/demo.project.json".into(),
             preview_time: -1.0,
             preview_texture: None,
@@ -317,51 +319,106 @@ impl RustcutApp {
     }
 
     fn copy_selected(&mut self) {
-        let Some(selected) = &self.selected_clip else {
-            return;
-        };
-        let copied = self
-            .project()
-            .and_then(|project| project.find_clip(selected))
-            .map(|(track, clip)| (clip.clone(), track.kind, clip.name.clone()));
-        if let Some((clip, kind, name)) = copied {
-            self.clipboard = Some((clip, kind));
-            self.status = format!("copied {name}");
-        }
-    }
-
-    fn paste_clip(&mut self) {
-        let Some((template, track_kind)) = self.clipboard.clone() else {
-            self.status = "clipboard is empty".into();
-            return;
-        };
         let Some(project) = self.project().cloned() else {
             return;
         };
-        let Some(track) = project
-            .tracks
-            .iter()
-            .find(|track| track.kind == track_kind && !track.locked)
-            .cloned()
-        else {
-            self.status = format!("no unlocked {track_kind:?} track for paste");
+        let ids = if self.selected_clips.is_empty() {
+            self.selected_clip.clone().into_iter().collect::<Vec<_>>()
+        } else {
+            self.selected_clips.clone()
+        };
+        let mut copied = Vec::new();
+        for id in ids {
+            if let Some((track, clip)) = project.find_clip(&id) {
+                copied.push((clip.clone(), track.id.clone(), clip.timeline_start));
+            }
+        }
+        copied.sort_by(|left, right| left.2.total_cmp(&right.2));
+        if copied.is_empty() {
+            self.status = "nothing selected to copy".into();
+            return;
+        }
+        self.clipboard = copied
+            .into_iter()
+            .map(|(clip, track_id, _)| (clip, track_id))
+            .collect();
+        self.status = format!("copied {} clip(s)", self.clipboard.len());
+    }
+
+    fn paste_clip(&mut self) {
+        if self.clipboard.is_empty() {
+            self.status = "clipboard is empty".into();
+            return;
+        }
+        let Some(project) = self.project().cloned() else {
             return;
         };
-        let mut clip = template;
-        clip.id = unique_id("paste");
-        clip.timeline_start = find_free_start(&track, self.playhead, clip.duration);
-        self.execute(Command::AddClip {
-            track_id: track.id,
-            clip: clip.clone(),
-        });
-        self.selected_clip = Some(clip.id);
-        self.status = format!("pasted {}", clip.name);
+        let first_start = self
+            .clipboard
+            .iter()
+            .map(|(clip, _)| clip.timeline_start)
+            .fold(f64::INFINITY, f64::min);
+        let mut commands = Vec::new();
+        let mut pasted_ids = Vec::new();
+        for (template, source_track_id) in &self.clipboard {
+            let Some(source_track) = project
+                .tracks
+                .iter()
+                .find(|track| track.id == *source_track_id)
+            else {
+                continue;
+            };
+            let target_track = project
+                .tracks
+                .iter()
+                .find(|track| track.id == *source_track_id && !track.locked)
+                .or_else(|| {
+                    project
+                        .tracks
+                        .iter()
+                        .find(|track| track.kind == source_track.kind && !track.locked)
+                });
+            let Some(target_track) = target_track else {
+                continue;
+            };
+            let mut clip = template.clone();
+            clip.id = unique_id("paste");
+            let desired = self.playhead + (template.timeline_start - first_start);
+            clip.timeline_start = find_free_start(target_track, desired.max(0.0), clip.duration);
+            pasted_ids.push(clip.id.clone());
+            commands.push(Command::AddClip {
+                track_id: target_track.id.clone(),
+                clip,
+            });
+        }
+        if commands.is_empty() {
+            self.status = "no unlocked target track for paste".into();
+            return;
+        }
+        self.execute(Command::Batch { commands });
+        self.selected_clip = pasted_ids.first().cloned();
+        self.selected_clips = pasted_ids.clone();
+        self.status = format!("pasted {} clip(s)", pasted_ids.len());
     }
 
     fn delete_selected(&mut self) {
-        if let Some(selected) = self.selected_clip.take() {
-            self.execute(Command::RemoveClip { clip_id: selected });
+        let ids = if self.selected_clips.is_empty() {
+            self.selected_clip.clone().into_iter().collect::<Vec<_>>()
+        } else {
+            self.selected_clips.clone()
+        };
+        if ids.is_empty() {
+            return;
         }
+        self.execute(Command::Batch {
+            commands: ids
+                .iter()
+                .cloned()
+                .map(|clip_id| Command::RemoveClip { clip_id })
+                .collect(),
+        });
+        self.selected_clip = None;
+        self.selected_clips.clear();
     }
 
     fn add_empty_track(&mut self, kind: TrackKind) {
@@ -2418,6 +2475,7 @@ impl eframe::App for RustcutApp {
                             &project,
                             &mut self.playhead,
                             &mut self.selected_clip,
+                            &mut self.selected_clips,
                             &self.waveforms,
                             &self.thumbnail_textures,
                             &mut self.timeline_zoom,
@@ -2850,6 +2908,7 @@ fn draw_timeline(
     project: &Project,
     playhead: &mut f64,
     selected_clip: &mut Option<String>,
+    selected_clips: &mut Vec<String>,
     waveforms: &HashMap<String, Vec<f64>>,
     thumbnails: &HashMap<String, egui::TextureHandle>,
     timeline_zoom: &mut f64,
@@ -3143,6 +3202,7 @@ fn draw_timeline(
                 top,
                 row_height,
                 selected_clip,
+                selected_clips,
                 waveforms.get(&clip.asset.path),
                 thumbnails,
                 &snap_points,
@@ -3175,6 +3235,7 @@ fn draw_clip(
     top: f32,
     row_height: f32,
     selected_clip: &mut Option<String>,
+    selected_clips: &mut Vec<String>,
     waveform: Option<&Vec<f64>>,
     thumbnails: &HashMap<String, egui::TextureHandle>,
     snap_points: &[f64],
@@ -3241,7 +3302,8 @@ fn draw_clip(
             ),
         );
     }
-    let selected = selected_clip.as_deref() == Some(clip.id.as_str());
+    let selected = selected_clip.as_deref() == Some(clip.id.as_str())
+        || selected_clips.iter().any(|id| id == &clip.id);
     let fill = if selected {
         Color32::from_rgb(70, 130, 210)
     } else {
@@ -3329,6 +3391,16 @@ fn draw_clip(
         Color32::WHITE,
     );
     if response.clicked() {
+        let additive = ui.input(|input| input.modifiers.ctrl);
+        if additive {
+            if let Some(index) = selected_clips.iter().position(|id| id == &clip.id) {
+                selected_clips.remove(index);
+            } else {
+                selected_clips.push(clip.id.clone());
+            }
+        } else {
+            selected_clips.clear();
+        }
         *selected_clip = Some(clip.id.clone());
     }
     if response.drag_stopped() {
