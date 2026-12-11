@@ -3763,6 +3763,52 @@ impl eframe::App for RustcutApp {
                                             effect.params = json!({"semitones": semitones});
                                         }
                                     }
+                                    EffectKind::NoiseGate => {
+                                        for (key, range, label) in [
+                                            ("threshold", 0.0001..=0.2, "threshold"),
+                                            ("attack", 1.0..=200.0, "attack ms"),
+                                            ("release", 20.0..=1000.0, "release ms"),
+                                        ] {
+                                            let default = match key {
+                                                "threshold" => 0.02,
+                                                "attack" => 12.0,
+                                                _ => 120.0,
+                                            };
+                                            let mut value = effect_amount(effect, key, default);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, range).text(label))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
+                                    EffectKind::Deesser => {
+                                        for (key, range, label, default) in [
+                                            ("intensity", 0.0..=1.0, "intensity", 0.45),
+                                            ("frequency", 2500.0..=12000.0, "frequency", 6000.0),
+                                        ] {
+                                            let mut value = effect_amount(effect, key, default);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, range).text(label))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
+                                    EffectKind::VoiceEnhance => {
+                                        let mut amount = effect_amount(effect, "amount", 0.6);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut amount, 0.0..=1.0)
+                                                    .text("amount"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"amount": amount});
+                                        }
+                                    }
                                     EffectKind::NoiseReduction => {
                                         let mut amount = effect_amount(effect, "amount", 12.0);
                                         if ui
@@ -3876,6 +3922,9 @@ impl eframe::App for RustcutApp {
                                     ("+treble", EffectKind::Treble),
                                     ("+loudnorm", EffectKind::LoudnessNormalize),
                                     ("+denoise", EffectKind::NoiseReduction),
+                                    ("+gate", EffectKind::NoiseGate),
+                                    ("+deesser", EffectKind::Deesser),
+                                    ("+voice", EffectKind::VoiceEnhance),
                                     ("+pitch", EffectKind::PitchShift),
                                     ("+reverb", EffectKind::Reverb),
                                     ("+video denoise", EffectKind::VideoDenoise),
@@ -5096,6 +5145,9 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::Treble => "treble",
         EffectKind::LoudnessNormalize => "loudness normalize",
         EffectKind::NoiseReduction => "noise reduction",
+        EffectKind::NoiseGate => "noise gate",
+        EffectKind::Deesser => "deesser",
+        EffectKind::VoiceEnhance => "voice enhance",
         EffectKind::PitchShift => "pitch shift",
         EffectKind::Reverb => "reverb",
         EffectKind::VideoDenoise => "video denoise",
@@ -5132,6 +5184,9 @@ fn make_effect(kind: EffectKind) -> Effect {
         }
         EffectKind::Bass | EffectKind::Treble => json!({"gain": 0.0}),
         EffectKind::NoiseReduction => json!({"amount": 12.0}),
+        EffectKind::NoiseGate => json!({"threshold": 0.02, "attack": 12.0, "release": 120.0}),
+        EffectKind::Deesser => json!({"intensity": 0.45, "frequency": 6000.0}),
+        EffectKind::VoiceEnhance => json!({"amount": 0.6}),
         EffectKind::PitchShift => json!({"semitones": 0.0}),
         EffectKind::Reverb => json!({"room": 0.45, "wet": 0.3}),
         EffectKind::VideoDenoise => json!({"strength": 4.0}),

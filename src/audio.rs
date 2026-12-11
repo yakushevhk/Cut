@@ -96,6 +96,41 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                     format_number(decay * 0.42)
                 ));
             }
+            EffectKind::NoiseGate => {
+                let threshold = number_param(&effect.params, "threshold", 0.02).clamp(0.0001, 1.0);
+                let attack = number_param(&effect.params, "attack", 12.0).clamp(0.01, 2000.0);
+                let release = number_param(&effect.params, "release", 120.0).clamp(0.01, 9000.0);
+                filters.push(format!(
+                    "agate=threshold={}:attack={}:release={}:ratio=8:knee=6",
+                    format_number(threshold),
+                    format_number(attack),
+                    format_number(release)
+                ));
+            }
+            EffectKind::Deesser => {
+                let intensity = number_param(&effect.params, "intensity", 0.45).clamp(0.0, 1.0);
+                let frequency =
+                    number_param(&effect.params, "frequency", 6000.0).clamp(2500.0, 12000.0);
+                filters.push(format!(
+                    "deesser=i={}:f={}",
+                    format_number(intensity),
+                    format_number((frequency / 12000.0).clamp(0.1, 1.0))
+                ));
+            }
+            EffectKind::VoiceEnhance => {
+                let amount = number_param(&effect.params, "amount", 0.6).clamp(0.0, 1.0);
+                let presence = 1.5 + amount * 5.0;
+                filters.push("highpass=f=70".into());
+                filters.push("lowpass=f=14500".into());
+                filters.push(format!(
+                    "equalizer=f=2800:t=q:w=1.1:g={}",
+                    format_number(presence)
+                ));
+                filters.push(format!(
+                    "acompressor=threshold=0.22:ratio={}:attack=12:release=180",
+                    format_number(1.8 + amount * 4.2)
+                ));
+            }
             EffectKind::LoudnessNormalize => {
                 filters.push("loudnorm=I=-16:TP=-1.5:LRA=11".into());
             }
