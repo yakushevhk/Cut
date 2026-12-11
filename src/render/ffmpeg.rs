@@ -1088,7 +1088,12 @@ pub fn render_preview_ppm(
             }
             _ => {
                 let local_time = (time - clip.timeline_start).max(0.0);
-                let source_time = clip.source_in + local_time * clip.speed;
+                let elapsed = local_time * clip.speed;
+                let source_time = if clip.reverse {
+                    clip.source_out() - elapsed
+                } else {
+                    clip.source_in + elapsed
+                };
                 args.extend([
                     "-ss".into(),
                     format_time(source_time),
@@ -1111,6 +1116,11 @@ pub fn render_preview_ppm(
         let input_index = index + 1;
         let clip = &media_inputs[index].0;
         let chain = video_filter_chain(project, clip, config);
+        let chain = if clip.reverse {
+            chain.replacen("reverse,", "", 1)
+        } else {
+            chain
+        };
         parts.push(format!("[{input_index}:v]{chain},format=rgba[base]"));
     } else {
         parts.push("[0:v]format=rgba[base]".to_string());
@@ -1155,10 +1165,25 @@ pub fn render_preview_ppm(
         } else {
             String::new()
         };
-        let prefilter = crop_filter(clip)
-            .map(|crop| format!("{crop},"))
-            .unwrap_or_default()
-            + &rotation;
+        let mut overlay_prefilters = Vec::new();
+        if let Some(crop) = crop_filter(clip) {
+            overlay_prefilters.push(crop);
+        }
+        if let Some(mask) = mask_filter(clip, false) {
+            overlay_prefilters.push(mask);
+        }
+        overlay_prefilters.extend(effect_filters(clip));
+        if clip.transform.flip_horizontal {
+            overlay_prefilters.push("hflip".into());
+        }
+        if clip.transform.flip_vertical {
+            overlay_prefilters.push("vflip".into());
+        }
+        let prefilter = if overlay_prefilters.is_empty() {
+            rotation.clone()
+        } else {
+            format!("{},{}", overlay_prefilters.join(","), rotation)
+        };
         parts.push(format!(
             "[{input_index}:v]{}scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS-STARTPTS,format=rgba,colorchannelmixer=aa={}[{}]",
             prefilter,
@@ -1169,11 +1194,13 @@ pub fn render_preview_ppm(
             overlay_label
         ));
         parts.push(format!(
-            "[{}][{}]overlay=x=(W-w)/2+{}:y=(H-h)/2+{}:shortest=1[{}]",
+            "[{}][{}]overlay=x=(W-w)/2+{}+(0.5-{})*w:y=(H-h)/2+{}+(0.5-{})*h:shortest=1[{}]",
             current,
             overlay_label,
             format_number(x),
+            format_number(clip.transform.anchor_x),
             format_number(y),
+            format_number(clip.transform.anchor_y),
             output_label
         ));
         current = output_label;
