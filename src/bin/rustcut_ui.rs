@@ -17,6 +17,7 @@ use rustcut::render::{
     export_project_with_config_cancelled, render_preview_ppm, start_primary_preview_stream,
 };
 use serde_json::json;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -1823,6 +1824,27 @@ impl eframe::App for RustcutApp {
                             .to_owned();
                         ui.label(name);
                         ui.label(format!("{media_type:?}"));
+                        if matches!(media_type, AssetType::Video | AssetType::Image) {
+                            let key = format!("media-browser:{path}");
+                            if let Some(texture) = self.thumbnail_textures.get(&key) {
+                                ui.image((texture.id(), Vec2::new(128.0, 72.0)));
+                            } else {
+                                let task_path = path.clone();
+                                let time = info
+                                    .as_ref()
+                                    .map(|media| media.duration * 0.5)
+                                    .unwrap_or(0.5);
+                                if let Entry::Vacant(entry) = self.thumbnail_tasks.entry(key) {
+                                    let (sender, receiver) = mpsc::channel();
+                                    std::thread::spawn(move || {
+                                        let result = extract_thumbnail(&task_path, time)
+                                            .map_err(|error| error.to_string());
+                                        let _ = sender.send(result);
+                                    });
+                                    entry.insert(receiver);
+                                }
+                            }
+                        }
                         if let Some(ref info) = info {
                             let mut details = format!("{:.2}s", info.duration);
                             if let (Some(width), Some(height)) = (info.width, info.height) {
