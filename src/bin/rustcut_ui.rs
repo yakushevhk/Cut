@@ -262,10 +262,48 @@ impl RustcutApp {
         }
     }
 
+    fn project_backup_dir(&self) -> PathBuf {
+        PathBuf::from(&self.project_path)
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(".rustcut-backups")
+    }
+
     fn save_project(&mut self) {
         if let Some(project) = self.project() {
             match project.save_json(&self.project_path) {
-                Ok(()) => self.status = "project saved".into(),
+                Ok(()) => {
+                    let backup_dir = self.project_backup_dir();
+                    if std::fs::create_dir_all(&backup_dir).is_ok() {
+                        let stem = PathBuf::from(&self.project_path)
+                            .file_stem()
+                            .and_then(|value| value.to_str())
+                            .unwrap_or("project")
+                            .chars()
+                            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+                            .collect::<String>();
+                        let timestamp = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|duration| duration.as_secs())
+                            .unwrap_or(0);
+                        let backup = backup_dir.join(format!("{stem}-{timestamp}.json"));
+                        let _ = std::fs::copy(&self.project_path, backup);
+                        if let Ok(mut entries) = std::fs::read_dir(&backup_dir).map(|entries| {
+                            entries
+                                .flatten()
+                                .map(|entry| entry.path())
+                                .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+                                .collect::<Vec<_>>()
+                        }) {
+                            entries.sort();
+                            while entries.len() > 20 {
+                                let remove = entries.remove(0);
+                                let _ = std::fs::remove_file(remove);
+                            }
+                        }
+                    }
+                    self.status = "project saved with backup snapshot".into()
+                }
                 Err(error) => self.status = format!("save failed: {error}"),
             }
         }
@@ -3037,6 +3075,16 @@ impl eframe::App for RustcutApp {
                     && ui.small_button("Recover autosave").clicked()
                 {
                     self.recover_autosave();
+                }
+                if ui.small_button("Open backup").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Rustcut project", &["json"])
+                        .set_directory(self.project_backup_dir())
+                        .pick_file()
+                    {
+                        self.navigation_stack.clear();
+                        self.open_project(path);
+                    }
                 }
                 if ui.button("Save").clicked() {
                     self.save_project();
