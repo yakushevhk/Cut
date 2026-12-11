@@ -1017,14 +1017,37 @@ impl RustcutApp {
         let Some(project) = self.project().cloned() else {
             return;
         };
-        let Some(clip) = project.find_clip(&selected).map(|(_, clip)| clip.clone()) else {
+        let Some((target_track, target_clip)) = project
+            .find_clip(&selected)
+            .map(|(track, clip)| (track.clone(), clip.clone()))
+        else {
             return;
         };
-        if clip.asset.media_type != AssetType::Video {
-            self.status = "select a video clip to motion track".into();
+        let Some(primary_track) = project.primary_video_track() else {
+            self.status = "motion tracking requires a primary video track".into();
+            return;
+        };
+        let target_is_primary = target_track.id == primary_track.id;
+        let source_clip = if target_is_primary {
+            target_clip.clone()
+        } else {
+            let Some(source) = primary_track.ordered_clips().into_iter().find(|clip| {
+                clip.enabled && clip.timeline_start <= self.playhead && self.playhead < clip.end()
+            }) else {
+                self.status = "no primary video clip at playhead for tracking".into();
+                return;
+            };
+            let mut analysis = source.clone();
+            analysis.source_in +=
+                (target_clip.timeline_start - source.timeline_start).max(0.0) * source.speed;
+            analysis.duration = target_clip.duration;
+            analysis
+        };
+        if source_clip.asset.media_type != AssetType::Video {
+            self.status = "motion tracking source must be video".into();
             return;
         }
-        if clip.reverse {
+        if source_clip.reverse {
             self.status = "reverse clips are not supported by motion tracking".into();
             return;
         }
@@ -1038,15 +1061,30 @@ impl RustcutApp {
         let canvas_height = project.canvas.height;
         let frame_rate = project.frame_rate;
         let self_motion_center = self.motion_center;
+        let base_x = target_clip.transform.x;
+        let base_y = target_clip.transform.y;
+        let invert = target_is_primary;
         std::thread::spawn(move || {
             let center = self_motion_center;
-            let result =
-                track_center_motion(&clip, frame_rate, canvas_width, canvas_height, center)
-                    .map(|tracks| (clip_id, tracks));
+            let result = track_center_motion(
+                &source_clip,
+                frame_rate,
+                canvas_width,
+                canvas_height,
+                center,
+                base_x,
+                base_y,
+                invert,
+            )
+            .map(|tracks| (clip_id, tracks));
             let _ = sender.send(result);
         });
         self.motion_track_tasks.insert(selected, receiver);
-        self.status = "motion tracking center subject...".into();
+        self.status = if target_is_primary {
+            "motion stabilizing selected clip...".into()
+        } else {
+            "tracking primary video motion for selected overlay...".into()
+        };
     }
 
     fn normalize_selected_audio(&mut self) {
@@ -6486,12 +6524,16 @@ fn reverse_audio_file(input: &Path, output: &Path) -> Result<(), String> {
     std::fs::rename(&temporary, output).map_err(|error| error.to_string())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn track_center_motion(
     clip: &Clip,
     frame_rate: f64,
     canvas_width: u32,
     canvas_height: u32,
     center: Option<(f64, f64)>,
+    base_x: f64,
+    base_y: f64,
+    invert: bool,
 ) -> Result<Vec<KeyframeTrack>, String> {
     if (clip.speed - 1.0).abs() > 0.000_001 {
         return Err("motion tracking currently requires speed 1x".into());
@@ -6625,15 +6667,16 @@ fn track_center_motion(
             let time = (frame_index as f64 / fps).min(clip.duration);
             let dx = (smooth_x - center_x) * x_scale;
             let dy = (smooth_y - center_y) * y_scale;
+            let direction = if invert { -1.0 } else { 1.0 };
             x_points.push(Keyframe {
                 time,
-                value: clip.transform.x - dx,
+                value: base_x + direction * dx,
                 easing: Easing::Linear,
                 bezier: None,
             });
             y_points.push(Keyframe {
                 time,
-                value: clip.transform.y - dy,
+                value: base_y + direction * dy,
                 easing: Easing::Linear,
                 bezier: None,
             });
@@ -6901,7 +6944,7 @@ mod tests {
             keyframes: Vec::new(),
             group_id: None,
         };
-        let tracks = track_center_motion(&clip, 12.0, 320, 180, None).unwrap();
+        let tracks = track_center_motion(&clip, 12.0, 320, 180, None, 0.0, 0.0, true).unwrap();
         assert_eq!(tracks.len(), 2);
         assert!(tracks[0].points.len() >= 8);
         assert!(tracks[1].points.len() >= 8);
