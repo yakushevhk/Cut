@@ -2093,7 +2093,24 @@ impl eframe::App for RustcutApp {
                 .project()
                 .map(|project| 1.0 / project.frame_rate.max(1.0))
                 .unwrap_or(1.0 / 30.0);
-            if ctx.input(|input| input.key_pressed(egui::Key::ArrowLeft)) {
+            let alt_left =
+                ctx.input(|input| input.key_pressed(egui::Key::ArrowLeft) && input.modifiers.alt);
+            let alt_right =
+                ctx.input(|input| input.key_pressed(egui::Key::ArrowRight) && input.modifiers.alt);
+            if (alt_left || alt_right) && self.selected_clip.is_some() {
+                let direction = if alt_left { -1.0 } else { 1.0 };
+                if let Some((track, clip)) = self
+                    .project()
+                    .and_then(|project| project.find_clip(self.selected_clip.as_deref().unwrap()))
+                    .map(|(track, clip)| (track.clone(), clip.clone()))
+                {
+                    self.execute(Command::MoveClip {
+                        clip_id: clip.id,
+                        target_track_id: track.id,
+                        new_start: (clip.timeline_start + direction * frame_step).max(0.0),
+                    });
+                }
+            } else if ctx.input(|input| input.key_pressed(egui::Key::ArrowLeft)) {
                 let multiplier = if ctx.input(|input| input.modifiers.shift) {
                     10.0
                 } else {
@@ -2104,7 +2121,7 @@ impl eframe::App for RustcutApp {
                     self.restart_audio_at_playhead();
                 }
             }
-            if ctx.input(|input| input.key_pressed(egui::Key::ArrowRight)) {
+            if ctx.input(|input| input.key_pressed(egui::Key::ArrowRight) && !input.modifiers.alt) {
                 let multiplier = if ctx.input(|input| input.modifiers.shift) {
                     10.0
                 } else {
@@ -3854,7 +3871,7 @@ impl eframe::App for RustcutApp {
                     ui.label("Delete/Backspace — delete selection");
                     ui.label("Left/Right — frame step; Shift for ten frames");
                     ui.label("Ctrl+S — save; Ctrl+E — export");
-                    ui.label("Ctrl+A — select all clips; Esc — deselect");
+                    ui.label("Ctrl+A — select all clips; Esc — deselect; Alt+arrows — nudge clip");
                     ui.label("Ctrl+click clips — multi-select; drag selected clip — group move");
                     ui.label("? — toggle this help");
                 });
