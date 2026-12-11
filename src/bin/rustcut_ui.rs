@@ -21,7 +21,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::process::Command as ProcessCommand;
+use std::process::{Child, Command as ProcessCommand, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -96,6 +96,7 @@ struct RustcutApp {
     waveform_tasks: HashMap<String, Receiver<Result<Vec<f64>, String>>>,
     loudness: HashMap<String, f64>,
     loudness_tasks: HashMap<String, Receiver<Result<f64, String>>>,
+    voiceover_recording: Option<(Child, PathBuf)>,
     thumbnail_textures: HashMap<String, egui::TextureHandle>,
     thumbnail_tasks: HashMap<String, Receiver<Result<ColorImage, String>>>,
     proxy_tasks: HashMap<String, Receiver<Result<PathBuf, String>>>,
@@ -157,6 +158,7 @@ impl Default for RustcutApp {
             waveform_tasks: HashMap::new(),
             loudness: HashMap::new(),
             loudness_tasks: HashMap::new(),
+            voiceover_recording: None,
             thumbnail_textures: HashMap::new(),
             thumbnail_tasks: HashMap::new(),
             proxy_tasks: HashMap::new(),
@@ -258,6 +260,64 @@ impl RustcutApp {
         if let Some(path) = self.navigation_stack.pop() {
             self.open_project(path);
             self.status = "returned to parent project".into();
+        }
+    }
+
+    fn toggle_voiceover_recording(&mut self) {
+        if let Some((mut child, path)) = self.voiceover_recording.take() {
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write;
+                let _ = stdin.write_all(b"q");
+                let _ = stdin.flush();
+            }
+            let _ = child.wait();
+            if path.exists() && std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 44) {
+                self.import_path = path.to_string_lossy().into_owned();
+                self.import_media_clip();
+                self.status = "voiceover imported".into();
+            } else {
+                self.status = "voiceover recording was empty or unavailable".into();
+            }
+            return;
+        }
+        let cache_dir = cache_directory("voiceovers");
+        if std::fs::create_dir_all(&cache_dir).is_err() {
+            self.status = "voiceover cache unavailable".into();
+            return;
+        }
+        let path = cache_dir.join(format!(
+            "voiceover-{}.wav",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis())
+                .unwrap_or(0)
+        ));
+        let child = ProcessCommand::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "pulse",
+                "-i",
+                "default",
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+            ])
+            .arg(&path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        match child {
+            Ok(child) => {
+                self.voiceover_recording = Some((child, path));
+                self.status = "recording voiceover; press stop when done".into();
+            }
+            Err(error) => self.status = format!("voiceover recording failed: {error}"),
         }
     }
 
@@ -2210,6 +2270,16 @@ impl eframe::App for RustcutApp {
                 }
                 if ui.button("Import media").clicked() {
                     self.import_media_clip();
+                }
+                if ui
+                    .small_button(if self.voiceover_recording.is_some() {
+                        "stop voiceover"
+                    } else {
+                        "record voiceover"
+                    })
+                    .clicked()
+                {
+                    self.toggle_voiceover_recording();
                 }
             });
         });
