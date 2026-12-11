@@ -1,5 +1,5 @@
 use crate::animation::animated_property;
-use crate::model::{Clip, EffectKind, Project, ValidationError};
+use crate::model::{Clip, EffectKind, Project, Transition, TransitionKind, ValidationError};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -882,6 +882,26 @@ fn keyframed_time_expression(clip: &Clip, property: &str, base: f64, clip_start:
     )
 }
 
+fn transition_in_for<'a>(project: &'a Project, clip: &Clip) -> Option<&'a Transition> {
+    project
+        .tracks
+        .iter()
+        .find(|track| track.clips.iter().any(|candidate| candidate.id == clip.id))
+        .and_then(|track| {
+            track.ordered_clips().into_iter().find_map(|candidate| {
+                let transition = candidate.transition_out.as_ref()?;
+                ((candidate.end() - clip.timeline_start).abs() <= 0.000_001).then_some(transition)
+            })
+        })
+}
+
+fn transition_color(transition: &Transition) -> &'static str {
+    match transition.kind {
+        TransitionKind::FadeBlack => "black",
+        TransitionKind::FadeWhite => "white",
+    }
+}
+
 fn crop_filter(clip: &Clip) -> Option<String> {
     let crop = &clip.crop;
     let active = crop.left > 0.0 || crop.right > 0.0 || crop.top > 0.0 || crop.bottom > 0.0;
@@ -916,6 +936,22 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
     ]);
     if (clip.speed - 1.0).abs() > 0.000_001 {
         filters.push(format!("setpts=PTS/{}", format_number(clip.speed)));
+    }
+    if let Some(transition) = transition_in_for(project, clip) {
+        filters.push(format!(
+            "fade=t=in:st=0:d={}:color={}",
+            format_number(transition.duration),
+            transition_color(transition)
+        ));
+    }
+    if let Some(transition) = &clip.transition_out {
+        let start = (clip.duration - transition.duration).max(0.0);
+        filters.push(format!(
+            "fade=t=out:st={}:d={}:color={}",
+            format_number(start),
+            format_number(transition.duration),
+            transition_color(transition)
+        ));
     }
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
         match effect.kind {

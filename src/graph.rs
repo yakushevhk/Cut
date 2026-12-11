@@ -1,3 +1,4 @@
+use crate::model::{Project, TrackKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use thiserror::Error;
 
@@ -11,6 +12,7 @@ pub enum NodeKind {
     Decode,
     Transform,
     Effect,
+    Transition,
     Mask,
     Blend,
     TrackComposite,
@@ -146,6 +148,100 @@ impl RenderGraph {
             .get(&id)
             .is_some_and(|node| self.cache.get(&id) == Some(&node.content_version))
     }
+}
+
+/// Builds a deterministic logical render graph for a project. The FFmpeg backend
+/// does not execute this graph yet; it is the clean-room semantic model used for
+/// cache invalidation and for the future incremental compositor.
+pub fn build_project_graph(project: &Project) -> Result<RenderGraph, GraphError> {
+    fn stable_id(parts: &[&str]) -> NodeId {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        parts.hash(&mut hasher);
+        NodeId(hasher.finish())
+    }
+    fn node(id: NodeId, kind: NodeKind, dependencies: Vec<NodeId>) -> RenderNode {
+        RenderNode {
+            id,
+            kind,
+            dependencies,
+            content_version: 1,
+        }
+    }
+
+    let mut graph = RenderGraph::default();
+    let mut clip_effects = HashMap::new();
+    let mut track_visual_outputs: HashMap<String, Vec<NodeId>> = HashMap::new();
+    let mut audio_outputs = Vec::new();
+
+    for track in &project.tracks {
+        for clip in &track.clips {
+            let source = stable_id(&["source", &clip.id]);
+            let time_map = stable_id(&["time-map", &clip.id]);
+            let transform = stable_id(&["transform", &clip.id]);
+            let effect = stable_id(&["effect", &clip.id]);
+            graph.add_node(node(source, NodeKind::Source, Vec::new()))?;
+            graph.add_node(node(time_map, NodeKind::TimeMap, vec![source]))?;
+            graph.add_node(node(transform, NodeKind::Transform, vec![time_map]))?;
+            graph.add_node(node(effect, NodeKind::Effect, vec![transform]))?;
+            clip_effects.insert(clip.id.clone(), effect);
+            if track.kind == TrackKind::Audio {
+                audio_outputs.push(effect);
+            } else {
+                track_visual_outputs
+                    .entry(track.id.clone())
+                    .or_default()
+                    .push(effect);
+            }
+        }
+    }
+
+    for track in &project.tracks {
+        let ordered = track.ordered_clips();
+        for (index, clip) in ordered.iter().enumerate() {
+            let Some(transition) = &clip.transition_out else {
+                continue;
+            };
+            let Some(next) = ordered.get(index + 1) else {
+                continue;
+            };
+            let Some(left) = clip_effects.get(&clip.id).copied() else {
+                continue;
+            };
+            let Some(right) = clip_effects.get(&next.id).copied() else {
+                continue;
+            };
+            let transition_node = stable_id(&["transition", &transition.id]);
+            graph.add_node(node(
+                transition_node,
+                NodeKind::Transition,
+                vec![left, right],
+            ))?;
+            if let Some(outputs) = track_visual_outputs.get_mut(&track.id) {
+                outputs.retain(|output| *output != left && *output != right);
+                outputs.push(transition_node);
+            }
+        }
+    }
+
+    let mut output_dependencies = Vec::new();
+    for (track_id, outputs) in track_visual_outputs {
+        if outputs.is_empty() {
+            continue;
+        }
+        let composite = stable_id(&["track-composite", &track_id]);
+        graph.add_node(node(composite, NodeKind::TrackComposite, outputs))?;
+        output_dependencies.push(composite);
+    }
+    if !audio_outputs.is_empty() {
+        let audio_mix = stable_id(&["audio-mix", &project.id]);
+        graph.add_node(node(audio_mix, NodeKind::AudioMix, audio_outputs))?;
+        output_dependencies.push(audio_mix);
+    }
+    let output = stable_id(&["output", &project.id]);
+    graph.add_node(node(output, NodeKind::Output, output_dependencies))?;
+    Ok(graph)
 }
 
 #[cfg(test)]

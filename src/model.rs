@@ -106,6 +106,20 @@ impl Default for TextStyle {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Transition {
+    pub id: String,
+    pub kind: TransitionKind,
+    pub duration: Seconds,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionKind {
+    FadeBlack,
+    FadeWhite,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Crop {
     pub left: f64,
     pub right: f64,
@@ -139,6 +153,8 @@ pub struct Clip {
     pub speed: f64,
     #[serde(default)]
     pub crop: Crop,
+    #[serde(default)]
+    pub transition_out: Option<Transition>,
     pub transform: Transform,
     pub opacity: f64,
     pub volume: f64,
@@ -349,6 +365,43 @@ impl Project {
                 validate_clip(clip)?;
             }
             let ordered = track.ordered_clips();
+            for (index, clip) in ordered.iter().enumerate() {
+                if let Some(transition) = &clip.transition_out {
+                    if transition.id.trim().is_empty() {
+                        return Err(ValidationError::InvalidClip {
+                            id: clip.id.clone(),
+                            reason: "transition id must not be empty",
+                        });
+                    }
+                    if !ids.insert(transition.id.clone()) {
+                        return Err(ValidationError::DuplicateId(transition.id.clone()));
+                    }
+                    if !transition.duration.is_finite() || transition.duration <= 0.0 {
+                        return Err(ValidationError::InvalidClip {
+                            id: clip.id.clone(),
+                            reason: "transition duration must be finite and positive",
+                        });
+                    }
+                    let Some(next) = ordered.get(index + 1) else {
+                        return Err(ValidationError::InvalidClip {
+                            id: clip.id.clone(),
+                            reason: "transition_out requires a following adjacent clip",
+                        });
+                    };
+                    if (clip.end() - next.timeline_start).abs() > 0.000_001 {
+                        return Err(ValidationError::InvalidClip {
+                            id: clip.id.clone(),
+                            reason: "transition_out requires adjacent clips without a gap",
+                        });
+                    }
+                    if transition.duration > clip.duration.min(next.duration) {
+                        return Err(ValidationError::InvalidClip {
+                            id: clip.id.clone(),
+                            reason: "transition duration must fit both adjacent clips",
+                        });
+                    }
+                }
+            }
             for pair in ordered.windows(2) {
                 let first = pair[0];
                 let second = pair[1];

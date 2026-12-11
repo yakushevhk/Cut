@@ -1,6 +1,6 @@
 use rustcut::model::{
     AssetRef, AssetType, Clip, Crop, Easing, Keyframe, KeyframeTrack, Project, Track, TrackKind,
-    Transform,
+    Transform, Transition, TransitionKind,
 };
 use rustcut::{Command, CommandEngine};
 
@@ -19,6 +19,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
         source_in: 0.0,
         speed: 1.0,
         crop: Crop::default(),
+        transition_out: None,
         transform: Transform::default(),
         opacity: 1.0,
         volume: 1.0,
@@ -228,4 +229,45 @@ fn duplicate_places_copy_after_source_without_overlap() {
     project.validate().unwrap();
     assert!(engine.undo());
     assert_eq!(engine.project().tracks[0].clips.len(), 2);
+}
+
+#[test]
+fn validates_adjacent_transition_constraints() {
+    let mut project = project();
+    project.tracks[0].clips[1].timeline_start = 2.0;
+    project.tracks[0].clips[0].transition_out = Some(Transition {
+        id: "transition".into(),
+        kind: TransitionKind::FadeBlack,
+        duration: 0.5,
+    });
+    project.validate().unwrap();
+
+    project.tracks[0].clips[0]
+        .transition_out
+        .as_mut()
+        .unwrap()
+        .duration = 3.0;
+    assert!(project.validate().is_err());
+
+    project.tracks[0].clips[0]
+        .transition_out
+        .as_mut()
+        .unwrap()
+        .duration = 0.5;
+    project.tracks[0].clips[1].timeline_start = 3.0;
+    assert!(project.validate().is_err());
+}
+
+#[test]
+fn project_graph_contains_transition_and_output_nodes() {
+    let mut project = project();
+    project.tracks[0].clips[1].timeline_start = 2.0;
+    project.tracks[0].clips[0].transition_out = Some(Transition {
+        id: "transition".into(),
+        kind: TransitionKind::FadeBlack,
+        duration: 0.5,
+    });
+    let graph = rustcut::graph::build_project_graph(&project).unwrap();
+    assert!(graph.len() >= 10);
+    assert!(graph.evaluation_order().is_ok());
 }

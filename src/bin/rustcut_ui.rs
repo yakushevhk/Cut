@@ -7,7 +7,7 @@ use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::{MediaInfo, extract_waveform, probe_media};
 use rustcut::model::{
     AssetRef, AssetType, Clip, Crop, Easing, Effect, EffectKind, Keyframe, KeyframeTrack, Project,
-    Track, TrackKind, Transform,
+    Track, TrackKind, Transform, Transition, TransitionKind,
 };
 use rustcut::render::{ExportConfig, ExportReport, export_project, render_preview_ppm};
 use serde_json::json;
@@ -188,6 +188,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             crop: Crop::default(),
+            transition_out: None,
             transform,
             opacity: 1.0,
             volume: 1.0,
@@ -289,6 +290,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             crop: Crop::default(),
+            transition_out: None,
             transform: Transform::default(),
             opacity: 1.0,
             volume: 1.0,
@@ -715,6 +717,54 @@ impl eframe::App for RustcutApp {
                                     clip_id: selected.clone(),
                                     crop,
                                 });
+                            }
+
+                            ui.separator();
+                            ui.label("transition out");
+                            let ordered = track.ordered_clips();
+                            let clip_index =
+                                ordered.iter().position(|candidate| candidate.id == clip.id);
+                            let adjacent_next =
+                                clip_index.and_then(|index| ordered.get(index + 1)).filter(
+                                    |next| (clip.end() - next.timeline_start).abs() <= 0.000_001,
+                                );
+                            if let Some(next) = adjacent_next {
+                                let mut transition = clip.transition_out.clone();
+                                let original_transition = transition.clone();
+                                ui.horizontal(|ui| {
+                                    if ui.small_button("none").clicked() {
+                                        transition = None;
+                                    }
+                                    if ui.small_button("fade black").clicked() {
+                                        transition = Some(Transition {
+                                            id: unique_id("transition"),
+                                            kind: TransitionKind::FadeBlack,
+                                            duration: 0.5,
+                                        });
+                                    }
+                                    if ui.small_button("fade white").clicked() {
+                                        transition = Some(Transition {
+                                            id: unique_id("transition"),
+                                            kind: TransitionKind::FadeWhite,
+                                            duration: 0.5,
+                                        });
+                                    }
+                                });
+                                if let Some(value) = &mut transition {
+                                    let max_duration = clip.duration.min(next.duration).max(0.01);
+                                    ui.add(
+                                        egui::Slider::new(&mut value.duration, 0.01..=max_duration)
+                                            .text("duration"),
+                                    );
+                                }
+                                if transition != original_transition {
+                                    self.execute(Command::SetTransitionOut {
+                                        clip_id: selected.clone(),
+                                        transition,
+                                    });
+                                }
+                            } else {
+                                ui.label("requires an adjacent following clip");
                             }
 
                             let mut opacity = clip.opacity;
