@@ -171,6 +171,8 @@ pub enum BlendMode {
 pub enum MaskKind {
     Rectangle,
     Ellipse,
+    Linear,
+    Mirror,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

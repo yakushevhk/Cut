@@ -169,6 +169,26 @@ fn mask_coverage(mask: &Mask, u: f64, v: f64) -> f64 {
                     .clamp(0.0, 1.0)
             }
         }
+        MaskKind::Linear => {
+            let width = mask.width.max(0.000_001);
+            let progress = (u - mask.x) / width;
+            if mask.feather <= 0.000_001 {
+                progress.clamp(0.0, 1.0)
+            } else {
+                let feather = mask.feather.max(0.000_001);
+                (progress / feather).clamp(0.0, 1.0)
+            }
+        }
+        MaskKind::Mirror => {
+            let center = mask.x + mask.width / 2.0;
+            let half_width = (mask.width / 2.0).max(0.000_001);
+            let distance = ((u - center) / half_width).abs();
+            if mask.feather <= 0.000_001 {
+                (1.0 - distance).clamp(0.0, 1.0)
+            } else {
+                ((1.0 - distance) / (mask.feather * 2.0).max(0.000_001)).clamp(0.0, 1.0)
+            }
+        }
         MaskKind::Ellipse => {
             let cx = mask.x + mask.width / 2.0;
             let cy = mask.y + mask.height / 2.0;

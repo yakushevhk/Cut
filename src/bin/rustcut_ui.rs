@@ -1418,6 +1418,22 @@ impl eframe::App for RustcutApp {
                                         ..Mask::default()
                                     });
                                 }
+                                if ui.small_button("linear").clicked() {
+                                    mask = Some(Mask {
+                                        kind: MaskKind::Linear,
+                                        feather: 0.15,
+                                        ..Mask::default()
+                                    });
+                                }
+                                if ui.small_button("mirror").clicked() {
+                                    mask = Some(Mask {
+                                        kind: MaskKind::Mirror,
+                                        x: 0.2,
+                                        width: 0.6,
+                                        feather: 0.15,
+                                        ..Mask::default()
+                                    });
+                                }
                                 if ui.small_button("ellipse").clicked() {
                                     mask = Some(Mask {
                                         kind: MaskKind::Ellipse,

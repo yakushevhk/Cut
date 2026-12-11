@@ -1815,6 +1815,27 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool) -> Option<String> {
                 )
             }
         }
+        MaskKind::Linear => {
+            let width = format_number(mask.width.max(0.000_001));
+            let progress = format!("(X/W-{})/{}", format_number(mask.x), width);
+            if mask.feather <= 0.000_001 {
+                format!("min(max({progress},0),1)")
+            } else {
+                let feather = format_number(mask.feather.max(0.000_001));
+                format!("min(max(({progress})/{feather},0),1)")
+            }
+        }
+        MaskKind::Mirror => {
+            let center = format_number(mask.x + mask.width / 2.0);
+            let half_width = format_number((mask.width / 2.0).max(0.000_001));
+            let distance = format!("abs((X/W-{center})/{half_width})");
+            if mask.feather <= 0.000_001 {
+                format!("min(max(1-({distance}),0),1)")
+            } else {
+                let feather = format_number((mask.feather * 2.0).max(0.000_001));
+                format!("min(max((1-({distance}))/{feather},0),1)")
+            }
+        }
         MaskKind::Ellipse => {
             let cx = format_number(mask.x + mask.width / 2.0);
             let cy = format_number(mask.y + mask.height / 2.0);
