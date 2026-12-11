@@ -243,7 +243,11 @@ impl eframe::App for RustcutApp {
                             }
                         }
                     });
-                    draw_timeline(ui, &project, &mut self.playhead, &mut self.selected_clip);
+                    let commands =
+                        draw_timeline(ui, &project, &mut self.playhead, &mut self.selected_clip);
+                    for command in commands {
+                        self.execute(command);
+                    }
                 } else {
                     ui.label("no timeline loaded");
                 }
@@ -287,16 +291,18 @@ fn draw_timeline(
     project: &Project,
     playhead: &mut f64,
     selected_clip: &mut Option<String>,
-) {
+) -> Vec<Command> {
     let available = ui.available_size();
     let desired = Vec2::new(available.x, available.y.max(150.0));
     let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, Color32::from_rgb(18, 20, 25));
+    let mut commands = Vec::new();
     let duration = project.duration().max(1.0);
     let content_left = rect.left() + 110.0;
     let content_width = (rect.width() - 120.0).max(1.0);
     let x_for_time = |time: f64| content_left + (time / duration) as f32 * content_width;
+    let pixels_per_second = content_width / duration as f32;
     let row_height = 42.0f32;
     let lane_gap = 8.0f32;
 
@@ -324,15 +330,19 @@ fn draw_timeline(
             Color32::WHITE,
         );
         for clip in &track.clips {
-            draw_clip(
+            if let Some(command) = draw_clip(
                 &painter,
                 ui,
+                &track.id,
                 clip,
                 x_for_time,
+                pixels_per_second,
                 top,
                 row_height,
                 selected_clip,
-            );
+            ) {
+                commands.push(command);
+            }
         }
     }
 
@@ -344,24 +354,56 @@ fn draw_timeline(
         ],
         Stroke::new(2.0_f32, Color32::from_rgb(255, 80, 80)),
     );
+    commands
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_clip(
     painter: &egui::Painter,
     ui: &mut egui::Ui,
+    track_id: &str,
     clip: &Clip,
     x_for_time: impl Fn(f64) -> f32,
+    pixels_per_second: f32,
     top: f32,
     row_height: f32,
     selected_clip: &mut Option<String>,
-) {
+) -> Option<Command> {
     let left = x_for_time(clip.timeline_start);
     let right = x_for_time(clip.end());
-    let clip_rect = Rect::from_min_max(
+    let base_rect = Rect::from_min_max(
         Pos2::new(left, top + 3.0),
         Pos2::new(right.max(left + 8.0), top + row_height - 3.0),
     );
+    let response = ui.interact(
+        base_rect,
+        ui.id().with(("clip", &clip.id)),
+        egui::Sense::click_and_drag(),
+    );
+    let drag_state_id = ui.id().with(("clip-drag-origin", &clip.id));
+    if response.drag_started() {
+        if let Some(position) = response.interact_pointer_pos() {
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(drag_state_id, position));
+        }
+    }
+    let drag_origin = ui.ctx().data(|data| data.get_temp::<Pos2>(drag_state_id));
+    let pointer_position = ui.ctx().input(|input| {
+        input
+            .pointer
+            .interact_pos()
+            .or_else(|| input.pointer.latest_pos())
+    });
+    let total_drag_delta = drag_origin
+        .zip(pointer_position)
+        .map(|(origin, position)| position.x - origin.x)
+        .unwrap_or(0.0);
+    let drag_delta = if response.dragged() {
+        total_drag_delta
+    } else {
+        0.0
+    };
+    let clip_rect = base_rect.translate(Vec2::new(drag_delta, 0.0));
     let selected = selected_clip.as_deref() == Some(clip.id.as_str());
     let fill = if selected {
         Color32::from_rgb(70, 130, 210)
@@ -389,14 +431,21 @@ fn draw_clip(
         egui::FontId::proportional(12.0),
         Color32::WHITE,
     );
-    let response = ui.interact(
-        clip_rect,
-        ui.id().with(("clip", &clip.id)),
-        egui::Sense::click(),
-    );
     if response.clicked() {
         *selected_clip = Some(clip.id.clone());
     }
+    if response.drag_stopped() {
+        let delta_seconds = f64::from(total_drag_delta / pixels_per_second.max(1.0));
+        let new_start = (clip.timeline_start + delta_seconds).max(0.0);
+        if (new_start - clip.timeline_start).abs() > 0.000_001 {
+            return Some(Command::MoveClip {
+                clip_id: clip.id.clone(),
+                target_track_id: track_id.to_owned(),
+                new_start,
+            });
+        }
+    }
+    None
 }
 
 fn load_source_preview(project: &Project, playhead: f64) -> Option<ColorImage> {
