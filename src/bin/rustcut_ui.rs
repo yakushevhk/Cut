@@ -294,7 +294,7 @@ fn draw_timeline(
 ) -> Vec<Command> {
     let available = ui.available_size();
     let desired = Vec2::new(available.x, available.y.max(150.0));
-    let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::click_and_drag());
+    let (rect, _timeline_frame_response) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, Color32::from_rgb(18, 20, 25));
     let mut commands = Vec::new();
@@ -306,12 +306,19 @@ fn draw_timeline(
     let row_height = 42.0f32;
     let lane_gap = 8.0f32;
 
-    if response.clicked() || response.dragged() {
-        if let Some(position) = response.interact_pointer_pos() {
-            if position.x >= content_left {
-                *playhead = (((position.x - content_left) / content_width) as f64 * duration)
-                    .clamp(0.0, duration);
-            }
+    let ruler_rect = Rect::from_min_size(
+        Pos2::new(content_left, rect.top() + 4.0),
+        Vec2::new(content_width, 20.0),
+    );
+    let ruler_response = ui.interact(
+        ruler_rect,
+        ui.id().with("timeline-ruler"),
+        egui::Sense::click_and_drag(),
+    );
+    if ruler_response.clicked() || ruler_response.dragged() {
+        if let Some(position) = ruler_response.interact_pointer_pos() {
+            *playhead = (((position.x - content_left) / content_width) as f64 * duration)
+                .clamp(0.0, duration);
         }
     }
 
@@ -375,35 +382,61 @@ fn draw_clip(
         Pos2::new(left, top + 3.0),
         Pos2::new(right.max(left + 8.0), top + row_height - 3.0),
     );
+    let handle_width = 20.0f32;
+    let body_rect = Rect::from_min_max(
+        Pos2::new(base_rect.left() + handle_width, base_rect.top()),
+        Pos2::new(base_rect.right() - handle_width, base_rect.bottom()),
+    );
     let response = ui.interact(
-        base_rect,
+        body_rect,
         ui.id().with(("clip", &clip.id)),
         egui::Sense::click_and_drag(),
     );
-    let drag_state_id = ui.id().with(("clip-drag-origin", &clip.id));
-    if response.drag_started() {
-        if let Some(position) = response.interact_pointer_pos() {
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(drag_state_id, position));
-        }
+    let (body_drag_delta, body_total_drag) =
+        accumulated_drag(ui, &response, "clip-drag-origin", &clip.id);
+
+    let left_handle_rect = Rect::from_min_max(
+        base_rect.left_top(),
+        Pos2::new(base_rect.left() + handle_width, base_rect.bottom()),
+    );
+    let right_handle_rect = Rect::from_min_max(
+        Pos2::new(base_rect.right() - handle_width, base_rect.top()),
+        base_rect.right_bottom(),
+    );
+    let left_response = ui.interact(
+        left_handle_rect,
+        ui.id().with(("clip-left-handle", &clip.id)),
+        egui::Sense::click_and_drag(),
+    );
+    let right_response = ui.interact(
+        right_handle_rect,
+        ui.id().with(("clip-right-handle", &clip.id)),
+        egui::Sense::click_and_drag(),
+    );
+    let (left_handle_delta, left_total_drag) =
+        accumulated_drag(ui, &left_response, "clip-left-origin", &clip.id);
+    let (right_handle_delta, right_total_drag) =
+        accumulated_drag(ui, &right_response, "clip-right-origin", &clip.id);
+
+    let mut clip_rect = base_rect.translate(Vec2::new(body_drag_delta, 0.0));
+    if left_response.dragged() {
+        clip_rect = Rect::from_min_max(
+            Pos2::new(
+                (base_rect.left() + left_handle_delta).min(base_rect.right() - 8.0),
+                base_rect.top(),
+            ),
+            base_rect.right_bottom(),
+        );
     }
-    let drag_origin = ui.ctx().data(|data| data.get_temp::<Pos2>(drag_state_id));
-    let pointer_position = ui.ctx().input(|input| {
-        input
-            .pointer
-            .interact_pos()
-            .or_else(|| input.pointer.latest_pos())
-    });
-    let total_drag_delta = drag_origin
-        .zip(pointer_position)
-        .map(|(origin, position)| position.x - origin.x)
-        .unwrap_or(0.0);
-    let drag_delta = if response.dragged() {
-        total_drag_delta
-    } else {
-        0.0
-    };
-    let clip_rect = base_rect.translate(Vec2::new(drag_delta, 0.0));
+    if right_response.dragged() {
+        clip_rect = Rect::from_min_max(
+            clip_rect.left_top(),
+            Pos2::new(
+                (base_rect.right() + right_handle_delta).max(base_rect.left() + 8.0),
+                base_rect.bottom(),
+            ),
+        );
+    }
     let selected = selected_clip.as_deref() == Some(clip.id.as_str());
     let fill = if selected {
         Color32::from_rgb(70, 130, 210)
@@ -424,6 +457,22 @@ fn draw_clip(
         ),
         egui::StrokeKind::Inside,
     );
+    painter.rect_filled(
+        Rect::from_min_max(
+            clip_rect.left_top(),
+            Pos2::new(clip_rect.left() + handle_width, clip_rect.bottom()),
+        ),
+        2.0,
+        Color32::from_rgb(245, 190, 60),
+    );
+    painter.rect_filled(
+        Rect::from_min_max(
+            Pos2::new(clip_rect.right() - handle_width, clip_rect.top()),
+            clip_rect.right_bottom(),
+        ),
+        2.0,
+        Color32::from_rgb(245, 190, 60),
+    );
     painter.text(
         clip_rect.left_top() + Vec2::new(5.0, 5.0),
         egui::Align2::LEFT_TOP,
@@ -435,7 +484,7 @@ fn draw_clip(
         *selected_clip = Some(clip.id.clone());
     }
     if response.drag_stopped() {
-        let delta_seconds = f64::from(total_drag_delta / pixels_per_second.max(1.0));
+        let delta_seconds = f64::from(body_total_drag / pixels_per_second.max(1.0));
         let new_start = (clip.timeline_start + delta_seconds).max(0.0);
         if (new_start - clip.timeline_start).abs() > 0.000_001 {
             return Some(Command::MoveClip {
@@ -445,7 +494,61 @@ fn draw_clip(
             });
         }
     }
+    if left_response.drag_stopped() {
+        let delta_seconds = f64::from(left_total_drag / pixels_per_second.max(1.0));
+        let new_start = (clip.timeline_start + delta_seconds).clamp(0.0, clip.end() - 0.001);
+        if (new_start - clip.timeline_start).abs() > 0.000_001 {
+            return Some(Command::TrimClip {
+                clip_id: clip.id.clone(),
+                new_timeline_start: new_start,
+                new_end: clip.end(),
+            });
+        }
+    }
+    if right_response.drag_stopped() {
+        let delta_seconds = f64::from(right_total_drag / pixels_per_second.max(1.0));
+        let new_end = (clip.end() + delta_seconds).max(clip.timeline_start + 0.001);
+        if (new_end - clip.end()).abs() > 0.000_001 {
+            return Some(Command::TrimClip {
+                clip_id: clip.id.clone(),
+                new_timeline_start: clip.timeline_start,
+                new_end,
+            });
+        }
+    }
     None
+}
+
+fn accumulated_drag(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    key: &str,
+    clip_id: &str,
+) -> (f32, f32) {
+    let drag_state_id = ui.id().with((key, clip_id));
+    if response.drag_started() {
+        if let Some(position) = response.interact_pointer_pos() {
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(drag_state_id, position));
+        }
+    }
+    let drag_origin = ui.ctx().data(|data| data.get_temp::<Pos2>(drag_state_id));
+    let pointer_position = ui.ctx().input(|input| {
+        input
+            .pointer
+            .interact_pos()
+            .or_else(|| input.pointer.latest_pos())
+    });
+    let total_drag_delta = drag_origin
+        .zip(pointer_position)
+        .map(|(origin, position)| position.x - origin.x)
+        .unwrap_or(0.0);
+    let active_delta = if response.dragged() {
+        total_drag_delta
+    } else {
+        0.0
+    };
+    (active_delta, total_drag_delta)
 }
 
 fn load_source_preview(project: &Project, playhead: f64) -> Option<ColorImage> {
