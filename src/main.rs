@@ -169,6 +169,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             write_snapshot(&project, time, Path::new(&output))?;
             println!("snapshot: {output}");
         }
+        Some("frames-export") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut frames-export PROJECT.json DIRECTORY [START END]")?;
+            let directory = args
+                .next()
+                .ok_or("usage: rustcut frames-export PROJECT.json DIRECTORY [START END]")?;
+            let range_start = args.next().and_then(|value| value.parse::<f64>().ok());
+            let range_end = args.next().and_then(|value| value.parse::<f64>().ok());
+            let count = export_frame_sequence(
+                Path::new(&project_path),
+                Path::new(&directory),
+                range_start,
+                range_end,
+            )?;
+            println!("exported {count} frames to {directory}");
+        }
         Some("export") => {
             let project_path = args
                 .next()
@@ -439,6 +456,56 @@ fn export_markers(project_path: &Path, output: &Path) -> Result<(), Box<dyn std:
     }
     std::fs::write(output, text)?;
     Ok(())
+}
+
+fn export_frame_sequence(
+    project_path: &Path,
+    directory: &Path,
+    range_start: Option<f64>,
+    range_end: Option<f64>,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let project = Project::load_json(project_path)?;
+    std::fs::create_dir_all(directory)?;
+    let temporary = directory.join(format!(".sequence-export-{}.mp4", std::process::id()));
+    let config = ExportConfig {
+        export_start: range_start.filter(|value| *value > 0.0),
+        export_end: range_end,
+        ..ExportConfig::default()
+    };
+    let export_result = export_project_with_config(&project, &temporary, &config);
+    if let Err(error) = export_result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error.into());
+    }
+    for entry in std::fs::read_dir(directory)?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("frame-") && name.ends_with(".png") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let pattern = directory.join("frame-%06d.png");
+    let fps = format!("fps={}", project.frame_rate.max(1.0));
+    let result = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&temporary)
+        .args(["-vf", &fps, "-start_number", "0"])
+        .arg(&pattern)
+        .output()?;
+    let _ = std::fs::remove_file(&temporary);
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr)
+            .trim()
+            .to_owned()
+            .into());
+    }
+    let count = std::fs::read_dir(directory)?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry.file_name().to_string_lossy().starts_with("frame-")
+                && entry.file_name().to_string_lossy().ends_with(".png")
+        })
+        .count();
+    Ok(count)
 }
 
 fn write_snapshot(
