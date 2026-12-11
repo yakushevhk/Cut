@@ -840,6 +840,124 @@ impl RustcutApp {
         self.status = "clips grouped".into();
     }
 
+    fn multicam_group_selected_clips(&mut self) {
+        let ids = if self.selected_clips.is_empty() {
+            self.selected_clip.clone().into_iter().collect::<Vec<_>>()
+        } else {
+            self.selected_clips.clone()
+        };
+        if ids.len() < 2 {
+            self.status = "select at least two angle clips".into();
+            return;
+        }
+        let group_id = unique_id("multicam");
+        self.execute(Command::SetClipGroup {
+            clip_ids: ids,
+            group_id: Some(group_id),
+        });
+        self.status = "multicam angles grouped; press 1-9 to cut angles".into();
+    }
+
+    fn multicam_cut(&mut self, angle: usize) {
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let at = self.playhead;
+        let selected_group = self
+            .selected_clip
+            .as_deref()
+            .and_then(|selected| project.find_clip(selected))
+            .and_then(|(_, clip)| clip.group_id.clone())
+            .filter(|group| group.starts_with("multicam-"));
+        let group_id = selected_group.or_else(|| {
+            project
+                .tracks
+                .iter()
+                .flat_map(|track| track.clips.iter())
+                .filter(|clip| {
+                    clip.timeline_start <= at
+                        && at < clip.end()
+                        && clip
+                            .group_id
+                            .as_deref()
+                            .is_some_and(|group| group.starts_with("multicam-"))
+                })
+                .filter_map(|clip| clip.group_id.clone())
+                .next()
+        });
+        let Some(group_id) = group_id else {
+            self.status = "no multicam group at playhead".into();
+            return;
+        };
+        let track_order = project
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(index, track)| (track.id.clone(), index + 1))
+            .collect::<std::collections::HashMap<_, _>>();
+        let mut members = Vec::new();
+        for track in &project.tracks {
+            for clip in &track.clips {
+                if clip.group_id.as_deref() == Some(group_id.as_str())
+                    && clip.timeline_start <= at + 0.000_001
+                    && at < clip.end() + 0.000_001
+                {
+                    members.push((track.id.clone(), clip.clone()));
+                }
+            }
+        }
+        if members.is_empty() {
+            self.status = "no multicam angle covers the playhead".into();
+            return;
+        }
+        members.sort_by_key(|(track_id, clip)| {
+            (
+                track_order.get(track_id).copied().unwrap_or(usize::MAX),
+                clip.timeline_start as i64,
+                clip.id.clone(),
+            )
+        });
+        let mut commands = Vec::new();
+        for (index, (_, clip)) in members.iter().enumerate() {
+            let ordinal = index + 1;
+            let enabled = ordinal == angle;
+            if at > clip.timeline_start + 0.000_001 && at < clip.end() - 0.000_001 {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0);
+                let safe = clip
+                    .id
+                    .chars()
+                    .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+                    .collect::<String>();
+                let left_id = format!("mc-{safe}-l-{nanos}");
+                let right_id = format!("mc-{safe}-r-{nanos}");
+                commands.push(Command::SplitClip {
+                    clip_id: clip.id.clone(),
+                    at,
+                    left_id,
+                    right_id: right_id.clone(),
+                });
+                commands.push(Command::SetClipEnabled {
+                    clip_id: right_id,
+                    enabled,
+                });
+            } else if at >= clip.timeline_start - 0.000_001 && at < clip.end() {
+                commands.push(Command::SetClipEnabled {
+                    clip_id: clip.id.clone(),
+                    enabled,
+                });
+            }
+        }
+        if commands.is_empty() {
+            self.status = "multicam cut is outside angle ranges".into();
+            return;
+        }
+        self.execute(Command::Batch { commands });
+        self.status = format!("multicam angle {angle} active");
+    }
+
     fn ungroup_selected_clips(&mut self) {
         let ids = if self.selected_clips.is_empty() {
             self.selected_clip.clone().into_iter().collect::<Vec<_>>()
@@ -2327,6 +2445,21 @@ impl eframe::App for RustcutApp {
                     self.playback_rate = -1.0;
                     self.pending_play = false;
                     self.audio_playback = None;
+                }
+            }
+            for (key, angle) in [
+                (egui::Key::Num1, 1),
+                (egui::Key::Num2, 2),
+                (egui::Key::Num3, 3),
+                (egui::Key::Num4, 4),
+                (egui::Key::Num5, 5),
+                (egui::Key::Num6, 6),
+                (egui::Key::Num7, 7),
+                (egui::Key::Num8, 8),
+                (egui::Key::Num9, 9),
+            ] {
+                if ctx.input(|input| input.key_pressed(key)) {
+                    self.multicam_cut(angle);
                 }
             }
             let frame_step = self
@@ -4366,6 +4499,9 @@ impl eframe::App for RustcutApp {
                                 }
                                 if ui.small_button("group").clicked() {
                                     self.group_selected_clips();
+                                }
+                                if ui.small_button("multicam").clicked() {
+                                    self.multicam_group_selected_clips();
                                 }
                                 if ui.small_button("ungroup").clicked() {
                                     self.ungroup_selected_clips();
