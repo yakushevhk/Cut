@@ -2202,25 +2202,29 @@ impl eframe::App for RustcutApp {
                         {
                             continue;
                         }
-                        let key = thumbnail_key(clip);
-                        if self.thumbnail_textures.contains_key(&key)
-                            || self.thumbnail_tasks.contains_key(&key)
-                        {
-                            continue;
+                        for thumbnail_index in 0..THUMBNAILS_PER_CLIP {
+                            let key = thumbnail_key(clip, thumbnail_index);
+                            if self.thumbnail_textures.contains_key(&key)
+                                || self.thumbnail_tasks.contains_key(&key)
+                            {
+                                continue;
+                            }
+                            let path = clip
+                                .asset
+                                .proxy_path
+                                .clone()
+                                .unwrap_or_else(|| clip.asset.path.clone());
+                            let time = clip.source_in
+                                + clip.source_duration() * (thumbnail_index as f64 + 0.5)
+                                    / THUMBNAILS_PER_CLIP as f64;
+                            let (sender, receiver) = mpsc::channel();
+                            std::thread::spawn(move || {
+                                let result = extract_thumbnail(&path, time)
+                                    .map_err(|error| error.to_string());
+                                let _ = sender.send(result);
+                            });
+                            self.thumbnail_tasks.insert(key, receiver);
                         }
-                        let path = clip
-                            .asset
-                            .proxy_path
-                            .clone()
-                            .unwrap_or_else(|| clip.asset.path.clone());
-                        let time = clip.source_in + clip.source_duration() * 0.5;
-                        let (sender, receiver) = mpsc::channel();
-                        std::thread::spawn(move || {
-                            let result =
-                                extract_thumbnail(&path, time).map_err(|error| error.to_string());
-                            let _ = sender.send(result);
-                        });
-                        self.thumbnail_tasks.insert(key, receiver);
                     }
                     if !self.waveform_tasks.is_empty() {
                         ui.ctx()
@@ -2913,7 +2917,7 @@ fn draw_timeline(
                 row_height,
                 selected_clip,
                 waveforms.get(&clip.asset.path),
-                thumbnails.get(&thumbnail_key(clip)),
+                thumbnails,
                 &snap_points,
                 &track_ids,
             ) {
@@ -2945,7 +2949,7 @@ fn draw_clip(
     row_height: f32,
     selected_clip: &mut Option<String>,
     waveform: Option<&Vec<f64>>,
-    thumbnail: Option<&egui::TextureHandle>,
+    thumbnails: &HashMap<String, egui::TextureHandle>,
     snap_points: &[f64],
     track_ids: &[String],
 ) -> Option<Command> {
@@ -3017,13 +3021,29 @@ fn draw_clip(
         Color32::from_rgb(55, 90, 145)
     };
     painter.rect_filled(clip_rect, 3.0, fill);
-    if let Some(texture) = thumbnail {
-        painter.image(
-            texture.id(),
-            clip_rect.shrink2(Vec2::new(2.0, 2.0)),
-            Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
-            Color32::from_rgba_unmultiplied(255, 255, 255, 120),
-        );
+    let strip_rect = clip_rect.shrink2(Vec2::new(2.0, 2.0));
+    let cell_width = strip_rect.width() / THUMBNAILS_PER_CLIP as f32;
+    for thumbnail_index in 0..THUMBNAILS_PER_CLIP {
+        if let Some(texture) = thumbnails.get(&thumbnail_key(clip, thumbnail_index)) {
+            let left = strip_rect.left() + cell_width * thumbnail_index as f32;
+            let cell = Rect::from_min_max(
+                Pos2::new(left, strip_rect.top()),
+                Pos2::new(
+                    if thumbnail_index + 1 == THUMBNAILS_PER_CLIP {
+                        strip_rect.right()
+                    } else {
+                        left + cell_width
+                    },
+                    strip_rect.bottom(),
+                ),
+            );
+            painter.image(
+                texture.id(),
+                cell,
+                Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 120),
+            );
+        }
     }
     if let Some(peaks) = waveform {
         if peaks.len() > 1 && clip_rect.width() > 8.0 {
@@ -3174,12 +3194,12 @@ fn draw_clip(
     None
 }
 
-fn thumbnail_key(clip: &Clip) -> String {
-    format!(
-        "{}@{}",
-        clip.id,
-        ((clip.source_in + clip.source_duration() * 0.5) * 1000.0).round() as u64
-    )
+const THUMBNAILS_PER_CLIP: usize = 3;
+
+fn thumbnail_key(clip: &Clip, index: usize) -> String {
+    let time =
+        clip.source_in + clip.source_duration() * (index as f64 + 0.5) / THUMBNAILS_PER_CLIP as f64;
+    format!("{}-{index}@{}", clip.id, (time * 1000.0).round() as u64)
 }
 
 fn extract_thumbnail(path: &str, time: f64) -> Result<ColorImage, String> {
