@@ -399,6 +399,7 @@ pub enum EffectKind {
     Vignette,
     Noise,
     Pixelate,
+    Stabilize,
     Echo,
     Compressor,
     Bass,

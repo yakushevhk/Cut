@@ -284,6 +284,37 @@ fn gap_cache_path(
     ))
 }
 
+fn cache_file_valid(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|metadata| metadata.len() > 0)
+}
+
+fn render_cached_segment(
+    cache_path: &Path,
+    render: impl FnOnce(&Path) -> Result<(), ExportError>,
+) -> Result<(), ExportError> {
+    if cache_file_valid(cache_path) {
+        return Ok(());
+    }
+    let temporary = cache_path.with_extension(format!(
+        "tmp-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    ));
+    let result = render(&temporary);
+    if result.is_ok() && cache_file_valid(&temporary) {
+        if cache_path.exists() {
+            let _ = fs::remove_file(cache_path);
+        }
+        fs::rename(&temporary, cache_path)?;
+    } else {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
 fn export_inner(
     project: &Project,
     clips: &[Clip],
@@ -314,9 +345,9 @@ fn export_inner(
         if clip.timeline_start > cursor + 0.000_001 {
             let gap_duration = clip.timeline_start - cursor;
             let gap_path = gap_cache_path(&cache_dir, project, gap_duration, config);
-            if !gap_path.exists() {
-                render_gap(project, gap_duration, &gap_path, config)?;
-            }
+            render_cached_segment(&gap_path, |path| {
+                render_gap(project, gap_duration, path, config)
+            })?;
             segments.push(TimelineSegment {
                 path: gap_path,
                 timeline_duration: gap_duration,
@@ -342,16 +373,9 @@ fn export_inner(
             pre_extension,
             post_extension,
         );
-        if !segment_path.exists() {
-            render_clip(
-                project,
-                clip,
-                &segment_path,
-                config,
-                pre_extension,
-                post_extension,
-            )?;
-        }
+        render_cached_segment(&segment_path, |path| {
+            render_clip(project, clip, path, config, pre_extension, post_extension)
+        })?;
         segments.push(TimelineSegment {
             path: segment_path,
             timeline_duration: clip.duration,
@@ -2311,6 +2335,15 @@ fn effect_filters(clip: &Clip) -> Vec<String> {
                 let size = format_number(size);
                 filters.push(format!(
                     "scale=w='max(1,trunc(iw/{size}))':h='max(1,trunc(ih/{size}))',scale=w='iw*{size}':h='ih*{size}':flags=neighbor"
+                ));
+            }
+            EffectKind::Stabilize => {
+                let range = number_param(&effect.params, "range", 16.0).clamp(16.0, 64.0);
+                let range = (range / 16.0).ceil() * 16.0;
+                filters.push(format!(
+                    "deshake=rx={}:ry={}",
+                    format_number(range),
+                    format_number(range)
                 ));
             }
             EffectKind::FadeIn => {
