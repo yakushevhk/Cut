@@ -18,6 +18,7 @@ Implemented:
 - CPU reference RGBA compositor primitive with center-relative transforms and source-over alpha blending
 - render-graph node/dependency/cache-invalidation foundation
 - ffprobe-backed media inspection and one-command media import
+- non-destructive JSON project editing through CLI operations for split/move/trim/opacity/volume/remove/ripple-delete/slip
 - configurable FFmpeg export backend (codec/preset/CRF/audio codec/bitrate/pixel format)
   - trims and concatenates clips
   - fills timeline gaps
@@ -63,6 +64,7 @@ Expected result:
 ```bash
 cargo run -- import input.mp4 project.json "Project name"
 cargo run -- inspect input.mp4
+cargo run -- edit project.json split clip-1 4.0 --out edited.json
 cargo run -- validate project.json
 cargo run -- export project.json output.mp4
 ```

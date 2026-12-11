@@ -1,3 +1,4 @@
+use rustcut::commands::{Command as EditCommand, CommandEngine};
 use rustcut::media::probe_media;
 use rustcut::model::{
     AssetRef, AssetType, Clip, Effect, EffectKind, KeyframeTrack, Project, Track, TrackKind,
@@ -50,6 +51,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 project.duration()
             );
         }
+        Some("edit") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]")?;
+            let operation_args: Vec<String> = args.by_ref().collect();
+            let mut plain = Vec::new();
+            let mut explicit_output = None;
+            let mut index = 0;
+            while index < operation_args.len() {
+                if operation_args[index] == "--out" {
+                    explicit_output = operation_args.get(index + 1).cloned();
+                    index += 2;
+                } else {
+                    plain.push(operation_args[index].clone());
+                    index += 1;
+                }
+            }
+            let project = Project::load_json(&project_path)?;
+            let mut engine = CommandEngine::new(project);
+            let command = parse_edit_operation(&plain, engine.project())?;
+            engine.execute(command)?;
+            let destination = explicit_output.unwrap_or(project_path);
+            engine.project().save_json(&destination)?;
+            println!("edited project: {destination}");
+        }
         Some("export") => {
             let project_path = args
                 .next()
@@ -88,12 +114,100 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             eprintln!(
-                "rustcut — clean-room Rust video editor vertical slice\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut export PROJECT.json OUTPUT.mp4\n  rustcut demo [OUTPUT.mp4]"
+                "rustcut — clean-room Rust video editor vertical slice\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut export PROJECT.json OUTPUT.mp4\n  rustcut demo [OUTPUT.mp4]"
             );
             std::process::exit(2);
         }
     }
     Ok(())
+}
+
+fn parse_edit_operation(
+    args: &[String],
+    project: &Project,
+) -> Result<EditCommand, Box<dyn std::error::Error>> {
+    fn arg(
+        args: &[String],
+        index: usize,
+        operation: &str,
+    ) -> Result<String, Box<dyn std::error::Error>> {
+        args.get(index)
+            .cloned()
+            .ok_or_else(|| format!("missing argument {index} for {operation}").into())
+    }
+    fn number(value: String, operation: &str) -> Result<f64, Box<dyn std::error::Error>> {
+        value
+            .parse::<f64>()
+            .map_err(|_| format!("invalid numeric value for {operation}").into())
+    }
+    let operation = args
+        .first()
+        .ok_or("usage: rustcut edit PROJECT.json OPERATION [ARGS]")?;
+    let clip_id = || arg(args, 1, operation);
+    let existing_clip = |clip_id: &str| -> Result<(&str, f64, f64), Box<dyn std::error::Error>> {
+        let (track, clip) = project
+            .find_clip(clip_id)
+            .ok_or_else(|| format!("clip not found: {clip_id}"))?;
+        Ok((track.id.as_str(), clip.timeline_start, clip.end()))
+    };
+    Ok(match operation.as_str() {
+        "split" => {
+            let clip_id = clip_id()?;
+            EditCommand::SplitClip {
+                left_id: format!("{clip_id}-left"),
+                right_id: format!("{clip_id}-right"),
+                clip_id,
+                at: number(arg(args, 2, operation)?, operation)?,
+            }
+        }
+        "move" => {
+            let clip_id = clip_id()?;
+            let (track_id, _, _) = existing_clip(&clip_id)?;
+            EditCommand::MoveClip {
+                clip_id,
+                target_track_id: track_id.into(),
+                new_start: number(arg(args, 2, operation)?, operation)?,
+            }
+        }
+        "trim-start" => {
+            let clip_id = clip_id()?;
+            let (_, _, end) = existing_clip(&clip_id)?;
+            EditCommand::TrimClip {
+                clip_id,
+                new_timeline_start: number(arg(args, 2, operation)?, operation)?,
+                new_end: end,
+            }
+        }
+        "trim-end" => {
+            let clip_id = clip_id()?;
+            let (_, start, _) = existing_clip(&clip_id)?;
+            EditCommand::TrimClip {
+                clip_id,
+                new_timeline_start: start,
+                new_end: number(arg(args, 2, operation)?, operation)?,
+            }
+        }
+        "opacity" => EditCommand::SetOpacity {
+            clip_id: clip_id()?,
+            opacity: number(arg(args, 2, operation)?, operation)?,
+        },
+        "volume" => EditCommand::SetVolume {
+            clip_id: clip_id()?,
+            volume: number(arg(args, 2, operation)?, operation)?,
+        },
+        "remove" => EditCommand::RemoveClip { clip_id: clip_id()? },
+        "ripple-delete" => EditCommand::RippleDeleteClip { clip_id: clip_id()? },
+        "slip" => EditCommand::SlipClip {
+            clip_id: clip_id()?,
+            source_delta: number(arg(args, 2, operation)?, operation)?,
+        },
+        _ => {
+            return Err(format!(
+                "unknown edit operation {operation}; expected split/move/trim-start/trim-end/opacity/volume/remove/ripple-delete/slip"
+            )
+            .into())
+        }
+    })
 }
 
 fn clip_count(project: &Project) -> usize {
