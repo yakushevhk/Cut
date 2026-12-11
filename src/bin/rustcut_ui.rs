@@ -1515,7 +1515,7 @@ impl eframe::App for RustcutApp {
                             .to_owned();
                         ui.label(name);
                         ui.label(format!("{media_type:?}"));
-                        if let Some(info) = info {
+                        if let Some(ref info) = info {
                             let mut details = format!("{:.2}s", info.duration);
                             if let (Some(width), Some(height)) = (info.width, info.height) {
                                 details.push_str(&format!(" {width}x{height}"));
