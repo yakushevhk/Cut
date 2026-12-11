@@ -1315,6 +1315,40 @@ impl eframe::App for RustcutApp {
                     }
                     ui.label(format!("duration {:.3}s", project.duration()));
                     ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("markers");
+                        if ui.small_button("add at playhead").clicked() {
+                            self.execute(Command::AddMarker {
+                                marker: Marker {
+                                    id: unique_id("marker"),
+                                    name: format!("M{}", project.markers.len() + 1),
+                                    time: self.playhead,
+                                    color: "#ffcc33".into(),
+                                },
+                            });
+                        }
+                    });
+                    let mut remove_marker = None;
+                    let mut seek_marker = None;
+                    for marker in project.markers.iter().take(12) {
+                        ui.horizontal(|ui| {
+                            if ui.small_button("x").clicked() {
+                                remove_marker = Some(marker.id.clone());
+                            }
+                            if ui.small_button("go").clicked() {
+                                seek_marker = Some(marker.time);
+                            }
+                            ui.label(format!("{} {:.3}s", marker.name, marker.time));
+                        });
+                    }
+                    if let Some(time) = seek_marker {
+                        self.playhead = time;
+                        self.preview_time = -1.0;
+                    }
+                    if let Some(marker_id) = remove_marker {
+                        self.execute(Command::RemoveMarker { marker_id });
+                    }
+                    ui.separator();
                     if let Some(selected) = self.selected_clip.clone() {
                         if let Some((track, clip)) = project.find_clip(&selected) {
                             let mut clip_name = clip.name.clone();
