@@ -3070,7 +3070,7 @@ impl eframe::App for RustcutApp {
                         let task_path = path.clone();
                         let (sender, receiver) = mpsc::channel();
                         std::thread::spawn(move || {
-                            let result = extract_waveform(&task_path, 256)
+                            let result = extract_waveform_cached(&task_path, 256)
                                 .map_err(|error| error.to_string());
                             eprintln!(
                                 "waveform task {task_path}: {:?}",
@@ -4237,6 +4237,32 @@ fn thumbnail_key(clip: &Clip, index: usize) -> String {
     let time =
         clip.source_in + clip.source_duration() * (index as f64 + 0.5) / THUMBNAILS_PER_CLIP as f64;
     format!("{}-{index}@{}", clip.id, (time * 1000.0).round() as u64)
+}
+
+fn extract_waveform_cached(path: &str, buckets: usize) -> Result<Vec<f64>, String> {
+    let cache_dir = PathBuf::from(".rustcut-waveform-cache");
+    std::fs::create_dir_all(&cache_dir).map_err(|error| error.to_string())?;
+    let mut key = format!("{path}:{buckets}");
+    if let Ok(metadata) = std::fs::metadata(path) {
+        key.push_str(&format!(":{}", metadata.len()));
+        if let Ok(modified) = metadata.modified()
+            && let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH)
+        {
+            key.push_str(&format!(":{}", duration.as_nanos()));
+        }
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    let cache_path = cache_dir.join(format!("{:016x}.json", hasher.finish()));
+    if cache_path.exists() {
+        let bytes = std::fs::read(&cache_path).map_err(|error| error.to_string())?;
+        return serde_json::from_slice(&bytes).map_err(|error| error.to_string());
+    }
+    let peaks = extract_waveform(path, buckets).map_err(|error| error.to_string())?;
+    if let Ok(bytes) = serde_json::to_vec(&peaks) {
+        let _ = std::fs::write(&cache_path, bytes);
+    }
+    Ok(peaks)
 }
 
 fn extract_thumbnail_cached(path: &str, time: f64) -> Result<ColorImage, String> {
