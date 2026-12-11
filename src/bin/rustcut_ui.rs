@@ -866,11 +866,53 @@ impl RustcutApp {
             return;
         }
         let group_id = unique_id("multicam");
-        self.execute(Command::SetClipGroup {
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let track_order = project
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(index, track)| (track.id.clone(), index))
+            .collect::<std::collections::HashMap<_, _>>();
+        let mut members = ids
+            .iter()
+            .filter_map(|id| {
+                project.find_clip(id).map(|(track, clip)| {
+                    (
+                        track_order.get(&track.id).copied().unwrap_or(usize::MAX),
+                        clip.timeline_start,
+                        id.clone(),
+                        clip.enabled,
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        members.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then(left.1.total_cmp(&right.1))
+                .then(left.2.cmp(&right.2))
+        });
+        let active_index = members
+            .iter()
+            .position(|(_, _, _, enabled)| *enabled)
+            .unwrap_or(0);
+        let mut commands = vec![Command::SetClipGroup {
             clip_ids: ids,
             group_id: Some(group_id),
-        });
-        self.status = "multicam angles grouped; press 1-9 to cut angles".into();
+        }];
+        for (index, (_, _, clip_id, _)) in members.into_iter().enumerate() {
+            commands.push(Command::SetClipEnabled {
+                clip_id,
+                enabled: index == active_index,
+            });
+        }
+        self.execute(Command::Batch { commands });
+        self.status = format!(
+            "multicam angles grouped; angle {} active, press 1-9 to cut",
+            active_index + 1
+        );
     }
 
     fn multicam_cut(&mut self, angle: usize) {
