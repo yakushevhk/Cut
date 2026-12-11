@@ -72,6 +72,7 @@ struct RustcutApp {
     export_path: String,
     export_video_codec: String,
     export_pixel_format: String,
+    export_color_space: String,
     export_preset: String,
     export_crf: u8,
     export_audio_codec: String,
@@ -138,6 +139,7 @@ impl Default for RustcutApp {
             export_path: "out/export.mp4".into(),
             export_video_codec: "libx264".into(),
             export_pixel_format: "yuv420p".into(),
+            export_color_space: "bt709".into(),
             export_preset: "veryfast".into(),
             export_crf: 20,
             export_audio_codec: "aac".into(),
@@ -382,6 +384,7 @@ impl RustcutApp {
             let config = ExportConfig {
                 video_codec: self.export_video_codec.clone(),
                 pixel_format: self.export_pixel_format.clone(),
+                color_space: self.export_color_space.clone(),
                 preset: self.export_preset.clone(),
                 crf: self.export_crf,
                 audio_codec: self.export_audio_codec.clone(),
@@ -2466,6 +2469,13 @@ impl eframe::App for RustcutApp {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.export_audio_bitrate).desired_width(45.0),
                 );
+                egui::ComboBox::from_label("color")
+                    .selected_text(self.export_color_space.clone())
+                    .show_ui(ui, |ui| {
+                        for value in ["bt709", "bt2020pq", "bt2020hlg"] {
+                            ui.selectable_value(&mut self.export_color_space, value.into(), value);
+                        }
+                    });
                 egui::ComboBox::from_label("preset")
                     .selected_text("choose")
                     .show_ui(ui, |ui| {
@@ -2476,6 +2486,7 @@ impl eframe::App for RustcutApp {
                             self.export_crf = 20;
                             self.export_audio_codec = "aac".into();
                             self.export_audio_bitrate = "160k".into();
+                            self.export_color_space = "bt709".into();
                         }
                         if ui.selectable_label(false, "high quality").clicked() {
                             self.export_video_codec = "libx264".into();
@@ -2484,6 +2495,7 @@ impl eframe::App for RustcutApp {
                             self.export_crf = 16;
                             self.export_audio_codec = "aac".into();
                             self.export_audio_bitrate = "256k".into();
+                            self.export_color_space = "bt709".into();
                         }
                         if ui.selectable_label(false, "prores master").clicked() {
                             self.export_path = replace_extension(&self.export_path, "mov");
@@ -2502,6 +2514,16 @@ impl eframe::App for RustcutApp {
                             self.export_crf = 24;
                             self.export_audio_codec = "libopus".into();
                             self.export_audio_bitrate = "128k".into();
+                            self.export_color_space = "bt709".into();
+                        }
+                        if ui.selectable_label(false, "hdr hevc").clicked() {
+                            self.export_video_codec = "libx265".into();
+                            self.export_pixel_format = "yuv420p10le".into();
+                            self.export_color_space = "bt2020pq".into();
+                            self.export_preset = "medium".into();
+                            self.export_crf = 20;
+                            self.export_audio_codec = "aac".into();
+                            self.export_audio_bitrate = "192k".into();
                         }
                         if ui.selectable_label(false, "small file").clicked() {
                             self.export_video_codec = "libx264".into();
@@ -2510,6 +2532,7 @@ impl eframe::App for RustcutApp {
                             self.export_crf = 26;
                             self.export_audio_codec = "aac".into();
                             self.export_audio_bitrate = "96k".into();
+                            self.export_color_space = "bt709".into();
                         }
                     });
                 ui.checkbox(&mut self.export_range_enabled, "range");

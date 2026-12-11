@@ -103,6 +103,7 @@ pub struct ExportConfig {
     pub audio_codec: String,
     pub audio_bitrate: String,
     pub pixel_format: String,
+    pub color_space: String,
     pub export_start: Option<f64>,
     pub export_end: Option<f64>,
     pub preview_scale: f64,
@@ -117,6 +118,7 @@ impl Default for ExportConfig {
             audio_codec: "aac".into(),
             audio_bitrate: "160k".into(),
             pixel_format: "yuv420p".into(),
+            color_space: "bt709".into(),
             export_start: None,
             export_end: None,
             preview_scale: 1.0,
@@ -438,6 +440,7 @@ fn export_inner(
             audio_codec: "aac".into(),
             audio_bitrate: "192k".into(),
             pixel_format: "yuv420p".into(),
+            color_space: "bt709".into(),
             export_start: None,
             export_end: None,
             preview_scale: 1.0,
@@ -585,6 +588,39 @@ fn export_range_duration(config: &ExportConfig, duration: f64) -> Option<f64> {
     (end > start && (start > 0.000_001 || end < duration - 0.000_001)).then_some(end - start)
 }
 
+fn color_metadata_args(config: &ExportConfig) -> Vec<String> {
+    match config.color_space.as_str() {
+        "bt2020pq" => vec![
+            "-color_primaries".into(),
+            "bt2020".into(),
+            "-color_trc".into(),
+            "smpte2084".into(),
+            "-colorspace".into(),
+            "bt2020nc".into(),
+        ],
+        "bt2020hlg" => vec![
+            "-color_primaries".into(),
+            "bt2020".into(),
+            "-color_trc".into(),
+            "arib-std-b67".into(),
+            "-colorspace".into(),
+            "bt2020nc".into(),
+        ],
+        _ => vec![
+            "-color_primaries".into(),
+            "bt709".into(),
+            "-color_trc".into(),
+            "bt709".into(),
+            "-colorspace".into(),
+            "bt709".into(),
+        ],
+    }
+}
+
+fn push_color_metadata(args: &mut Vec<String>, config: &ExportConfig) {
+    args.extend(color_metadata_args(config));
+}
+
 fn trim_export_range(output: &Path, work: &Path, config: &ExportConfig) -> Result<(), ExportError> {
     let untrimmed = work.join("untrimmed-export.mp4");
     if untrimmed.exists() {
@@ -621,8 +657,9 @@ fn trim_export_range(output: &Path, work: &Path, config: &ExportConfig) -> Resul
         config.audio_bitrate.clone(),
         "-movflags".into(),
         "+faststart".into(),
-        output.to_string_lossy().into_owned(),
     ]);
+    push_color_metadata(&mut args, config);
+    args.push(output.to_string_lossy().into_owned());
     run_ffmpeg(&args, "export range trim")
 }
 
@@ -709,34 +746,33 @@ fn render_primary_concat(
         .collect::<Vec<_>>()
         .join("\n");
     fs::write(&concat_path, concat)?;
-    run_ffmpeg(
-        &[
-            "-hide_banner".into(),
-            "-y".into(),
-            "-f".into(),
-            "concat".into(),
-            "-safe".into(),
-            "0".into(),
-            "-i".into(),
-            concat_path.to_string_lossy().into_owned(),
-            "-c:v".into(),
-            config.video_codec.clone(),
-            "-preset".into(),
-            config.preset.clone(),
-            "-crf".into(),
-            config.crf.to_string(),
-            "-pix_fmt".into(),
-            config.pixel_format.clone(),
-            "-c:a".into(),
-            config.audio_codec.clone(),
-            "-b:a".into(),
-            config.audio_bitrate.clone(),
-            "-movflags".into(),
-            "+faststart".into(),
-            output.to_string_lossy().into_owned(),
-        ],
-        "primary timeline concatenation",
-    )
+    let mut args = vec![
+        "-hide_banner".into(),
+        "-y".into(),
+        "-f".into(),
+        "concat".into(),
+        "-safe".into(),
+        "0".into(),
+        "-i".into(),
+        concat_path.to_string_lossy().into_owned(),
+        "-c:v".into(),
+        config.video_codec.clone(),
+        "-preset".into(),
+        config.preset.clone(),
+        "-crf".into(),
+        config.crf.to_string(),
+        "-pix_fmt".into(),
+        config.pixel_format.clone(),
+        "-c:a".into(),
+        config.audio_codec.clone(),
+        "-b:a".into(),
+        config.audio_bitrate.clone(),
+        "-movflags".into(),
+        "+faststart".into(),
+    ];
+    push_color_metadata(&mut args, config);
+    args.push(output.to_string_lossy().into_owned());
+    run_ffmpeg(&args, "primary timeline concatenation")
 }
 
 fn render_primary_filter(
@@ -813,8 +849,9 @@ fn render_primary_filter(
         config.audio_bitrate.clone(),
         "-movflags".into(),
         "+faststart".into(),
-        output.to_string_lossy().into_owned(),
     ]);
+    push_color_metadata(&mut args, config);
+    args.push(output.to_string_lossy().into_owned());
     run_ffmpeg(&args, "primary timeline transition composition")
 }
 
@@ -2059,8 +2096,9 @@ fn apply_composite_pass(
         },
         "-movflags".into(),
         "+faststart".into(),
-        output.to_string_lossy().into_owned(),
     ]);
+    push_color_metadata(&mut args, config);
+    args.push(output.to_string_lossy().into_owned());
     run_ffmpeg(&args, "video/text compositing")
 }
 
