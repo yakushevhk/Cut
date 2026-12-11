@@ -1685,7 +1685,7 @@ fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
     layers
 }
 
-fn collect_audio_clips(project: &Project) -> Vec<Clip> {
+fn collect_audio_clips(project: &Project) -> Vec<(Clip, f64)> {
     let mut clips = Vec::new();
     let solo_active = project.tracks.iter().any(|track| track.solo);
     for track in &project.tracks {
@@ -1705,6 +1705,7 @@ fn collect_audio_clips(project: &Project) -> Vec<Clip> {
                             || clip.asset.media_type == crate::model::AssetType::Video)
                 })
                 .map(|clip| {
+                    let ducking = track.ducking.clamp(0.0, 1.0);
                     let mut clip = clip.clone();
                     if let Some(automation) = track.volume_keyframes.iter().find(|keyframes| {
                         keyframes.property == "track.volume" && !keyframes.points.is_empty()
@@ -1713,13 +1714,13 @@ fn collect_audio_clips(project: &Project) -> Vec<Clip> {
                     } else {
                         clip.volume *= track.volume;
                     }
-                    clip
+                    (clip, ducking)
                 }),
         );
     }
     clips.sort_by(|a, b| {
-        a.timeline_start
-            .partial_cmp(&b.timeline_start)
+        a.0.timeline_start
+            .partial_cmp(&b.0.timeline_start)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     clips
@@ -1978,7 +1979,7 @@ fn apply_composite_pass(
     base_input: &Path,
     output: &Path,
     visual_layers: &[VisualLayer<'_>],
-    audio_clips: &[Clip],
+    audio_clips: &[(Clip, f64)],
     config: &ExportConfig,
 ) -> Result<(), ExportError> {
     let mut args = vec![
@@ -2019,7 +2020,7 @@ fn apply_composite_pass(
 
     let mut next_audio_input = 1 + overlay_clips.len();
     let mut audible_inputs = Vec::new();
-    for clip in audio_clips {
+    for (clip, ducking) in audio_clips {
         if !probe_has_audio(&clip.asset.path)? {
             continue;
         }
@@ -2031,15 +2032,14 @@ fn apply_composite_pass(
             "-i".into(),
             clip.asset.path.clone(),
         ]);
-        audible_inputs.push((next_audio_input, clip));
+        audible_inputs.push((next_audio_input, clip, *ducking));
         next_audio_input += 1;
     }
 
     let mut parts = Vec::new();
     let current = "0:v".to_string();
     let current = append_visual_composite_filters(project, &mut parts, current, visual_layers, 1);
-    let mut audio_inputs = vec!["[0:a]".to_string()];
-    for (input_index, clip) in &audible_inputs {
+    for (input_index, clip, _) in &audible_inputs {
         let label = format!("amixsrc{input_index}");
         let delay_ms = (clip.timeline_start * 1000.0).round().max(0.0) as u64;
         let mut chain = audio_filter_chain(clip);
@@ -2050,7 +2050,6 @@ fn apply_composite_pass(
             "[{}:a]{}adelay={}:all=1[{}]",
             input_index, chain, delay_ms, label
         ));
-        audio_inputs.push(format!("[{label}]"));
     }
     let audio_map = if audible_inputs.is_empty() {
         "0:a?".to_string()
@@ -2058,10 +2057,54 @@ fn apply_composite_pass(
         let master = master_volume_filter(project)
             .map(|filter| format!(",{filter}"))
             .unwrap_or_default();
+        let mut normal_labels = vec!["[0:a]".to_string()];
+        let mut ducking_labels = Vec::new();
+        let mut ducking_amount = 0.0_f64;
+        for (input_index, _, ducking) in &audible_inputs {
+            let label = format!("[amixsrc{input_index}]");
+            if *ducking > 0.000_001 {
+                ducking_amount = ducking_amount.max(*ducking);
+                ducking_labels.push(label);
+            } else {
+                normal_labels.push(label);
+            }
+        }
+        let final_labels = if ducking_labels.is_empty() {
+            normal_labels
+        } else {
+            let mut final_labels = Vec::new();
+            let mut side_labels = Vec::new();
+            for (index, label) in normal_labels.iter().enumerate() {
+                let final_label = format!("nf{index}");
+                let side_label = format!("ns{index}");
+                parts.push(format!("{label}asplit=2[{final_label}][{side_label}]"));
+                final_labels.push(format!("[{final_label}]"));
+                side_labels.push(format!("[{side_label}]"));
+            }
+            parts.push(format!(
+                "{}amix=inputs={}:duration=longest:dropout_transition=0[duckside]",
+                side_labels.concat(),
+                side_labels.len()
+            ));
+            parts.push(format!(
+                "{}amix=inputs={}:duration=longest:dropout_transition=0[duckpre]",
+                ducking_labels.concat(),
+                ducking_labels.len()
+            ));
+            let ratio = 2.0 + ducking_amount * 18.0;
+            let threshold = 0.08 - ducking_amount * 0.055;
+            parts.push(format!(
+                "[duckpre][duckside]sidechaincompress=threshold={}:ratio={}:attack=20:release=450:makeup=1[duckedout]",
+                format_number(threshold.max(0.005)),
+                format_number(ratio)
+            ));
+            final_labels.push("[duckedout]".into());
+            final_labels
+        };
         parts.push(format!(
             "{}amix=inputs={}:duration=first:dropout_transition=0,alimiter=limit=0.95{}[aout]",
-            audio_inputs.join(""),
-            audio_inputs.len(),
+            final_labels.concat(),
+            final_labels.len(),
             master
         ));
         "[aout]".to_string()
