@@ -2110,12 +2110,17 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
     }
 }
 
-fn draw_keyframe_curve(ui: &mut egui::Ui, track: &KeyframeTrack, duration: f64) {
+fn draw_keyframe_curve(ui: &mut egui::Ui, track: &mut KeyframeTrack, duration: f64) -> bool {
     if track.points.len() < 2 {
-        return;
+        return false;
     }
     let desired = Vec2::new(ui.available_width().max(120.0), 52.0);
     let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let response = ui.interact(
+        rect,
+        ui.id().with(("keyframe-curve", &track.property)),
+        egui::Sense::click_and_drag(),
+    );
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 3.0, Color32::from_rgb(24, 27, 34));
     let min_value = track
@@ -2155,9 +2160,57 @@ fn draw_keyframe_curve(ui: &mut egui::Ui, track: &KeyframeTrack, duration: f64) 
             Stroke::new(1.5_f32, Color32::from_rgb(100, 210, 255)),
         ));
     }
+    let mut changed = false;
+    let drag_state_id = ui.id().with(("keyframe-drag", &track.property));
+    if response.drag_started() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            if let Some((index, _)) = track
+                .points
+                .iter()
+                .enumerate()
+                .map(|(index, point)| {
+                    let position = position(point.time, point.value);
+                    (index, position.distance(pointer))
+                })
+                .filter(|(_, distance)| *distance <= 12.0)
+                .min_by(|left, right| left.1.total_cmp(&right.1))
+            {
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(drag_state_id, index));
+            }
+        }
+    }
+    if response.dragged() {
+        if let (Some(index), Some(pointer)) = (
+            ui.ctx().data(|data| data.get_temp::<usize>(drag_state_id)),
+            response.interact_pointer_pos(),
+        ) {
+            if let Some(point) = track.points.get_mut(index) {
+                let next_time = ((pointer.x - rect.left()) as f64 / rect.width().max(1.0) as f64
+                    * time_max)
+                    .clamp(0.0, time_max);
+                let normalized = ((rect.bottom() - 4.0 - pointer.y) as f64
+                    / (rect.height() - 8.0).max(1.0) as f64)
+                    .clamp(0.0, 1.0);
+                let next_value = min_value + normalized * spread;
+                if (point.time - next_time).abs() > 0.000_001
+                    || (point.value - next_value).abs() > 0.000_001
+                {
+                    point.time = next_time;
+                    point.value = next_value;
+                    changed = true;
+                }
+            }
+        }
+    }
+    if response.drag_stopped() {
+        ui.ctx()
+            .data_mut(|data| data.remove::<usize>(drag_state_id));
+    }
     for point in &track.points {
         painter.circle_filled(position(point.time, point.value), 3.0, Color32::WHITE);
     }
+    changed
 }
 
 fn upsert_keyframe(keyframes: &mut Vec<KeyframeTrack>, property: &str, time: f64, value: f64) {
