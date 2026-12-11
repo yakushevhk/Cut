@@ -245,6 +245,7 @@ pub struct CommandEngine {
     undo_stack: Vec<Project>,
     redo_stack: Vec<Project>,
     history_limit: usize,
+    last_coalesce_key: Option<String>,
 }
 
 impl CommandEngine {
@@ -254,6 +255,7 @@ impl CommandEngine {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             history_limit: 200,
+            last_coalesce_key: None,
         }
     }
 
@@ -266,20 +268,26 @@ impl CommandEngine {
     }
 
     pub fn execute(&mut self, command: Command) -> Result<(), CommandError> {
+        let coalesce_key = command_coalesce_key(&command);
+        let should_coalesce = coalesce_key.is_some() && coalesce_key == self.last_coalesce_key;
         let before = self.project.clone();
         let mut next = before.clone();
         apply(&mut next, command)?;
         next.validate()?;
         self.project = next;
-        self.undo_stack.push(before);
-        if self.undo_stack.len() > self.history_limit {
-            self.undo_stack.remove(0);
+        if !should_coalesce {
+            self.undo_stack.push(before);
+            if self.undo_stack.len() > self.history_limit {
+                self.undo_stack.remove(0);
+            }
         }
+        self.last_coalesce_key = coalesce_key;
         self.redo_stack.clear();
         Ok(())
     }
 
     pub fn undo(&mut self) -> bool {
+        self.last_coalesce_key = None;
         if let Some(previous) = self.undo_stack.pop() {
             self.redo_stack
                 .push(std::mem::replace(&mut self.project, previous));
@@ -290,6 +298,7 @@ impl CommandEngine {
     }
 
     pub fn redo(&mut self) -> bool {
+        self.last_coalesce_key = None;
         if let Some(next) = self.redo_stack.pop() {
             self.undo_stack
                 .push(std::mem::replace(&mut self.project, next));
@@ -297,6 +306,31 @@ impl CommandEngine {
         } else {
             false
         }
+    }
+}
+
+fn command_coalesce_key(command: &Command) -> Option<String> {
+    match command {
+        Command::SetOpacity { clip_id, .. } => Some(format!("clip-opacity:{clip_id}")),
+        Command::SetVolume { clip_id, .. } => Some(format!("clip-volume:{clip_id}")),
+        Command::SetPan { clip_id, .. } => Some(format!("clip-pan:{clip_id}")),
+        Command::SetTransform { clip_id, .. } => Some(format!("clip-transform:{clip_id}")),
+        Command::SetCrop { clip_id, .. } => Some(format!("clip-crop:{clip_id}")),
+        Command::SetMask { clip_id, .. } => Some(format!("clip-mask:{clip_id}")),
+        Command::SetKeyframes { clip_id, .. } => Some(format!("clip-keyframes:{clip_id}")),
+        Command::SetTextContent { clip_id, .. } => Some(format!("clip-text:{clip_id}")),
+        Command::RenameClip { clip_id, .. } => Some(format!("clip-name:{clip_id}")),
+        Command::SetEffects { clip_id, .. } => Some(format!("clip-effects:{clip_id}")),
+        Command::SetTrackVolume { track_id, .. } => Some(format!("track-volume:{track_id}")),
+        Command::SetTrackVolumeKeyframes { track_id, .. } => {
+            Some(format!("track-volume-keyframes:{track_id}"))
+        }
+        Command::SetTrackDucking { track_id, .. } => Some(format!("track-ducking:{track_id}")),
+        Command::SetTrackHeight { track_id, .. } => Some(format!("track-height:{track_id}")),
+        Command::RenameTrack { track_id, .. } => Some(format!("track-name:{track_id}")),
+        Command::SetMasterVolume { .. } => Some("master-volume".into()),
+        Command::SetMasterKeyframes { .. } => Some("master-keyframes".into()),
+        _ => None,
     }
 }
 

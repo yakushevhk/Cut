@@ -951,6 +951,27 @@ fn ripple_insert_splits_and_shifts_timeline() {
 }
 
 #[test]
+fn continuous_inspector_edits_coalesce_into_one_undo_step() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::SetOpacity {
+            clip_id: "a".into(),
+            opacity: 0.8,
+        })
+        .unwrap();
+    engine
+        .execute(Command::SetOpacity {
+            clip_id: "a".into(),
+            opacity: 0.4,
+        })
+        .unwrap();
+    assert_eq!(engine.project().find_clip("a").unwrap().1.opacity, 0.4);
+    assert!(engine.undo());
+    assert_eq!(engine.project().find_clip("a").unwrap().1.opacity, 1.0);
+    assert!(!engine.undo());
+}
+
+#[test]
 fn overwrite_range_trims_covered_clip_sections() {
     let mut engine = CommandEngine::new(project());
     engine
