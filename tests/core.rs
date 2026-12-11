@@ -1,6 +1,6 @@
 use rustcut::model::{
-    AssetRef, AssetType, Clip, Crop, Easing, Keyframe, KeyframeTrack, Mask, MaskKind, Project,
-    Track, TrackKind, Transform, Transition, TransitionKind,
+    AssetRef, AssetType, Clip, Crop, Easing, Keyframe, KeyframeTrack, Marker, Mask, MaskKind,
+    Project, Track, TrackKind, Transform, Transition, TransitionKind,
 };
 use rustcut::{Command, CommandEngine};
 
@@ -559,6 +559,28 @@ fn persistent_preview_stream_supports_xfade_transitions() {
     }
     assert!(received.is_some(), "transition stream should decode frames");
     let _ = std::fs::remove_file(media);
+}
+
+#[test]
+fn markers_are_transactional_and_serialized() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::AddMarker {
+            marker: Marker {
+                id: "marker-1".into(),
+                name: "Beat".into(),
+                time: 1.25,
+                color: "orange".into(),
+            },
+        })
+        .unwrap();
+    assert_eq!(engine.project().markers.len(), 1);
+    let json = serde_json::to_string(engine.project()).unwrap();
+    assert!(json.contains("Beat"));
+    assert!(engine.undo());
+    assert!(engine.project().markers.is_empty());
+    assert!(engine.redo());
+    assert_eq!(engine.project().markers[0].time, 1.25);
 }
 
 #[test]

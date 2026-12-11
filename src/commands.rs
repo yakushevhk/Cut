@@ -1,6 +1,6 @@
 use crate::model::{
-    BlendMode, Clip, Crop, Effect, KeyframeTrack, Mask, Project, TextStyle, Track, Transform,
-    Transition, ValidationError,
+    BlendMode, Clip, Crop, Effect, KeyframeTrack, Marker, Mask, Project, TextStyle, Track,
+    Transform, Transition, ValidationError,
 };
 use thiserror::Error;
 
@@ -13,6 +13,12 @@ pub enum Command {
     AddTrack {
         track: Track,
         index: Option<usize>,
+    },
+    AddMarker {
+        marker: Marker,
+    },
+    RemoveMarker {
+        marker_id: String,
     },
     SetTrackMuted {
         track_id: String,
@@ -197,6 +203,12 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             for command in commands {
                 apply(project, command.clone())?;
             }
+        }
+        Command::AddMarker { marker } => {
+            project.markers.push(marker);
+        }
+        Command::RemoveMarker { marker_id } => {
+            project.markers.retain(|marker| marker.id != marker_id);
         }
         Command::AddTrack { track, index } => {
             let position = index

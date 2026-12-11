@@ -52,6 +52,8 @@ pub struct Project {
     pub name: String,
     pub canvas: Canvas,
     pub frame_rate: f64,
+    #[serde(default)]
+    pub markers: Vec<Marker>,
     pub tracks: Vec<Track>,
 }
 
@@ -70,6 +72,19 @@ pub struct Track {
     pub muted: bool,
     pub locked: bool,
     pub clips: Vec<Clip>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Marker {
+    pub id: String,
+    pub name: String,
+    pub time: Seconds,
+    #[serde(default = "default_marker_color")]
+    pub color: String,
+}
+
+fn default_marker_color() -> String {
+    "orange".into()
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -393,6 +408,7 @@ impl Project {
                 background: "black".into(),
             },
             frame_rate,
+            markers: Vec::new(),
             tracks: Vec::new(),
         }
     }
@@ -447,6 +463,17 @@ impl Project {
         let mut ids = HashSet::new();
         if !ids.insert(self.id.clone()) {
             return Err(ValidationError::DuplicateId(self.id.clone()));
+        }
+        for marker in &self.markers {
+            if !ids.insert(marker.id.clone()) {
+                return Err(ValidationError::DuplicateId(marker.id.clone()));
+            }
+            if !marker.time.is_finite() || marker.time < 0.0 {
+                return Err(ValidationError::InvalidClip {
+                    id: marker.id.clone(),
+                    reason: "marker time must be finite and non-negative",
+                });
+            }
         }
         for track in &self.tracks {
             if !ids.insert(track.id.clone()) {

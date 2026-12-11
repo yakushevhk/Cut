@@ -7,7 +7,7 @@ use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::{MediaInfo, extract_waveform, probe_media};
 use rustcut::model::{
     AssetRef, AssetType, BlendMode, Clip, Crop, Easing, Effect, EffectKind, Keyframe,
-    KeyframeTrack, Mask, MaskKind, Project, Track, TrackKind, Transform, Transition,
+    KeyframeTrack, Marker, Mask, MaskKind, Project, Track, TrackKind, Transform, Transition,
     TransitionKind,
 };
 use rustcut::render::{
@@ -1550,6 +1550,26 @@ impl eframe::App for RustcutApp {
                             self.split_selected_at_playhead();
                         }
                     });
+                    if !project.markers.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("markers");
+                            let mut remove_marker = None;
+                            for marker in &project.markers {
+                                if ui
+                                    .small_button(format!("{} {:.2}", marker.name, marker.time))
+                                    .clicked()
+                                {
+                                    self.playhead = marker.time;
+                                }
+                                if ui.small_button(format!("x{}", marker.name)).clicked() {
+                                    remove_marker = Some(marker.id.clone());
+                                }
+                            }
+                            if let Some(marker_id) = remove_marker {
+                                self.execute(Command::RemoveMarker { marker_id });
+                            }
+                        });
+                    }
                     for clip in project.tracks.iter().flat_map(|track| track.clips.iter()) {
                         if !matches!(clip.asset.media_type, AssetType::Audio | AssetType::Video)
                             || clip.asset.path.is_empty()
@@ -1902,8 +1922,19 @@ fn draw_timeline(
                 .clamp(0.0, duration);
         }
     }
+    if ruler_response.double_clicked() {
+        commands.push(Command::AddMarker {
+            marker: Marker {
+                id: unique_id("marker"),
+                name: format!("M{}", project.markers.len() + 1),
+                time: *playhead,
+                color: "orange".into(),
+            },
+        });
+    }
 
     let mut snap_points = vec![0.0, duration, *playhead];
+    snap_points.extend(project.markers.iter().map(|marker| marker.time));
     for snap_track in &project.tracks {
         for snap_clip in &snap_track.clips {
             snap_points.push(snap_clip.timeline_start);
@@ -1939,6 +1970,24 @@ fn draw_timeline(
             Color32::from_gray(180),
         );
         tick += tick_step;
+    }
+
+    for marker in &project.markers {
+        let x = x_for_time(marker.time);
+        painter.line_segment(
+            [
+                Pos2::new(x, ruler_rect.top()),
+                Pos2::new(x, rect.bottom() - 8.0),
+            ],
+            Stroke::new(1.5_f32, Color32::from_rgb(255, 165, 40)),
+        );
+        painter.text(
+            Pos2::new(x + 3.0, ruler_rect.bottom() - 3.0),
+            egui::Align2::LEFT_BOTTOM,
+            &marker.name,
+            egui::FontId::proportional(10.0),
+            Color32::from_rgb(255, 190, 80),
+        );
     }
 
     let track_ids = project
