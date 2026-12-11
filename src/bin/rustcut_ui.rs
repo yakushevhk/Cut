@@ -323,6 +323,19 @@ impl eframe::App for RustcutApp {
                 ui.separator();
                 ui.label("project");
                 ui.add(egui::TextEdit::singleline(&mut self.project_path).desired_width(150.0));
+                if ui.button("New").clicked() {
+                    self.engine = Some(CommandEngine::new(Project::new(
+                        "untitled-project",
+                        "Untitled project",
+                        1280,
+                        720,
+                        30.0,
+                    )));
+                    self.selected_clip = None;
+                    self.playhead = 0.0;
+                    self.preview_texture = None;
+                    self.status = "new empty project; import media or add text".into();
+                }
                 if ui.button("Open").clicked() {
                     let path = PathBuf::from(self.project_path.clone());
                     self.open_project(path);
