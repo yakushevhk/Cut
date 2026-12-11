@@ -1611,6 +1611,24 @@ fn draw_timeline(
             ui.id().with(("track-lock", &track.id)),
             egui::Sense::click(),
         );
+        let z_down_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 104.0, top + 24.0),
+            Vec2::new(24.0, 14.0),
+        );
+        let z_up_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 132.0, top + 24.0),
+            Vec2::new(24.0, 14.0),
+        );
+        let z_down_response = ui.interact(
+            z_down_rect,
+            ui.id().with(("track-z-down", &track.id)),
+            egui::Sense::click(),
+        );
+        let z_up_response = ui.interact(
+            z_up_rect,
+            ui.id().with(("track-z-up", &track.id)),
+            egui::Sense::click(),
+        );
         painter.rect_filled(
             mute_rect,
             2.0,
@@ -1628,6 +1646,22 @@ fn draw_timeline(
             } else {
                 Color32::from_rgb(55, 60, 70)
             },
+        );
+        painter.rect_filled(z_down_rect, 2.0, Color32::from_rgb(55, 60, 70));
+        painter.rect_filled(z_up_rect, 2.0, Color32::from_rgb(55, 60, 70));
+        painter.text(
+            z_down_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "z-",
+            egui::FontId::proportional(10.0),
+            Color32::WHITE,
+        );
+        painter.text(
+            z_up_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "z+",
+            egui::FontId::proportional(10.0),
+            Color32::WHITE,
         );
         painter.text(
             mute_rect.center(),
@@ -1653,6 +1687,18 @@ fn draw_timeline(
             commands.push(Command::SetTrackLocked {
                 track_id: track.id.clone(),
                 locked: !track.locked,
+            });
+        }
+        if z_down_response.clicked() && track_index > 0 {
+            commands.push(Command::MoveTrack {
+                track_id: track.id.clone(),
+                new_index: track_index - 1,
+            });
+        }
+        if z_up_response.clicked() && track_index + 1 < project.tracks.len() {
+            commands.push(Command::MoveTrack {
+                track_id: track.id.clone(),
+                new_index: track_index + 1,
             });
         }
         for clip in &track.clips {

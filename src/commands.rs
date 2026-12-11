@@ -22,6 +22,10 @@ pub enum Command {
         track_id: String,
         locked: bool,
     },
+    MoveTrack {
+        track_id: String,
+        new_index: usize,
+    },
     AddClip {
         track_id: String,
         clip: Clip,
@@ -195,6 +199,18 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 .find(|track| track.id == *track_id)
                 .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
             track.muted = muted;
+        }
+        Command::MoveTrack {
+            track_id,
+            new_index,
+        } => {
+            let Some(old_index) = project.tracks.iter().position(|track| track.id == track_id)
+            else {
+                return Err(CommandError::ClipNotFound(track_id));
+            };
+            let track = project.tracks.remove(old_index);
+            let index = new_index.min(project.tracks.len());
+            project.tracks.insert(index, track);
         }
         Command::SetTrackLocked { track_id, locked } => {
             let track = project

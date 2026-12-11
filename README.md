@@ -41,7 +41,7 @@ Implemented:
 
 Not implemented yet:
 
-- full z-order compositor for arbitrary overlapping layers
+- unified z-order compositing across video/image/text layer types (video/image overlay tracks now render in project track order with transactional z+/z- controls; text is still composited after video/image layers)
 - arbitrary transform order and Bezier/vector masks; rectangle/ellipse masks are implemented in the model, CPU reference compositor, UI, and FFmpeg export.
 - complete animated keyframe rendering for every layer type (video/image overlay transform and opacity plus text position are implemented; text scale/opacity and primary-clip transform animation remain limited)
 - true crossfade/xfade transitions (fade-to-black/white timeline transitions are implemented)

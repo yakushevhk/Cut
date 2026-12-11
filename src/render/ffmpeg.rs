@@ -916,11 +916,6 @@ fn collect_overlay_clips(project: &Project) -> Vec<Clip> {
         }
         clips.extend(track.ordered_clips().into_iter().cloned());
     }
-    clips.sort_by(|a, b| {
-        a.timeline_start
-            .partial_cmp(&b.timeline_start)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
     clips
 }
 

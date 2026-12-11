@@ -186,6 +186,34 @@ fn can_add_track_transactionally() {
 }
 
 #[test]
+fn move_track_reorders_z_stack_transactionally() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::AddTrack {
+            track: Track {
+                id: "overlay".into(),
+                name: "Overlay".into(),
+                kind: TrackKind::Video,
+                muted: false,
+                locked: false,
+                clips: vec![],
+            },
+            index: None,
+        })
+        .unwrap();
+    assert_eq!(engine.project().tracks[1].id, "overlay");
+    engine
+        .execute(Command::MoveTrack {
+            track_id: "overlay".into(),
+            new_index: 0,
+        })
+        .unwrap();
+    assert_eq!(engine.project().tracks[0].id, "overlay");
+    assert!(engine.undo());
+    assert_eq!(engine.project().tracks[1].id, "overlay");
+}
+
+#[test]
 fn validates_keyframe_ranges() {
     let mut project = project();
     project.tracks[0].clips.clear();
