@@ -41,6 +41,7 @@ struct RustcutApp {
     export_path: String,
     export_task: Option<Receiver<Result<ExportReport, String>>>,
     import_path: String,
+    playing: bool,
 }
 
 impl Default for RustcutApp {
@@ -56,6 +57,7 @@ impl Default for RustcutApp {
             export_path: "out/export.mp4".into(),
             export_task: None,
             import_path: String::new(),
+            playing: false,
         }
     }
 }
@@ -267,6 +269,21 @@ impl eframe::App for RustcutApp {
         if self.export_task.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
+        let space_pressed = ctx.input(|input| input.key_pressed(egui::Key::Space));
+        if space_pressed && !ctx.wants_keyboard_input() {
+            self.playing = !self.playing;
+        }
+        if self.playing {
+            let dt = f64::from(ctx.input(|input| input.stable_dt));
+            self.playhead += dt;
+            if let Some(project) = self.project() {
+                if self.playhead >= project.duration() {
+                    self.playhead = project.duration();
+                    self.playing = false;
+                }
+            }
+            ctx.request_repaint();
+        }
         let undo = ctx.input(|input| input.key_pressed(egui::Key::Z) && input.modifiers.ctrl);
         let redo = ctx.input(|input| input.key_pressed(egui::Key::Y) && input.modifiers.ctrl);
         if undo {
@@ -470,6 +487,12 @@ impl eframe::App for RustcutApp {
                 if let Some(project) = project {
                     ui.horizontal(|ui| {
                         ui.label(format!("playhead {:.2}s", self.playhead));
+                        if ui
+                            .button(if self.playing { "Pause" } else { "Play" })
+                            .clicked()
+                        {
+                            self.playing = !self.playing;
+                        }
                         if ui.button("Split selected").clicked() {
                             if let Some(selected) = self.selected_clip.clone() {
                                 self.execute(Command::SplitClip {
