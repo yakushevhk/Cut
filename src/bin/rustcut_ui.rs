@@ -11,7 +11,7 @@ use rustcut::model::{
     TransitionKind,
 };
 use rustcut::render::{
-    ExportConfig, ExportReport, PreviewStream, export_project, render_preview_ppm,
+    ExportConfig, ExportReport, PreviewStream, export_project_with_config, render_preview_ppm,
     start_primary_preview_stream,
 };
 use serde_json::json;
@@ -53,6 +53,9 @@ struct RustcutApp {
     preview_time: f64,
     preview_texture: Option<egui::TextureHandle>,
     export_path: String,
+    export_preset: String,
+    export_crf: u8,
+    export_audio_bitrate: String,
     export_task: Option<Receiver<Result<ExportReport, String>>>,
     import_path: String,
     playing: bool,
@@ -88,6 +91,9 @@ impl Default for RustcutApp {
             preview_time: -1.0,
             preview_texture: None,
             export_path: "out/export.mp4".into(),
+            export_preset: "veryfast".into(),
+            export_crf: 20,
+            export_audio_bitrate: "160k".into(),
             export_task: None,
             import_path: String::new(),
             playing: false,
@@ -187,9 +193,16 @@ impl RustcutApp {
         }
         if let Some(project) = self.project().cloned() {
             let output = self.export_path.clone();
+            let config = ExportConfig {
+                preset: self.export_preset.clone(),
+                crf: self.export_crf,
+                audio_bitrate: self.export_audio_bitrate.clone(),
+                ..ExportConfig::default()
+            };
             let (sender, receiver) = mpsc::channel();
             std::thread::spawn(move || {
-                let result = export_project(&project, &output).map_err(|error| error.to_string());
+                let result = export_project_with_config(&project, &output, &config)
+                    .map_err(|error| error.to_string());
                 let _ = sender.send(result);
             });
             self.export_task = Some(receiver);
@@ -891,6 +904,11 @@ impl eframe::App for RustcutApp {
                 ui.separator();
                 ui.label("export");
                 ui.add(egui::TextEdit::singleline(&mut self.export_path).desired_width(110.0));
+                ui.add(egui::TextEdit::singleline(&mut self.export_preset).desired_width(58.0));
+                ui.add(egui::DragValue::new(&mut self.export_crf).range(0..=51));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.export_audio_bitrate).desired_width(45.0),
+                );
                 let export_button = ui.add_enabled(
                     self.export_task.is_none(),
                     egui::Button::new(if self.export_task.is_some() {
