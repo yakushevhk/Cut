@@ -3918,6 +3918,7 @@ impl eframe::App for RustcutApp {
                                                 "color": color,
                                                 "similarity": effect_amount(effect, "similarity", 0.3),
                                                 "blend": effect_amount(effect, "blend", 0.1),
+                                                "spill": effect_amount(effect, "spill", 0.5),
                                             });
                                         }
                                         let mut similarity = effect_amount(effect, "similarity", 0.3);
@@ -3932,6 +3933,7 @@ impl eframe::App for RustcutApp {
                                                 "color": effect_string(effect, "color", "green"),
                                                 "similarity": similarity,
                                                 "blend": effect_amount(effect, "blend", 0.1),
+                                                "spill": effect_amount(effect, "spill", 0.5),
                                             });
                                         }
                                         let mut blend = effect_amount(effect, "blend", 0.1);
@@ -3943,6 +3945,22 @@ impl eframe::App for RustcutApp {
                                                 "color": effect_string(effect, "color", "green"),
                                                 "similarity": effect_amount(effect, "similarity", 0.3),
                                                 "blend": blend,
+                                                "spill": effect_amount(effect, "spill", 0.5),
+                                            });
+                                        }
+                                        let mut spill = effect_amount(effect, "spill", 0.5);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut spill, 0.0..=1.0)
+                                                    .text("spill suppression"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({
+                                                "color": effect_string(effect, "color", "green"),
+                                                "similarity": effect_amount(effect, "similarity", 0.3),
+                                                "blend": effect_amount(effect, "blend", 0.1),
+                                                "spill": spill,
                                             });
                                         }
                                     }
@@ -5654,7 +5672,9 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::ColorBalance => {
             json!({"tone": "midtones", "red": 0.0, "green": 0.0, "blue": 0.0})
         }
-        EffectKind::ChromaKey => json!({"color": "green", "similarity": 0.3, "blend": 0.1}),
+        EffectKind::ChromaKey => {
+            json!({"color": "green", "similarity": 0.3, "blend": 0.1, "spill": 0.5})
+        }
         _ => json!({}),
     };
     Effect {

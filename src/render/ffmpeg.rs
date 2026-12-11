@@ -3261,12 +3261,25 @@ fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
                 let color = sanitize_color(color, "green");
                 let similarity = number_param(&effect.params, "similarity", 0.3).clamp(0.01, 1.0);
                 let blend = number_param(&effect.params, "blend", 0.1).clamp(0.0, 1.0);
+                let spill = number_param(&effect.params, "spill", 0.5).clamp(0.0, 1.0);
                 filters.push(format!(
-                    "colorkey={}:{}:{}",
+                    "chromakey={}:{}:{}",
                     color,
                     format_number(similarity),
                     format_number(blend)
                 ));
+                if spill > 0.000_001 {
+                    let screen_type = if color.contains("blue") {
+                        "blue"
+                    } else {
+                        "green"
+                    };
+                    filters.push(format!(
+                        "despill=type={}:mix={}:expand=0.15:alpha=true",
+                        screen_type,
+                        format_number(spill)
+                    ));
+                }
             }
             EffectKind::Custom(ref filter) => {
                 let filter = filter.trim();
