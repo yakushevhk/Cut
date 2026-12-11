@@ -1027,11 +1027,35 @@ impl eframe::App for RustcutApp {
             .show(ctx, |ui| {
                 ui.heading("Inspector");
                 if let Some(project) = self.project().cloned() {
-                    ui.label(format!(
-                        "canvas {}x{}",
-                        project.canvas.width, project.canvas.height
-                    ));
-                    ui.label(format!("fps {:.3}", project.frame_rate));
+                    let mut canvas_width = project.canvas.width as i32;
+                    let mut canvas_height = project.canvas.height as i32;
+                    let mut background = project.canvas.background.clone();
+                    ui.horizontal(|ui| {
+                        ui.label("canvas");
+                        ui.add(egui::DragValue::new(&mut canvas_width).range(2..=7680));
+                        ui.add(egui::DragValue::new(&mut canvas_height).range(2..=4320));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("background");
+                        ui.text_edit_singleline(&mut background);
+                    });
+                    if canvas_width as u32 != project.canvas.width
+                        || canvas_height as u32 != project.canvas.height
+                        || background != project.canvas.background
+                    {
+                        self.execute(Command::SetCanvas {
+                            width: (canvas_width.max(2) as u32) & !1,
+                            height: (canvas_height.max(2) as u32) & !1,
+                            background,
+                        });
+                    }
+                    let mut frame_rate = project.frame_rate;
+                    if ui
+                        .add(egui::DragValue::new(&mut frame_rate).range(1.0..=240.0).speed(0.1))
+                        .changed()
+                    {
+                        self.execute(Command::SetFrameRate { frame_rate });
+                    }
                     ui.label(format!("duration {:.3}s", project.duration()));
                     ui.separator();
                     if let Some(selected) = self.selected_clip.clone() {

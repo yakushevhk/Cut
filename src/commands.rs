@@ -14,6 +14,14 @@ pub enum Command {
         track: Track,
         index: Option<usize>,
     },
+    SetCanvas {
+        width: u32,
+        height: u32,
+        background: String,
+    },
+    SetFrameRate {
+        frame_rate: f64,
+    },
     AddMarker {
         marker: Marker,
     },
@@ -203,6 +211,18 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             for command in commands {
                 apply(project, command.clone())?;
             }
+        }
+        Command::SetCanvas {
+            width,
+            height,
+            background,
+        } => {
+            project.canvas.width = width;
+            project.canvas.height = height;
+            project.canvas.background = background;
+        }
+        Command::SetFrameRate { frame_rate } => {
+            project.frame_rate = frame_rate;
         }
         Command::AddMarker { marker } => {
             project.markers.push(marker);
