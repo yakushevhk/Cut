@@ -602,9 +602,16 @@ impl Project {
     }
 
     pub fn save_json(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
+        let path = path.as_ref();
         let data = serde_json::to_vec_pretty(self)
             .expect("project serialization is infallible for this model");
-        fs::write(path, data)
+        if path.exists() {
+            let backup = path.with_extension("json.bak");
+            fs::copy(path, backup)?;
+        }
+        let temporary = path.with_extension("json.tmp");
+        fs::write(&temporary, data)?;
+        fs::rename(temporary, path)
     }
 
     pub fn load_json(path: impl AsRef<Path>) -> Result<Self, Box<dyn std::error::Error>> {
