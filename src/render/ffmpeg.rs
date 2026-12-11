@@ -1279,7 +1279,7 @@ fn push_preview_media_layer(
     if let Some(crop) = crop_filter(clip) {
         overlay_prefilters.push(crop);
     }
-    if let Some(mask) = mask_filter(clip, false) {
+    if let Some(mask) = mask_filter(clip, false, time - clip.timeline_start) {
         overlay_prefilters.push(mask);
     }
     overlay_prefilters.extend(effect_filters(clip));
@@ -1684,7 +1684,7 @@ fn append_visual_composite_filters(
             if let Some(crop) = crop_filter(clip) {
                 effect_prefix.insert(0, crop);
             }
-            if let Some(mask) = mask_filter(clip, false) {
+            if let Some(mask) = mask_filter(clip, false, clip.timeline_start) {
                 let position = usize::from(crop_filter(clip).is_some());
                 effect_prefix.insert(position, mask);
             }
@@ -2159,12 +2159,20 @@ fn ffmpeg_blend_mode(mode: BlendMode) -> &'static str {
     }
 }
 
-fn mask_filter(clip: &Clip, multiply_rgb: bool) -> Option<String> {
+fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<String> {
     let mask = clip.mask.as_ref()?;
-    let x0 = format!("{}*W", format_number(mask.x));
-    let y0 = format!("{}*H", format_number(mask.y));
-    let x1 = format!("{}*W", format_number(mask.x + mask.width));
-    let y1 = format!("{}*H", format_number(mask.y + mask.height));
+    let mask_x = keyframed_time_expression_with_var(clip, "mask.x", mask.x, time_origin, "T");
+    let mask_y = keyframed_time_expression_with_var(clip, "mask.y", mask.y, time_origin, "T");
+    let mask_width =
+        keyframed_time_expression_with_var(clip, "mask.width", mask.width, time_origin, "T");
+    let mask_height =
+        keyframed_time_expression_with_var(clip, "mask.height", mask.height, time_origin, "T");
+    let mask_feather =
+        keyframed_time_expression_with_var(clip, "mask.feather", mask.feather, time_origin, "T");
+    let x0 = format!("({mask_x})*W");
+    let y0 = format!("({mask_y})*H");
+    let x1 = format!("({mask_x}+{mask_width})*W");
+    let y1 = format!("({mask_y}+{mask_height})*H");
     let cx_norm = format_number(mask.x + mask.width / 2.0);
     let cy_norm = format_number(mask.y + mask.height / 2.0);
     let radians = mask.rotation_degrees.to_radians();
@@ -2183,57 +2191,57 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool) -> Option<String> {
             if mask.feather <= 0.000_001 {
                 format!("between(X,{x0},{x1})*between(Y,{y0},{y1})")
             } else {
-                let feather = format!("{}*min(W,H)", format_number(mask.feather.max(0.000_001)));
+                let feather = format!("max({mask_feather},0.000001)*min(W,H)");
                 format!(
                     "min(max(min((X-({x0}))/({feather}),(({x1})-X)/({feather}),min((Y-({y0}))/({feather}),(({y1})-Y)/({feather}))),0),1)"
                 )
             }
         }
         MaskKind::Linear => {
-            let width = format_number(mask.width.max(0.000_001));
-            let progress = format!("(X/W-{})/{}", format_number(mask.x), width);
+            let width = format!("max({mask_width},0.000001)");
+            let progress = format!("(X/W-({mask_x}))/{width}");
             if mask.feather <= 0.000_001 {
                 format!("min(max({progress},0),1)")
             } else {
-                let feather = format_number(mask.feather.max(0.000_001));
+                let feather = format!("max({mask_feather},0.000001)");
                 format!("min(max(({progress})/{feather},0),1)")
             }
         }
         MaskKind::Mirror => {
-            let center = format_number(mask.x + mask.width / 2.0);
-            let half_width = format_number((mask.width / 2.0).max(0.000_001));
+            let center = format!("({mask_x}+({mask_width})/2)");
+            let half_width = format!("max(({mask_width})/2,0.000001)");
             let distance = format!("abs((X/W-{center})/{half_width})");
             if mask.feather <= 0.000_001 {
                 format!("min(max(1-({distance}),0),1)")
             } else {
-                let feather = format_number((mask.feather * 2.0).max(0.000_001));
+                let feather = format!("max(({mask_feather})*2,0.000001)");
                 format!("min(max((1-({distance}))/{feather},0),1)")
             }
         }
         MaskKind::Rounded => {
-            let cx = format_number(mask.x + mask.width / 2.0);
-            let cy = format_number(mask.y + mask.height / 2.0);
-            let rx = format_number((mask.width / 2.0).max(0.000_001));
-            let ry = format_number((mask.height / 2.0).max(0.000_001));
+            let cx = format!("({mask_x}+({mask_width})/2)");
+            let cy = format!("({mask_y}+({mask_height})/2)");
+            let rx = format!("max(({mask_width})/2,0.000001)");
+            let ry = format!("max(({mask_height})/2,0.000001)");
             let distance =
                 format!("pow(pow(abs(({xu}-{cx})/{rx}),4)+pow(abs(({yv}-{cy})/{ry}),4),0.25)");
             if mask.feather <= 0.000_001 {
                 format!("lte({distance},1)")
             } else {
-                let feather = format_number(mask.feather.max(0.000_001) * 2.0);
+                let feather = format!("max(({mask_feather})*2,0.000001)");
                 format!("min(max((1-({distance}))/{feather},0),1)")
             }
         }
         MaskKind::Ellipse => {
-            let cx = format_number(mask.x + mask.width / 2.0);
-            let cy = format_number(mask.y + mask.height / 2.0);
-            let rx = format_number((mask.width / 2.0).max(0.000_001));
-            let ry = format_number((mask.height / 2.0).max(0.000_001));
+            let cx = format!("({mask_x}+({mask_width})/2)");
+            let cy = format!("({mask_y}+({mask_height})/2)");
+            let rx = format!("max(({mask_width})/2,0.000001)");
+            let ry = format!("max(({mask_height})/2,0.000001)");
             let distance = format!("sqrt(pow(({xu}-{cx})/{rx},2)+pow(({yv}-{cy})/{ry},2))");
             if mask.feather <= 0.000_001 {
                 format!("lte({distance},1)")
             } else {
-                let feather = format_number(mask.feather.max(0.000_001) * 2.0);
+                let feather = format!("max(({mask_feather})*2,0.000001)");
                 format!("min(max((1-({distance}))/{feather},0),1)")
             }
         }
@@ -2564,7 +2572,7 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
     if let Some(crop) = crop_filter(clip) {
         filters.push(crop);
     }
-    if let Some(mask) = mask_filter(clip, true) {
+    if let Some(mask) = mask_filter(clip, true, 0.0) {
         filters.push(mask);
     }
     filters.extend([

@@ -3506,6 +3506,11 @@ impl eframe::App for RustcutApp {
                                 "transform.scale_y",
                                 "transform.rotation_degrees",
                                 "volume",
+                                "mask.x",
+                                "mask.y",
+                                "mask.width",
+                                "mask.height",
+                                "mask.feather",
                             ];
                             ui.horizontal_wrapped(|ui| {
                                 for property in properties {
@@ -4154,6 +4159,11 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
         "transform.scale_x" => clip.transform.scale_x,
         "transform.scale_y" => clip.transform.scale_y,
         "transform.rotation_degrees" => clip.transform.rotation_degrees,
+        "mask.x" => clip.mask.as_ref().map(|mask| mask.x).unwrap_or(0.0),
+        "mask.y" => clip.mask.as_ref().map(|mask| mask.y).unwrap_or(0.0),
+        "mask.width" => clip.mask.as_ref().map(|mask| mask.width).unwrap_or(1.0),
+        "mask.height" => clip.mask.as_ref().map(|mask| mask.height).unwrap_or(1.0),
+        "mask.feather" => clip.mask.as_ref().map(|mask| mask.feather).unwrap_or(0.0),
         _ => 0.0,
     }
 }
