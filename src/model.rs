@@ -97,6 +97,15 @@ pub enum TrackKind {
     Adjustment,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TextAlign {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TextStyle {
     pub font_file: Option<String>,
@@ -105,6 +114,8 @@ pub struct TextStyle {
     pub border_color: String,
     pub border_width: f64,
     pub line_spacing: f64,
+    #[serde(default)]
+    pub align: TextAlign,
     #[serde(default)]
     pub shadow_x: f64,
     #[serde(default = "default_shadow_y")]
@@ -126,6 +137,7 @@ impl Default for TextStyle {
             border_color: "black".into(),
             border_width: 2.0,
             line_spacing: 0.0,
+            align: TextAlign::Center,
             shadow_x: 0.0,
             shadow_y: 2.0,
             shadow_color: "black@0.6".into(),

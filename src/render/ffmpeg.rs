@@ -1029,7 +1029,7 @@ pub fn render_preview_ppm(
         let shadow_color = sanitize_color(&style.shadow_color, "black@0.6");
         let background_color = sanitize_color(&style.background_color, "black@0");
         parts.push(format!(
-            "[{}]drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:x=(w-text_w)/2+{}:y=(h-text_h)/2+{}[{}]",
+            "[{}]drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:x={}+{}:y=(h-text_h)/2+{}[{}]",
             current,
             font_file,
             escaped,
@@ -1044,6 +1044,7 @@ pub fn render_preview_ppm(
             background_color,
             format_number(style.box_padding),
             format_number(style.line_spacing),
+            text_align_x_base(style.align),
             format_number(x),
             format_number(y),
             output_label
@@ -1286,7 +1287,7 @@ fn append_visual_composite_filters(
                 clip.timeline_start,
             );
             parts.push(format!(
-            "[{}]drawtext=fontfile={}:text='{}':fontsize='{}':fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:alpha='{}':x='(w-text_w)/2+{}':y='(h-text_h)/2+{}':enable='between(t,{},{})'[{}]",
+            "[{}]drawtext=fontfile={}:text='{}':fontsize='{}':fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:alpha='{}':x='{}+{}':y='(h-text_h)/2+{}':enable='between(t,{},{})'[{}]",
             current,
             font_file,
             escaped,
@@ -1302,6 +1303,7 @@ fn append_visual_composite_filters(
             format_number(style.box_padding),
             format_number(style.line_spacing),
             opacity_expression,
+            text_align_x_base(style.align),
             x_expression,
             y_expression,
             format_number(clip.timeline_start),
@@ -2207,6 +2209,14 @@ fn sanitize_color(value: &str, fallback: &str) -> String {
         value.to_owned()
     } else {
         fallback.to_owned()
+    }
+}
+
+fn text_align_x_base(align: crate::model::TextAlign) -> &'static str {
+    match align {
+        crate::model::TextAlign::Left => "0",
+        crate::model::TextAlign::Center => "(w-text_w)/2",
+        crate::model::TextAlign::Right => "w-text_w",
     }
 }
 

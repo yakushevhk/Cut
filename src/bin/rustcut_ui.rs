@@ -8,8 +8,8 @@ use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::{MediaInfo, extract_waveform, probe_media};
 use rustcut::model::{
     AssetRef, AssetType, BlendMode, Clip, Crop, Easing, Effect, EffectKind, Keyframe,
-    KeyframeTrack, Marker, Mask, MaskKind, Project, Track, TrackKind, Transform, Transition,
-    TransitionKind,
+    KeyframeTrack, Marker, Mask, MaskKind, Project, TextAlign, Track, TrackKind, Transform,
+    Transition, TransitionKind,
 };
 use rustcut::render::{
     ExportConfig, ExportReport, PreviewStream, export_project_with_config, render_preview_ppm,
@@ -2079,6 +2079,41 @@ impl eframe::App for RustcutApp {
                                     egui::Slider::new(&mut style.font_size, 8.0..=240.0)
                                         .text("font size"),
                                 );
+                                egui::ComboBox::from_label("align")
+                                    .selected_text(match style.align {
+                                        TextAlign::Left => "left",
+                                        TextAlign::Center => "center",
+                                        TextAlign::Right => "right",
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut style.align, TextAlign::Left, "left");
+                                        ui.selectable_value(
+                                            &mut style.align,
+                                            TextAlign::Center,
+                                            "center",
+                                        );
+                                        ui.selectable_value(
+                                            &mut style.align,
+                                            TextAlign::Right,
+                                            "right",
+                                        );
+                                    });
+                                ui.horizontal(|ui| {
+                                    ui.label("font");
+                                    let mut font = style.font_file.clone().unwrap_or_default();
+                                    if ui.text_edit_singleline(&mut font).changed() {
+                                        style.font_file = (!font.trim().is_empty()).then_some(font.clone());
+                                    }
+                                    if ui.small_button("browse").clicked() {
+                                        if let Some(path) = rfd::FileDialog::new()
+                                            .add_filter("font", &["ttf", "otf"])
+                                            .pick_file()
+                                        {
+                                            style.font_file =
+                                                Some(path.to_string_lossy().into_owned());
+                                        }
+                                    }
+                                });
                                 ui.add(
                                     egui::Slider::new(&mut style.border_width, 0.0..=20.0)
                                         .text("border"),
