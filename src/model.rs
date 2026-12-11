@@ -452,6 +452,7 @@ pub enum EffectKind {
     LoudnessNormalize,
     NoiseReduction,
     VideoDenoise,
+    Curves,
     FadeIn,
     FadeOut,
     ChromaKey,

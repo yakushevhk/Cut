@@ -2646,6 +2646,20 @@ fn adjustment_effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
                     format_number(blue)
                 ));
             }
+            EffectKind::Curves => {
+                let shadows = number_param(&effect.params, "shadows", 0.0).clamp(-1.0, 1.0);
+                let midtones = number_param(&effect.params, "midtones", 0.0).clamp(-1.0, 1.0);
+                let highlights = number_param(&effect.params, "highlights", 0.0).clamp(-1.0, 1.0);
+                let shadow_y = (0.25 + shadows * 0.18).clamp(0.0, 1.0);
+                let mid_y = (0.5 + midtones * 0.22).clamp(0.0, 1.0);
+                let highlight_y = (0.75 + highlights * 0.18).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "curves=m='0/0 0.25/{} 0.5/{} 0.75/{} 1/1'",
+                    format_number(shadow_y),
+                    format_number(mid_y),
+                    format_number(highlight_y)
+                ));
+            }
             EffectKind::Blur => {
                 let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
                 filters.push(format!("gblur=sigma={}", format_number(sigma)));
@@ -2759,6 +2773,34 @@ fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
                     "colortemperature=temperature={}:mix={}",
                     format_number(kelvin),
                     format_number(mix)
+                ));
+            }
+            EffectKind::Tint => {
+                let color = effect
+                    .params
+                    .get("color")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("#ffffff");
+                let (red, green, blue) = parse_hex_rgb(color).unwrap_or((1.0, 1.0, 1.0));
+                filters.push(format!(
+                    "colorchannelmixer=rr={}:gg={}:bb={}",
+                    format_number(red),
+                    format_number(green),
+                    format_number(blue)
+                ));
+            }
+            EffectKind::Curves => {
+                let shadows = number_param(&effect.params, "shadows", 0.0).clamp(-1.0, 1.0);
+                let midtones = number_param(&effect.params, "midtones", 0.0).clamp(-1.0, 1.0);
+                let highlights = number_param(&effect.params, "highlights", 0.0).clamp(-1.0, 1.0);
+                let shadow_y = (0.25 + shadows * 0.18).clamp(0.0, 1.0);
+                let mid_y = (0.5 + midtones * 0.22).clamp(0.0, 1.0);
+                let highlight_y = (0.75 + highlights * 0.18).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "curves=m='0/0 0.25/{} 0.5/{} 0.75/{} 1/1'",
+                    format_number(shadow_y),
+                    format_number(mid_y),
+                    format_number(highlight_y)
                 ));
             }
             EffectKind::Blur => {

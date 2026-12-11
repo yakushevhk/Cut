@@ -3594,6 +3594,24 @@ impl eframe::App for RustcutApp {
                                             }
                                         }
                                     }
+                                    EffectKind::Curves => {
+                                        for (key, label) in [
+                                            ("shadows", "shadows"),
+                                            ("midtones", "midtones"),
+                                            ("highlights", "highlights"),
+                                        ] {
+                                            let mut value = effect_amount(effect, key, 0.0);
+                                            if ui
+                                                .add(
+                                                    egui::Slider::new(&mut value, -1.0..=1.0)
+                                                        .text(label),
+                                                )
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
                                     EffectKind::VideoDenoise => {
                                         let mut strength = effect_amount(effect, "strength", 4.0);
                                         if ui
@@ -3720,6 +3738,7 @@ impl eframe::App for RustcutApp {
                                     ("+loudnorm", EffectKind::LoudnessNormalize),
                                     ("+denoise", EffectKind::NoiseReduction),
                                     ("+video denoise", EffectKind::VideoDenoise),
+                                    ("+curves", EffectKind::Curves),
                                     ("+chroma", EffectKind::ChromaKey),
                                     ("+fade in", EffectKind::FadeIn),
                                     ("+fade out", EffectKind::FadeOut),
@@ -4892,6 +4911,7 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::LoudnessNormalize => "loudness normalize",
         EffectKind::NoiseReduction => "noise reduction",
         EffectKind::VideoDenoise => "video denoise",
+        EffectKind::Curves => "curves",
         EffectKind::FadeIn => "fade in",
         EffectKind::FadeOut => "fade out",
         EffectKind::ChromaKey => "chroma key",
@@ -4924,6 +4944,7 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::Bass | EffectKind::Treble => json!({"gain": 0.0}),
         EffectKind::NoiseReduction => json!({"amount": 12.0}),
         EffectKind::VideoDenoise => json!({"strength": 4.0}),
+        EffectKind::Curves => json!({"shadows": 0.0, "midtones": 0.0, "highlights": 0.0}),
         EffectKind::ChromaKey => json!({"color": "green", "similarity": 0.3, "blend": 0.1}),
         _ => json!({}),
     };
