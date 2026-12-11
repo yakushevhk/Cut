@@ -3723,6 +3723,7 @@ impl eframe::App for RustcutApp {
                                     EffectKind::Contrast => Some("contrast"),
                                     EffectKind::Saturation => Some("saturation"),
                                     EffectKind::Gamma => Some("gamma"),
+                                    EffectKind::HueRotate => Some("hue_rotate"),
                                     _ => None,
                                 };
                                 if let Some(effect_name) = effect_name {
@@ -3732,8 +3733,10 @@ impl eframe::App for RustcutApp {
                                         "contrast"
                                     } else if effect_name == "saturation" {
                                         "saturation"
-                                    } else {
+                                    } else if effect_name == "gamma" {
                                         "gamma"
+                                    } else {
+                                        "degrees"
                                     };
                                     properties.push(format!(
                                         "effect.{effect_name}.{parameter}"
@@ -4522,12 +4525,14 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
                                 | (EffectKind::Contrast, "contrast")
                                 | (EffectKind::Saturation, "saturation")
                                 | (EffectKind::Gamma, "gamma")
+                                | (EffectKind::HueRotate, "hue_rotate")
                         )
                     })
                     .and_then(|effect| effect.params.get(parameter))
                     .and_then(|value| value.as_f64())
                     .unwrap_or(match effect_name {
                         "brightness" => 0.0,
+                        "hue_rotate" => 90.0,
                         _ => 1.0,
                     })
             } else {

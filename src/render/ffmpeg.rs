@@ -2395,8 +2395,15 @@ fn adjustment_effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
             ),
             EffectKind::Invert => filters.push("negate".into()),
             EffectKind::HueRotate => {
-                let degrees = number_param(&effect.params, "degrees", 90.0).clamp(-360.0, 360.0);
-                filters.push(format!("hue=h={}", format_number(degrees)));
+                let expression = effect_amount_expression(
+                    clip,
+                    effect,
+                    "hue_rotate",
+                    "degrees",
+                    90.0,
+                    time_origin,
+                );
+                filters.push(format!("hue=h='{expression}'"));
             }
             EffectKind::Vignette => {
                 let angle = number_param(&effect.params, "angle", 0.7).clamp(0.0, 1.57);
@@ -2499,8 +2506,15 @@ fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
                 filters.push("negate".into());
             }
             EffectKind::HueRotate => {
-                let degrees = number_param(&effect.params, "degrees", 90.0).clamp(-360.0, 360.0);
-                filters.push(format!("hue=h={}", format_number(degrees)));
+                let expression = effect_amount_expression(
+                    clip,
+                    effect,
+                    "hue_rotate",
+                    "degrees",
+                    90.0,
+                    time_origin,
+                );
+                filters.push(format!("hue=h='{expression}'"));
             }
             EffectKind::Vignette => {
                 let angle = number_param(&effect.params, "angle", 0.7).clamp(0.0, 1.57);
