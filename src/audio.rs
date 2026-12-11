@@ -31,6 +31,49 @@ pub fn audio_cache_path(project: &Project, cache_dir: impl AsRef<Path>) -> PathB
         .join(format!("audio-{:016x}.wav", project_revision(project)))
 }
 
+pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
+    let mut filters = Vec::new();
+    for effect in clip.effects.iter().filter(|effect| effect.enabled) {
+        match effect.kind {
+            EffectKind::Echo => {
+                let delay = number_param(&effect.params, "delay", 120.0).clamp(1.0, 5000.0);
+                let decay = number_param(&effect.params, "decay", 0.35).clamp(0.0, 0.95);
+                filters.push(format!(
+                    "aecho=0.8:0.88:{}:{}",
+                    format_number(delay),
+                    format_number(decay)
+                ));
+            }
+            EffectKind::Compressor => {
+                let threshold = number_param(&effect.params, "threshold", 0.3).clamp(0.01, 1.0);
+                let ratio = number_param(&effect.params, "ratio", 4.0).clamp(1.0, 20.0);
+                let attack = number_param(&effect.params, "attack", 20.0).clamp(0.01, 2000.0);
+                let release = number_param(&effect.params, "release", 250.0).clamp(0.01, 9000.0);
+                filters.push(format!(
+                    "acompressor=threshold={}:ratio={}:attack={}:release={}",
+                    format_number(threshold),
+                    format_number(ratio),
+                    format_number(attack),
+                    format_number(release)
+                ));
+            }
+            EffectKind::Bass => {
+                let gain = number_param(&effect.params, "gain", 0.0).clamp(-24.0, 24.0);
+                filters.push(format!("bass=g={}", format_number(gain)));
+            }
+            EffectKind::Treble => {
+                let gain = number_param(&effect.params, "gain", 0.0).clamp(-24.0, 24.0);
+                filters.push(format!("treble=g={}", format_number(gain)));
+            }
+            EffectKind::LoudnessNormalize => {
+                filters.push("loudnorm=I=-16:TP=-1.5:LRA=11".into());
+            }
+            _ => {}
+        }
+    }
+    filters
+}
+
 pub fn render_audio_mix(
     project: &Project,
     cache_dir: impl AsRef<Path>,
@@ -131,6 +174,7 @@ pub fn render_audio_mix(
                     format_number(right)
                 ));
             }
+            filters.extend(audio_effect_filter_chain(clip));
             for effect in clip.effects.iter().filter(|effect| effect.enabled) {
                 match effect.kind {
                     EffectKind::FadeIn => {

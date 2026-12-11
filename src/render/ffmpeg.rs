@@ -2052,6 +2052,7 @@ fn audio_filter_chain(clip: &Clip) -> String {
             format_number(right)
         ));
     }
+    filters.extend(crate::audio::audio_effect_filter_chain(clip));
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
         match effect.kind {
             EffectKind::FadeIn => {

@@ -1478,6 +1478,47 @@ impl eframe::App for RustcutApp {
                                             effect.params = json!({"path": path});
                                         }
                                     }
+                                    EffectKind::Echo => {
+                                        let mut delay = effect_amount(effect, "delay", 120.0);
+                                        let mut decay = effect_amount(effect, "decay", 0.35);
+                                        if ui
+                                            .add(egui::Slider::new(&mut delay, 1.0..=1000.0).text("delay ms"))
+                                            .changed()
+                                        {
+                                            effect.params["delay"] = json!(delay);
+                                        }
+                                        if ui
+                                            .add(egui::Slider::new(&mut decay, 0.0..=0.95).text("decay"))
+                                            .changed()
+                                        {
+                                            effect.params["decay"] = json!(decay);
+                                        }
+                                    }
+                                    EffectKind::Compressor => {
+                                        for (key, label, range) in [
+                                            ("threshold", "threshold", 0.01..=1.0),
+                                            ("ratio", "ratio", 1.0..=20.0),
+                                            ("attack", "attack", 0.01..=500.0),
+                                            ("release", "release", 1.0..=2000.0),
+                                        ] {
+                                            let mut value = effect_amount(effect, key, 1.0);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, range).text(label))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
+                                    EffectKind::Bass | EffectKind::Treble => {
+                                        let mut gain = effect_amount(effect, "gain", 0.0);
+                                        if ui
+                                            .add(egui::Slider::new(&mut gain, -24.0..=24.0).text("gain dB"))
+                                            .changed()
+                                        {
+                                            effect.params = json!({"gain": gain});
+                                        }
+                                    }
                                     EffectKind::FadeIn | EffectKind::FadeOut => {
                                         let mut duration = effect_amount(effect, "duration", 0.5);
                                         if ui
@@ -1514,6 +1555,11 @@ impl eframe::App for RustcutApp {
                                     ("+noise", EffectKind::Noise),
                                     ("+pixel", EffectKind::Pixelate),
                                     ("+lut", EffectKind::Lut),
+                                    ("+echo", EffectKind::Echo),
+                                    ("+comp", EffectKind::Compressor),
+                                    ("+bass", EffectKind::Bass),
+                                    ("+treble", EffectKind::Treble),
+                                    ("+loudnorm", EffectKind::LoudnessNormalize),
                                     ("+chroma", EffectKind::ChromaKey),
                                     ("+fade in", EffectKind::FadeIn),
                                     ("+fade out", EffectKind::FadeOut),
@@ -2048,6 +2094,11 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::Vignette => "vignette",
         EffectKind::Noise => "noise",
         EffectKind::Pixelate => "pixelate",
+        EffectKind::Echo => "echo",
+        EffectKind::Compressor => "compressor",
+        EffectKind::Bass => "bass",
+        EffectKind::Treble => "treble",
+        EffectKind::LoudnessNormalize => "loudness normalize",
         EffectKind::FadeIn => "fade in",
         EffectKind::FadeOut => "fade out",
         EffectKind::ChromaKey => "chroma key",
@@ -2067,6 +2118,11 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::Noise => json!({"strength": 10.0}),
         EffectKind::Pixelate => json!({"size": 8.0}),
         EffectKind::Lut => json!({"path": ""}),
+        EffectKind::Echo => json!({"delay": 120.0, "decay": 0.35}),
+        EffectKind::Compressor => {
+            json!({"threshold": 0.3, "ratio": 4.0, "attack": 20.0, "release": 250.0})
+        }
+        EffectKind::Bass | EffectKind::Treble => json!({"gain": 0.0}),
         EffectKind::ChromaKey => json!({"color": "green", "similarity": 0.3, "blend": 0.1}),
         _ => json!({}),
     };
