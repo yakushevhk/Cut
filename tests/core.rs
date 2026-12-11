@@ -25,6 +25,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
         transform: Transform::default(),
         opacity: 1.0,
         volume: 1.0,
+        pan: 0.0,
         effects: vec![],
         keyframes: vec![],
     }
@@ -557,6 +558,15 @@ fn persistent_preview_stream_supports_xfade_transitions() {
     }
     assert!(received.is_some(), "transition stream should decode frames");
     let _ = std::fs::remove_file(media);
+}
+
+#[test]
+fn validates_pan_range() {
+    let mut project = project();
+    project.tracks[0].clips[0].pan = 0.75;
+    assert!(project.validate().is_ok());
+    project.tracks[0].clips[0].pan = 1.5;
+    assert!(project.validate().is_err());
 }
 
 #[test]

@@ -218,6 +218,8 @@ pub struct Clip {
     pub transform: Transform,
     pub opacity: f64,
     pub volume: f64,
+    #[serde(default)]
+    pub pan: f64,
     pub effects: Vec<Effect>,
     pub keyframes: Vec<KeyframeTrack>,
 }
@@ -540,6 +542,9 @@ fn validate_clip(clip: &Clip) -> Result<(), ValidationError> {
     }
     if !clip.volume.is_finite() || !(0.0..=10.0).contains(&clip.volume) {
         return Err(invalid("volume must be between 0 and 10"));
+    }
+    if !clip.pan.is_finite() || !(-1.0..=1.0).contains(&clip.pan) {
+        return Err(invalid("pan must be between -1 and 1"));
     }
     let transform_numbers = [
         clip.transform.x,

@@ -208,6 +208,7 @@ impl RustcutApp {
             transform,
             opacity: 1.0,
             volume: 1.0,
+            pan: 0.0,
             effects: Vec::new(),
             keyframes: Vec::new(),
         };
@@ -312,6 +313,7 @@ impl RustcutApp {
             transform: Transform::default(),
             opacity: 1.0,
             volume: 1.0,
+            pan: 0.0,
             effects: Vec::new(),
             keyframes: Vec::new(),
         };
@@ -929,6 +931,16 @@ impl eframe::App for RustcutApp {
                                 self.execute(Command::SetVolume {
                                     clip_id: selected.clone(),
                                     volume,
+                                });
+                            }
+                            let mut pan = clip.pan;
+                            if ui
+                                .add(egui::Slider::new(&mut pan, -1.0..=1.0).text("pan"))
+                                .changed()
+                            {
+                                self.execute(Command::SetPan {
+                                    clip_id: selected.clone(),
+                                    pan,
                                 });
                             }
                             ui.separator();

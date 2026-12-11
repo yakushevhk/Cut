@@ -1,3 +1,4 @@
+use crate::animation::ffmpeg_keyframed_expression;
 use crate::media::probe_media;
 use crate::model::{AssetType, Clip, Project, TrackKind};
 use std::collections::hash_map::DefaultHasher;
@@ -96,9 +97,6 @@ pub fn render_audio_mix(
             let input_index = index + 1;
             let label = format!("a{index}");
             let mut filters = vec!["aresample=48000".to_string()];
-            if (clip.volume - 1.0).abs() > 0.000_001 {
-                filters.push(format!("volume={}", format_number(clip.volume)));
-            }
             if (clip.speed - 1.0).abs() > 0.000_001 {
                 let mut remaining = clip.speed;
                 while remaining > 2.0 {
@@ -110,6 +108,25 @@ pub fn render_audio_mix(
                     remaining /= 0.5;
                 }
                 filters.push(format!("atempo={}", format_number(remaining)));
+            }
+            let has_volume_keyframes = clip
+                .keyframes
+                .iter()
+                .any(|track| track.property == "volume" && !track.points.is_empty());
+            if has_volume_keyframes {
+                let expression = ffmpeg_keyframed_expression(clip, "volume", clip.volume, 0.0, "t");
+                filters.push(format!("volume='{}':eval=frame", expression));
+            } else if (clip.volume - 1.0).abs() > 0.000_001 {
+                filters.push(format!("volume={}", format_number(clip.volume)));
+            }
+            if clip.pan.abs() > 0.000_001 {
+                let left = 1.0 - clip.pan.max(0.0);
+                let right = 1.0 + clip.pan.min(0.0);
+                filters.push(format!(
+                    "aformat=channel_layouts=stereo,pan=stereo|c0={}*c0|c1={}*c1",
+                    format_number(left),
+                    format_number(right)
+                ));
             }
             let delay_ms = (clip.timeline_start * 1000.0).round().max(0.0) as u64;
             filters.push(format!("adelay={delay_ms}|{delay_ms}"));

@@ -1,4 +1,4 @@
-use crate::animation::animated_property;
+use crate::animation::{animated_property, ffmpeg_keyframed_expression};
 use crate::model::{
     BlendMode, Clip, EffectKind, MaskKind, Project, Transition, TransitionKind, ValidationError,
 };
@@ -1507,76 +1507,7 @@ fn keyframed_time_expression_with_var(
     clip_start: f64,
     time_var: &str,
 ) -> String {
-    let Some(track) = clip
-        .keyframes
-        .iter()
-        .find(|track| track.property == property)
-    else {
-        return format_number(base);
-    };
-    if track.points.is_empty() {
-        return format_number(base);
-    }
-    let mut points = track.points.clone();
-    points.sort_by(|a, b| {
-        a.time
-            .partial_cmp(&b.time)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    if points.len() == 1 {
-        return format_number(points[0].value);
-    }
-
-    let first = &points[0];
-    let last = &points[points.len() - 1];
-    let mut expression = format_number(last.value);
-    for pair in points.windows(2).rev() {
-        let left = &pair[0];
-        let right = &pair[1];
-        let start_time = clip_start + left.time;
-        let end_time = clip_start + right.time;
-        let duration = (right.time - left.time).max(0.000_001);
-        let u = format!(
-            "({}-{})/{}",
-            time_var,
-            format_number(start_time),
-            format_number(duration)
-        );
-        let eased = match right.easing {
-            crate::model::Easing::Linear => u.clone(),
-            crate::model::Easing::Hold => "0".to_string(),
-            crate::model::Easing::EaseIn => format!("({u})*({u})*({u})"),
-            crate::model::Easing::EaseOut => format!("(1-pow(1-({u}),3))"),
-            crate::model::Easing::EaseInOut => {
-                format!("if(lt(({u}),0.5),4*({u})*({u})*({u}),1-pow(-2*({u})+2,3)/2)")
-            }
-        };
-        let segment = if right.easing == crate::model::Easing::Hold {
-            format_number(left.value)
-        } else {
-            format!(
-                "{}+({}-{})*({})",
-                format_number(left.value),
-                format_number(right.value),
-                format_number(left.value),
-                eased
-            )
-        };
-        expression = format!(
-            "if(lt({},{}),{},{})",
-            time_var,
-            format_number(end_time),
-            segment,
-            expression
-        );
-    }
-    format!(
-        "if(lt({},{}),{},{})",
-        time_var,
-        format_number(clip_start + first.time),
-        format_number(first.value),
-        expression
-    )
+    ffmpeg_keyframed_expression(clip, property, base, clip_start, time_var)
 }
 
 fn xfade_transition_name(transition: &Transition) -> &'static str {
@@ -1819,9 +1750,7 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
 
 fn audio_filter_chain(clip: &Clip) -> String {
     let mut filters = Vec::new();
-    if (clip.volume - 1.0).abs() > 0.000_001 {
-        filters.push(format!("volume={}", format_number(clip.volume)));
-    }
+    filters.push("aresample=48000".into());
     if (clip.speed - 1.0).abs() > 0.000_001 {
         let mut remaining = clip.speed;
         while remaining > 2.0 {
@@ -1834,7 +1763,25 @@ fn audio_filter_chain(clip: &Clip) -> String {
         }
         filters.push(format!("atempo={}", format_number(remaining)));
     }
-    filters.push("aresample=48000".into());
+    let has_volume_keyframes = clip
+        .keyframes
+        .iter()
+        .any(|track| track.property == "volume" && !track.points.is_empty());
+    if has_volume_keyframes {
+        let expression = keyframed_time_expression(clip, "volume", clip.volume, 0.0);
+        filters.push(format!("volume='{}':eval=frame", expression));
+    } else if (clip.volume - 1.0).abs() > 0.000_001 {
+        filters.push(format!("volume={}", format_number(clip.volume)));
+    }
+    if clip.pan.abs() > 0.000_001 {
+        let left = 1.0 - clip.pan.max(0.0);
+        let right = 1.0 + clip.pan.min(0.0);
+        filters.push(format!(
+            "aformat=channel_layouts=stereo,pan=stereo|c0={}*c0|c1={}*c1",
+            format_number(left),
+            format_number(right)
+        ));
+    }
     filters.join(",")
 }
 

@@ -67,6 +67,10 @@ pub enum Command {
         clip_id: String,
         volume: f64,
     },
+    SetPan {
+        clip_id: String,
+        pan: f64,
+    },
     SetTextContent {
         clip_id: String,
         text: String,
@@ -400,6 +404,9 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 ));
             }
             mutate_clip(project, &clip_id, |clip| clip.opacity = opacity)?;
+        }
+        Command::SetPan { clip_id, pan } => {
+            mutate_clip(project, &clip_id, |clip| clip.pan = pan)?;
         }
         Command::SetVolume { clip_id, volume } => {
             if !volume.is_finite() || !(0.0..=10.0).contains(&volume) {

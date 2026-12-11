@@ -35,9 +35,9 @@ Implemented:
   - applies clip speed, volume, rectangle/ellipse masks, brightness/contrast/saturation/blur/sharpen/chroma-key/fades
   - renders video/image overlays with crop/effects, normal/add/multiply/screen/overlay blend modes, plus keyframed position/scale/rotation/opacity
   - renders timed text overlays with editable content/font size/color/border/line spacing and keyframed position/scale/opacity
-  - mixes additional audio clips with delay/volume/tempo normalization
+  - mixes additional audio clips with delay, stereo pan, static/keyframed volume automation, and tempo normalization
 - CLI demo that generates source media and exports a real MP4
-- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/effect/transform/crop/keyframe/transition controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview plus a persistent FFmpeg decode stream for realtime multi-clip/multi-layer playback, timeline waveform visualization, cached mixed project-audio playback through rodio, and non-blocking background export trigger
+- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/effect/transform/crop/keyframe/transition controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview plus a persistent FFmpeg decode stream for realtime multi-clip/multi-layer playback, timeline waveform visualization, cached mixed project-audio playback with volume automation/pan through rodio, and non-blocking background export trigger
 
 Not implemented yet:
 

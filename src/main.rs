@@ -292,6 +292,7 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
         transform: Transform::default(),
         opacity: 1.0,
         volume: 1.0,
+        pan: 0.0,
         effects: Vec::new(),
         keyframes: Vec::new(),
     };
@@ -489,6 +490,7 @@ fn make_clip(
         transform: Transform::default(),
         opacity: 1.0,
         volume: 0.85,
+        pan: 0.0,
         effects,
         keyframes: Vec::<KeyframeTrack>::new(),
     }

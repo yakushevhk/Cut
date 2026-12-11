@@ -39,6 +39,96 @@ pub fn animated_property(clip: &Clip, property: &str, local_time: f64, base: f64
         .unwrap_or(base)
 }
 
+pub fn ffmpeg_keyframed_expression(
+    clip: &Clip,
+    property: &str,
+    base: f64,
+    clip_start: f64,
+    time_var: &str,
+) -> String {
+    let Some(track) = clip
+        .keyframes
+        .iter()
+        .find(|track| track.property == property)
+    else {
+        return format_number(base);
+    };
+    if track.points.is_empty() {
+        return format_number(base);
+    }
+    let mut points = track.points.clone();
+    points.sort_by(|a, b| {
+        a.time
+            .partial_cmp(&b.time)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    if points.len() == 1 {
+        return format_number(points[0].value);
+    }
+
+    let first = &points[0];
+    let last = &points[points.len() - 1];
+    let mut expression = format_number(last.value);
+    for pair in points.windows(2).rev() {
+        let left = &pair[0];
+        let right = &pair[1];
+        let start_time = clip_start + left.time;
+        let end_time = clip_start + right.time;
+        let duration = (right.time - left.time).max(0.000_001);
+        let u = format!(
+            "({}-{})/{}",
+            time_var,
+            format_number(start_time),
+            format_number(duration)
+        );
+        let eased = match right.easing {
+            Easing::Linear => u.clone(),
+            Easing::Hold => "0".to_string(),
+            Easing::EaseIn => format!("({u})*({u})*({u})"),
+            Easing::EaseOut => format!("(1-pow(1-({u}),3))"),
+            Easing::EaseInOut => {
+                format!("if(lt(({u}),0.5),4*({u})*({u})*({u}),1-pow(-2*({u})+2,3)/2)")
+            }
+        };
+        let segment = if right.easing == Easing::Hold {
+            format_number(left.value)
+        } else {
+            format!(
+                "{}+({}-{})*({})",
+                format_number(left.value),
+                format_number(right.value),
+                format_number(left.value),
+                eased
+            )
+        };
+        expression = format!(
+            "if(lt({},{}),{},{})",
+            time_var,
+            format_number(end_time),
+            segment,
+            expression
+        );
+    }
+    format!(
+        "if(lt({},{}),{},{})",
+        time_var,
+        format_number(clip_start + first.time),
+        format_number(first.value),
+        expression
+    )
+}
+
+fn format_number(value: f64) -> String {
+    let mut text = format!("{value:.6}");
+    while text.contains('.') && text.ends_with('0') {
+        text.pop();
+    }
+    if text.ends_with('.') {
+        text.pop();
+    }
+    if text == "-0" { "0".into() } else { text }
+}
+
 pub fn ease(t: f64, easing: Easing) -> f64 {
     match easing {
         Easing::Linear | Easing::Hold => t,
