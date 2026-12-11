@@ -48,6 +48,7 @@ struct RustcutApp {
     timeline_zoom: f64,
     timeline_view_start: f64,
     selected_clip: Option<String>,
+    clipboard: Option<(Clip, TrackKind)>,
     status: String,
     preview_time: f64,
     preview_texture: Option<egui::TextureHandle>,
@@ -82,6 +83,7 @@ impl Default for RustcutApp {
             timeline_zoom: 1.0,
             timeline_view_start: 0.0,
             selected_clip: None,
+            clipboard: None,
             status: "open a project file or start with out/demo.project.json".into(),
             preview_time: -1.0,
             preview_texture: None,
@@ -204,6 +206,48 @@ impl RustcutApp {
                 right_id: format!("{selected}-right"),
             });
         }
+    }
+
+    fn copy_selected(&mut self) {
+        let Some(selected) = &self.selected_clip else {
+            return;
+        };
+        let copied = self
+            .project()
+            .and_then(|project| project.find_clip(selected))
+            .map(|(track, clip)| (clip.clone(), track.kind, clip.name.clone()));
+        if let Some((clip, kind, name)) = copied {
+            self.clipboard = Some((clip, kind));
+            self.status = format!("copied {name}");
+        }
+    }
+
+    fn paste_clip(&mut self) {
+        let Some((template, track_kind)) = self.clipboard.clone() else {
+            self.status = "clipboard is empty".into();
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some(track) = project
+            .tracks
+            .iter()
+            .find(|track| track.kind == track_kind && !track.locked)
+            .cloned()
+        else {
+            self.status = format!("no unlocked {track_kind:?} track for paste");
+            return;
+        };
+        let mut clip = template;
+        clip.id = unique_id("paste");
+        clip.timeline_start = find_free_start(&track, self.playhead, clip.duration);
+        self.execute(Command::AddClip {
+            track_id: track.id,
+            clip: clip.clone(),
+        });
+        self.selected_clip = Some(clip.id);
+        self.status = format!("pasted {}", clip.name);
     }
 
     fn delete_selected(&mut self) {
@@ -744,6 +788,12 @@ impl eframe::App for RustcutApp {
             }
             if ctx.input(|input| input.key_pressed(egui::Key::S) && input.modifiers.ctrl) {
                 self.save_project();
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::C) && input.modifiers.ctrl) {
+                self.copy_selected();
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::V) && input.modifiers.ctrl) {
+                self.paste_clip();
             }
             if ctx.input(|input| input.key_pressed(egui::Key::E) && input.modifiers.ctrl) {
                 self.start_export();
