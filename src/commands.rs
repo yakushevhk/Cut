@@ -32,6 +32,10 @@ pub enum Command {
     RemoveMarker {
         marker_id: String,
     },
+    RenameTrack {
+        track_id: String,
+        name: String,
+    },
     SetTrackMuted {
         track_id: String,
         muted: bool,
@@ -268,6 +272,12 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 .unwrap_or(project.tracks.len())
                 .min(project.tracks.len());
             project.tracks.insert(position, track.clone());
+        }
+        Command::RenameTrack { track_id, name } => {
+            let track = project
+                .track_mut(&track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            track.name = name;
         }
         Command::SetTrackMuted { track_id, muted } => {
             let track = project

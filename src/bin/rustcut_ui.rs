@@ -1308,7 +1308,16 @@ impl eframe::App for RustcutApp {
                                     });
                                 }
                             });
-                            ui.label(format!("track: {}", track.name));
+                            let mut track_name = track.name.clone();
+                            ui.horizontal(|ui| {
+                                ui.label("track");
+                                if ui.text_edit_singleline(&mut track_name).changed() {
+                                    self.execute(Command::RenameTrack {
+                                        track_id: track.id.clone(),
+                                        name: track_name.clone(),
+                                    });
+                                }
+                            });
                             ui.label(format!(
                                 "time {:.3}–{:.3}s",
                                 clip.timeline_start,
