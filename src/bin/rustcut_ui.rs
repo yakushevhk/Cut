@@ -3703,28 +3703,51 @@ impl eframe::App for RustcutApp {
                             let original_keyframes = keyframes.clone();
                             let local_playhead =
                                 (self.playhead - clip.timeline_start).clamp(0.0, clip.duration);
-                            let properties = [
-                                "opacity",
-                                "transform.x",
-                                "transform.y",
-                                "transform.scale_x",
-                                "transform.scale_y",
-                                "transform.rotation_degrees",
-                                "volume",
-                                "mask.x",
-                                "mask.y",
-                                "mask.width",
-                                "mask.height",
-                                "mask.feather",
+                            let mut properties = vec![
+                                "opacity".to_string(),
+                                "transform.x".to_string(),
+                                "transform.y".to_string(),
+                                "transform.scale_x".to_string(),
+                                "transform.scale_y".to_string(),
+                                "transform.rotation_degrees".to_string(),
+                                "volume".to_string(),
+                                "mask.x".to_string(),
+                                "mask.y".to_string(),
+                                "mask.width".to_string(),
+                                "mask.height".to_string(),
+                                "mask.feather".to_string(),
                             ];
+                            for effect in &clip.effects {
+                                let effect_name = match effect.kind {
+                                    EffectKind::Brightness => Some("brightness"),
+                                    EffectKind::Contrast => Some("contrast"),
+                                    EffectKind::Saturation => Some("saturation"),
+                                    EffectKind::Gamma => Some("gamma"),
+                                    _ => None,
+                                };
+                                if let Some(effect_name) = effect_name {
+                                    let parameter = if effect_name == "brightness" {
+                                        "brightness"
+                                    } else if effect_name == "contrast" {
+                                        "contrast"
+                                    } else if effect_name == "saturation" {
+                                        "saturation"
+                                    } else {
+                                        "gamma"
+                                    };
+                                    properties.push(format!(
+                                        "effect.{effect_name}.{parameter}"
+                                    ));
+                                }
+                            }
                             ui.horizontal_wrapped(|ui| {
                                 for property in properties {
                                     if ui.small_button(format!("key {property}")).clicked() {
                                         upsert_keyframe(
                                             &mut keyframes,
-                                            property,
+                                            &property,
                                             local_playhead,
-                                            clip_property_value(clip, property),
+                                            clip_property_value(clip, &property),
                                         );
                                     }
                                 }
@@ -4485,7 +4508,32 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
         "mask.width" => clip.mask.as_ref().map(|mask| mask.width).unwrap_or(1.0),
         "mask.height" => clip.mask.as_ref().map(|mask| mask.height).unwrap_or(1.0),
         "mask.feather" => clip.mask.as_ref().map(|mask| mask.feather).unwrap_or(0.0),
-        _ => 0.0,
+        _ => {
+            if let Some(property) = property.strip_prefix("effect.") {
+                let mut parts = property.split('.');
+                let effect_name = parts.next().unwrap_or("");
+                let parameter = parts.next().unwrap_or("amount");
+                clip.effects
+                    .iter()
+                    .find(|effect| {
+                        matches!(
+                            (&effect.kind, effect_name),
+                            (EffectKind::Brightness, "brightness")
+                                | (EffectKind::Contrast, "contrast")
+                                | (EffectKind::Saturation, "saturation")
+                                | (EffectKind::Gamma, "gamma")
+                        )
+                    })
+                    .and_then(|effect| effect.params.get(parameter))
+                    .and_then(|value| value.as_f64())
+                    .unwrap_or(match effect_name {
+                        "brightness" => 0.0,
+                        _ => 1.0,
+                    })
+            } else {
+                0.0
+            }
+        }
     }
 }
 

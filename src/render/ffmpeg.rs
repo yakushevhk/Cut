@@ -1284,7 +1284,7 @@ fn push_preview_media_layer(
     if let Some(mask) = mask_filter(clip, false, time - clip.timeline_start) {
         overlay_prefilters.push(mask);
     }
-    overlay_prefilters.extend(effect_filters(clip));
+    overlay_prefilters.extend(effect_filters(clip, time - clip.timeline_start));
     if clip.transform.flip_horizontal {
         overlay_prefilters.push("hflip".into());
     }
@@ -1432,7 +1432,7 @@ fn push_preview_adjustment_layer(
     index: usize,
     clip: &Clip,
 ) {
-    let filters = adjustment_effect_filters(clip);
+    let filters = adjustment_effect_filters(clip, clip.timeline_start);
     if filters.is_empty() {
         return;
     }
@@ -1553,7 +1553,7 @@ fn append_visual_composite_filters(
         let clip = layer.clip;
         if layer.kind == VisualLayerKind::Adjustment {
             let output_label = format!("vadj{}", current);
-            let filters = adjustment_effect_filters(clip);
+            let filters = adjustment_effect_filters(clip, clip.timeline_start);
             if !filters.is_empty() {
                 parts.push(format!(
                     "[{}]{}[{}]",
@@ -1689,7 +1689,7 @@ fn append_visual_composite_filters(
                 "min(max({},0),1)",
                 keyframed_time_expression_with_var(clip, "opacity", clip.opacity, 0.0, "T")
             );
-            let mut effect_prefix = effect_filters(clip);
+            let mut effect_prefix = effect_filters(clip, clip.timeline_start);
             if let Some(crop) = crop_filter(clip) {
                 effect_prefix.insert(0, crop);
             }
@@ -2288,25 +2288,75 @@ fn crop_filter(clip: &Clip) -> Option<String> {
     })
 }
 
-fn adjustment_effect_filters(clip: &Clip) -> Vec<String> {
+fn effect_amount_expression(
+    clip: &Clip,
+    effect: &crate::model::Effect,
+    effect_name: &str,
+    parameter: &str,
+    default: f64,
+    time_origin: f64,
+) -> String {
+    let base = number_param(&effect.params, parameter, default);
+    let property = format!("effect.{effect_name}.{parameter}");
+    keyframed_time_expression_with_var(clip, &property, base, time_origin, "t")
+}
+
+fn eq_effect_filter(
+    clip: &Clip,
+    effect: &crate::model::Effect,
+    effect_name: &str,
+    parameter: &str,
+    default: f64,
+    time_origin: f64,
+) -> String {
+    let expression =
+        effect_amount_expression(clip, effect, effect_name, parameter, default, time_origin);
+    format!("eq={parameter}='{expression}':eval=frame")
+}
+
+fn adjustment_effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
     let mut filters = Vec::new();
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
         match effect.kind {
             EffectKind::Brightness => {
-                let amount = number_param(&effect.params, "amount", 0.0).clamp(-1.0, 1.0);
-                filters.push(format!("eq=brightness={}", format_number(amount)));
+                filters.push(eq_effect_filter(
+                    clip,
+                    effect,
+                    "brightness",
+                    "brightness",
+                    0.0,
+                    time_origin,
+                ));
             }
             EffectKind::Contrast => {
-                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
-                filters.push(format!("eq=contrast={}", format_number(amount)));
+                filters.push(eq_effect_filter(
+                    clip,
+                    effect,
+                    "contrast",
+                    "contrast",
+                    1.0,
+                    time_origin,
+                ));
             }
             EffectKind::Saturation => {
-                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
-                filters.push(format!("eq=saturation={}", format_number(amount)));
+                filters.push(eq_effect_filter(
+                    clip,
+                    effect,
+                    "saturation",
+                    "saturation",
+                    1.0,
+                    time_origin,
+                ));
             }
             EffectKind::Gamma => {
-                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.1, 10.0);
-                filters.push(format!("eq=gamma={}", format_number(amount)));
+                filters.push(eq_effect_filter(
+                    clip,
+                    effect,
+                    "gamma",
+                    "gamma",
+                    1.0,
+                    time_origin,
+                ));
             }
             EffectKind::Temperature => {
                 let kelvin = number_param(&effect.params, "kelvin", 6500.0).clamp(1000.0, 40000.0);
@@ -2376,25 +2426,49 @@ fn adjustment_effect_filters(clip: &Clip) -> Vec<String> {
     filters
 }
 
-fn effect_filters(clip: &Clip) -> Vec<String> {
+fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
     let mut filters = Vec::new();
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
         match effect.kind {
             EffectKind::Brightness => {
-                let amount = number_param(&effect.params, "amount", 0.0).clamp(-1.0, 1.0);
-                filters.push(format!("eq=brightness={}", format_number(amount)));
+                filters.push(eq_effect_filter(
+                    clip,
+                    effect,
+                    "brightness",
+                    "brightness",
+                    0.0,
+                    time_origin,
+                ));
             }
             EffectKind::Contrast => {
-                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
-                filters.push(format!("eq=contrast={}", format_number(amount)));
+                filters.push(eq_effect_filter(
+                    clip,
+                    effect,
+                    "contrast",
+                    "contrast",
+                    1.0,
+                    time_origin,
+                ));
             }
             EffectKind::Saturation => {
-                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
-                filters.push(format!("eq=saturation={}", format_number(amount)));
+                filters.push(eq_effect_filter(
+                    clip,
+                    effect,
+                    "saturation",
+                    "saturation",
+                    1.0,
+                    time_origin,
+                ));
             }
             EffectKind::Gamma => {
-                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.1, 10.0);
-                filters.push(format!("eq=gamma={}", format_number(amount)));
+                filters.push(eq_effect_filter(
+                    clip,
+                    effect,
+                    "gamma",
+                    "gamma",
+                    1.0,
+                    time_origin,
+                ));
             }
             EffectKind::Temperature => {
                 let kelvin = number_param(&effect.params, "kelvin", 6500.0).clamp(1000.0, 40000.0);
@@ -2634,7 +2708,7 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
     }
     filters.push(format!("fps={}", format_number(project.frame_rate)));
     filters.extend(primary_transform_filters(project, clip));
-    filters.extend(effect_filters(clip));
+    filters.extend(effect_filters(clip, 0.0));
     filters.push(format!("format={}", config.pixel_format));
     filters.join(",")
 }
