@@ -32,7 +32,7 @@ Implemented:
   - trims and concatenates clips
   - fills timeline gaps
   - normalizes canvas, fps, pixel format, audio rate/channels
-  - applies clip speed, volume, rectangle/ellipse masks, brightness/contrast/saturation/blur/sharpen/chroma-key/fades
+  - applies clip speed, volume, rectangle/ellipse masks, brightness/contrast/saturation/blur/sharpen/grayscale/sepia/invert/hue/vignette/noise/pixelate/LUT/chroma-key/fades
   - renders video/image overlays with crop/effects, normal/add/multiply/screen/overlay blend modes, plus keyframed position/scale/rotation/opacity
   - renders timed text overlays with editable content/font size/color/border/line spacing and keyframed position/scale/opacity
   - mixes additional audio clips with delay, stereo pan, audio fade-in/out effects, static/keyframed volume automation, and tempo normalization

@@ -1045,6 +1045,66 @@ impl eframe::App for RustcutApp {
                                             });
                                         }
                                     }
+                                    EffectKind::HueRotate => {
+                                        let mut degrees = effect_amount(effect, "degrees", 90.0);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut degrees, -180.0..=180.0)
+                                                    .text("degrees"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"degrees": degrees});
+                                        }
+                                    }
+                                    EffectKind::Vignette => {
+                                        let mut angle = effect_amount(effect, "angle", 0.7);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut angle, 0.0..=1.57)
+                                                    .text("angle"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"angle": angle});
+                                        }
+                                    }
+                                    EffectKind::Noise => {
+                                        let mut strength = effect_amount(effect, "strength", 10.0);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut strength, 0.0..=100.0)
+                                                    .text("strength"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"strength": strength});
+                                        }
+                                    }
+                                    EffectKind::Pixelate => {
+                                        let mut size = effect_amount(effect, "size", 8.0);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut size, 1.0..=64.0)
+                                                    .text("size"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"size": size});
+                                        }
+                                    }
+                                    EffectKind::Lut => {
+                                        let mut path = effect_string(effect, "path", "");
+                                        if ui
+                                            .add(
+                                                egui::TextEdit::singleline(&mut path)
+                                                    .desired_width(160.0),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"path": path});
+                                        }
+                                    }
                                     EffectKind::FadeIn | EffectKind::FadeOut => {
                                         let mut duration = effect_amount(effect, "duration", 0.5);
                                         if ui
@@ -1066,13 +1126,21 @@ impl eframe::App for RustcutApp {
                             if let Some(index) = remove_effect {
                                 effects.remove(index);
                             }
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 for (label, kind) in [
                                     ("+bright", EffectKind::Brightness),
                                     ("+contrast", EffectKind::Contrast),
                                     ("+sat", EffectKind::Saturation),
                                     ("+blur", EffectKind::Blur),
                                     ("+sharp", EffectKind::Sharpen),
+                                    ("+gray", EffectKind::Grayscale),
+                                    ("+sepia", EffectKind::Sepia),
+                                    ("+invert", EffectKind::Invert),
+                                    ("+hue", EffectKind::HueRotate),
+                                    ("+vignette", EffectKind::Vignette),
+                                    ("+noise", EffectKind::Noise),
+                                    ("+pixel", EffectKind::Pixelate),
+                                    ("+lut", EffectKind::Lut),
                                     ("+chroma", EffectKind::ChromaKey),
                                     ("+fade in", EffectKind::FadeIn),
                                     ("+fade out", EffectKind::FadeOut),
@@ -1202,6 +1270,22 @@ impl eframe::App for RustcutApp {
                                     egui::Slider::new(&mut style.border_width, 0.0..=20.0)
                                         .text("border"),
                                 );
+                                ui.add(
+                                    egui::Slider::new(&mut style.line_spacing, -20.0..=80.0)
+                                        .text("line spacing"),
+                                );
+                                ui.add(
+                                    egui::Slider::new(&mut style.shadow_x, -30.0..=30.0)
+                                        .text("shadow x"),
+                                );
+                                ui.add(
+                                    egui::Slider::new(&mut style.shadow_y, -30.0..=30.0)
+                                        .text("shadow y"),
+                                );
+                                ui.add(
+                                    egui::Slider::new(&mut style.box_padding, 0.0..=80.0)
+                                        .text("background pad"),
+                                );
                                 ui.horizontal(|ui| {
                                     ui.label("color");
                                     ui.text_edit_singleline(&mut style.color);
@@ -1209,6 +1293,14 @@ impl eframe::App for RustcutApp {
                                 ui.horizontal(|ui| {
                                     ui.label("border color");
                                     ui.text_edit_singleline(&mut style.border_color);
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("shadow color");
+                                    ui.text_edit_singleline(&mut style.shadow_color);
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("background");
+                                    ui.text_edit_singleline(&mut style.background_color);
                                 });
                                 if style != original_style {
                                     self.execute(Command::SetTextStyle {
@@ -1490,6 +1582,13 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::Saturation => "saturation",
         EffectKind::Blur => "blur",
         EffectKind::Sharpen => "sharpen",
+        EffectKind::Grayscale => "grayscale",
+        EffectKind::Sepia => "sepia",
+        EffectKind::Invert => "invert",
+        EffectKind::HueRotate => "hue rotate",
+        EffectKind::Vignette => "vignette",
+        EffectKind::Noise => "noise",
+        EffectKind::Pixelate => "pixelate",
         EffectKind::FadeIn => "fade in",
         EffectKind::FadeOut => "fade out",
         EffectKind::ChromaKey => "chroma key",
@@ -1504,6 +1603,11 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::Contrast | EffectKind::Saturation => json!({"amount": 1.0}),
         EffectKind::Blur => json!({"sigma": 2.0}),
         EffectKind::Sharpen => json!({"amount": 1.0}),
+        EffectKind::HueRotate => json!({"degrees": 90.0}),
+        EffectKind::Vignette => json!({"angle": 0.7}),
+        EffectKind::Noise => json!({"strength": 10.0}),
+        EffectKind::Pixelate => json!({"size": 8.0}),
+        EffectKind::Lut => json!({"path": ""}),
         EffectKind::ChromaKey => json!({"color": "green", "similarity": 0.3, "blend": 0.1}),
         _ => json!({}),
     };

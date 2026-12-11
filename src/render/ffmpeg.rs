@@ -857,8 +857,10 @@ pub fn render_preview_ppm(
         let font_file = escape_drawtext(font_file);
         let color = sanitize_color(&style.color, "white");
         let border_color = sanitize_color(&style.border_color, "black@0.75");
+        let shadow_color = sanitize_color(&style.shadow_color, "black@0.6");
+        let background_color = sanitize_color(&style.background_color, "black@0");
         parts.push(format!(
-            "[{}]drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:line_spacing={}:x=(w-text_w)/2+{}:y=(h-text_h)/2+{}[{}]",
+            "[{}]drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:x=(w-text_w)/2+{}:y=(h-text_h)/2+{}[{}]",
             current,
             font_file,
             escaped,
@@ -866,6 +868,12 @@ pub fn render_preview_ppm(
             color,
             format_number(style.border_width),
             border_color,
+            format_number(style.shadow_x),
+            format_number(style.shadow_y),
+            shadow_color,
+            if style.box_padding > 0.0 { 1 } else { 0 },
+            background_color,
+            format_number(style.box_padding),
             format_number(style.line_spacing),
             format_number(x),
             format_number(y),
@@ -1048,6 +1056,8 @@ fn append_visual_composite_filters(
             let font_file = escape_drawtext(font_file);
             let color = sanitize_color(&style.color, "white");
             let border_color = sanitize_color(&style.border_color, "black@0.75");
+            let shadow_color = sanitize_color(&style.shadow_color, "black@0.6");
+            let background_color = sanitize_color(&style.background_color, "black@0");
             let x_expression = keyframed_time_expression(
                 clip,
                 "transform.x",
@@ -1061,7 +1071,7 @@ fn append_visual_composite_filters(
                 clip.timeline_start,
             );
             parts.push(format!(
-            "[{}]drawtext=fontfile={}:text='{}':fontsize='{}':fontcolor={}:borderw={}:bordercolor={}:line_spacing={}:alpha='{}':x='(w-text_w)/2+{}':y='(h-text_h)/2+{}':enable='between(t,{},{})'[{}]",
+            "[{}]drawtext=fontfile={}:text='{}':fontsize='{}':fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:alpha='{}':x='(w-text_w)/2+{}':y='(h-text_h)/2+{}':enable='between(t,{},{})'[{}]",
             current,
             font_file,
             escaped,
@@ -1069,6 +1079,12 @@ fn append_visual_composite_filters(
             color,
             format_number(style.border_width),
             border_color,
+            format_number(style.shadow_x),
+            format_number(style.shadow_y),
+            shadow_color,
+            if style.box_padding > 0.0 { 1 } else { 0 },
+            background_color,
+            format_number(style.box_padding),
             format_number(style.line_spacing),
             opacity_expression,
             x_expression,
@@ -1623,10 +1639,54 @@ fn effect_filters(clip: &Clip) -> Vec<String> {
                 let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 3.0);
                 filters.push(format!("unsharp=5:5:{}:5:5:0", format_number(amount)));
             }
+            EffectKind::Grayscale => {
+                filters.push("hue=s=0".into());
+            }
+            EffectKind::Sepia => {
+                filters.push(
+                    "colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131:0".into(),
+                );
+            }
+            EffectKind::Invert => {
+                filters.push("negate".into());
+            }
+            EffectKind::HueRotate => {
+                let degrees = number_param(&effect.params, "degrees", 90.0).clamp(-360.0, 360.0);
+                filters.push(format!("hue=h={}", format_number(degrees)));
+            }
+            EffectKind::Vignette => {
+                let angle = number_param(&effect.params, "angle", 0.7).clamp(0.0, 1.57);
+                filters.push(format!("vignette=angle={}", format_number(angle)));
+            }
+            EffectKind::Noise => {
+                let strength = number_param(&effect.params, "strength", 10.0).clamp(0.0, 100.0);
+                filters.push(format!("noise=alls={}:allf=t+u", format_number(strength)));
+            }
+            EffectKind::Pixelate => {
+                let size = number_param(&effect.params, "size", 8.0).clamp(1.0, 128.0);
+                let size = format_number(size);
+                filters.push(format!(
+                    "scale=w='max(1,trunc(iw/{size}))':h='max(1,trunc(ih/{size}))',scale=w='iw*{size}':h='ih*{size}':flags=neighbor"
+                ));
+            }
             EffectKind::FadeIn => {
                 let duration =
                     number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
                 filters.push(format!("fade=t=in:st=0:d={}", format_number(duration)));
+            }
+            EffectKind::Lut => {
+                let path = effect
+                    .params
+                    .get("path")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if !path.trim().is_empty()
+                    && path
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-'))
+                {
+                    filters.push(format!("lut3d=file={}", path));
+                }
             }
             EffectKind::ChromaKey => {
                 let color = effect

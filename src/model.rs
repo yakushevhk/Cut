@@ -90,6 +90,16 @@ pub struct TextStyle {
     pub border_color: String,
     pub border_width: f64,
     pub line_spacing: f64,
+    #[serde(default)]
+    pub shadow_x: f64,
+    #[serde(default = "default_shadow_y")]
+    pub shadow_y: f64,
+    #[serde(default = "default_shadow_color")]
+    pub shadow_color: String,
+    #[serde(default)]
+    pub background_color: String,
+    #[serde(default)]
+    pub box_padding: f64,
 }
 
 impl Default for TextStyle {
@@ -101,8 +111,21 @@ impl Default for TextStyle {
             border_color: "black".into(),
             border_width: 2.0,
             line_spacing: 0.0,
+            shadow_x: 0.0,
+            shadow_y: 2.0,
+            shadow_color: "black@0.6".into(),
+            background_color: "black@0".into(),
+            box_padding: 0.0,
         }
     }
+}
+
+fn default_shadow_y() -> f64 {
+    2.0
+}
+
+fn default_shadow_color() -> String {
+    "black@0.6".into()
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -282,6 +305,13 @@ pub enum EffectKind {
     Saturation,
     Blur,
     Sharpen,
+    Grayscale,
+    Sepia,
+    Invert,
+    HueRotate,
+    Vignette,
+    Noise,
+    Pixelate,
     FadeIn,
     FadeOut,
     ChromaKey,
