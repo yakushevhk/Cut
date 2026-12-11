@@ -2165,6 +2165,19 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool) -> Option<String> {
     let y0 = format!("{}*H", format_number(mask.y));
     let x1 = format!("{}*W", format_number(mask.x + mask.width));
     let y1 = format!("{}*H", format_number(mask.y + mask.height));
+    let cx_norm = format_number(mask.x + mask.width / 2.0);
+    let cy_norm = format_number(mask.y + mask.height / 2.0);
+    let radians = mask.rotation_degrees.to_radians();
+    let (xu, yv) = if radians.abs() > 0.000_001 {
+        let cos = format_number(radians.cos());
+        let sin = format_number(radians.sin());
+        (
+            format!("({cx_norm}+((X/W-{cx_norm})*{cos}+(Y/H-{cy_norm})*{sin}))"),
+            format!("({cy_norm}+(-(X/W-{cx_norm})*{sin}+(Y/H-{cy_norm})*{cos}))"),
+        )
+    } else {
+        ("X/W".to_string(), "Y/H".to_string())
+    };
     let coverage = match mask.kind {
         MaskKind::Rectangle => {
             if mask.feather <= 0.000_001 {
@@ -2197,12 +2210,26 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool) -> Option<String> {
                 format!("min(max((1-({distance}))/{feather},0),1)")
             }
         }
+        MaskKind::Rounded => {
+            let cx = format_number(mask.x + mask.width / 2.0);
+            let cy = format_number(mask.y + mask.height / 2.0);
+            let rx = format_number((mask.width / 2.0).max(0.000_001));
+            let ry = format_number((mask.height / 2.0).max(0.000_001));
+            let distance =
+                format!("pow(pow(abs(({xu}-{cx})/{rx}),4)+pow(abs(({yv}-{cy})/{ry}),4),0.25)");
+            if mask.feather <= 0.000_001 {
+                format!("lte({distance},1)")
+            } else {
+                let feather = format_number(mask.feather.max(0.000_001) * 2.0);
+                format!("min(max((1-({distance}))/{feather},0),1)")
+            }
+        }
         MaskKind::Ellipse => {
             let cx = format_number(mask.x + mask.width / 2.0);
             let cy = format_number(mask.y + mask.height / 2.0);
             let rx = format_number((mask.width / 2.0).max(0.000_001));
             let ry = format_number((mask.height / 2.0).max(0.000_001));
-            let distance = format!("sqrt(pow((X/W-{cx})/{rx},2)+pow((Y/H-{cy})/{ry},2))");
+            let distance = format!("sqrt(pow(({xu}-{cx})/{rx},2)+pow(({yv}-{cy})/{ry},2))");
             if mask.feather <= 0.000_001 {
                 format!("lte({distance},1)")
             } else {

@@ -202,6 +202,7 @@ pub enum MaskKind {
     Ellipse,
     Linear,
     Mirror,
+    Rounded,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -212,6 +213,8 @@ pub struct Mask {
     pub width: f64,
     pub height: f64,
     pub feather: f64,
+    #[serde(default)]
+    pub rotation_degrees: f64,
     pub invert: bool,
 }
 
@@ -224,6 +227,7 @@ impl Default for Mask {
             width: 1.0,
             height: 1.0,
             feather: 0.0,
+            rotation_degrees: 0.0,
             invert: false,
         }
     }

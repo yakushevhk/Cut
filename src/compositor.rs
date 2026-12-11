@@ -169,6 +169,19 @@ pub fn composite(
 }
 
 fn mask_coverage(mask: &Mask, u: f64, v: f64) -> f64 {
+    let angle = mask.rotation_degrees.to_radians();
+    let center_x = mask.x + mask.width / 2.0;
+    let center_y = mask.y + mask.height / 2.0;
+    let dx = u - center_x;
+    let dy = v - center_y;
+    let (u, v) = if angle.abs() > 0.000_001 {
+        (
+            center_x + dx * angle.cos() + dy * angle.sin(),
+            center_y - dx * angle.sin() + dy * angle.cos(),
+        )
+    } else {
+        (u, v)
+    };
     let coverage = match mask.kind {
         MaskKind::Rectangle => {
             let x0 = mask.x;
@@ -206,6 +219,19 @@ fn mask_coverage(mask: &Mask, u: f64, v: f64) -> f64 {
             let distance = ((u - center) / half_width).abs();
             if mask.feather <= 0.000_001 {
                 (1.0 - distance).clamp(0.0, 1.0)
+            } else {
+                ((1.0 - distance) / (mask.feather * 2.0).max(0.000_001)).clamp(0.0, 1.0)
+            }
+        }
+        MaskKind::Rounded => {
+            let cx = mask.x + mask.width / 2.0;
+            let cy = mask.y + mask.height / 2.0;
+            let rx = (mask.width / 2.0).max(0.000_001);
+            let ry = (mask.height / 2.0).max(0.000_001);
+            let distance =
+                (((u - cx) / rx).abs().powi(4) + ((v - cy) / ry).abs().powi(4)).powf(0.25);
+            if mask.feather <= 0.000_001 {
+                if distance <= 1.0 { 1.0 } else { 0.0 }
             } else {
                 ((1.0 - distance) / (mask.feather * 2.0).max(0.000_001)).clamp(0.0, 1.0)
             }
@@ -348,6 +374,7 @@ mod tests {
                 width: 0.5,
                 height: 0.5,
                 feather: 0.0,
+                rotation_degrees: 0.0,
                 invert: false,
             }),
         };

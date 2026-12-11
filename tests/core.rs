@@ -694,6 +694,7 @@ fn validates_mask_bounds() {
         width: 0.5,
         height: 0.5,
         feather: 0.1,
+        rotation_degrees: 0.0,
         invert: false,
     });
     assert!(project.validate().is_ok());
