@@ -59,6 +59,10 @@ pub enum Command {
     RemoveTrack {
         track_id: String,
     },
+    DuplicateTrack {
+        track_id: String,
+        new_track_id: String,
+    },
     AddClip {
         track_id: String,
         clip: Clip,
@@ -365,6 +369,32 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 .find(|track| track.id == *track_id)
                 .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
             track.locked = locked;
+        }
+        Command::DuplicateTrack {
+            track_id,
+            new_track_id,
+        } => {
+            if project.tracks.iter().any(|track| track.id == new_track_id) {
+                return Err(CommandError::Invalid(
+                    "duplicate track id already used".into(),
+                ));
+            }
+            let Some(source_index) = project.tracks.iter().position(|track| track.id == track_id)
+            else {
+                return Err(CommandError::TrackNotFound(track_id.clone()));
+            };
+            let mut duplicate = project.tracks[source_index].clone();
+            duplicate.id = new_track_id;
+            duplicate.name = format!("{} copy", duplicate.name);
+            duplicate.locked = false;
+            let suffix = duplicate.id.clone();
+            for clip in &mut duplicate.clips {
+                clip.id = format!("{}-{suffix}", clip.id);
+                if project.find_clip(&clip.id).is_some() {
+                    return Err(CommandError::Invalid("duplicated clip id collision".into()));
+                }
+            }
+            project.tracks.insert(source_index + 1, duplicate);
         }
         Command::AddClip { track_id, clip } => {
             let track = project

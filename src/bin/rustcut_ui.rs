@@ -1751,6 +1751,12 @@ impl eframe::App for RustcutApp {
                                     height: track_height,
                                 });
                             }
+                            if ui.small_button("duplicate track").clicked() {
+                                self.execute(Command::DuplicateTrack {
+                                    track_id: track.id.clone(),
+                                    new_track_id: unique_id("track"),
+                                });
+                            }
                             ui.label(format!(
                                 "time {:.3}–{:.3}s",
                                 clip.timeline_start,
