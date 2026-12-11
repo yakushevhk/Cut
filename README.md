@@ -34,7 +34,7 @@ Implemented:
   - normalizes canvas, fps, pixel format, audio rate/channels
   - applies clip speed, volume, rectangle/ellipse masks, brightness/contrast/saturation/blur/sharpen/chroma-key/fades
   - renders video/image overlays with crop/effects, normal/add/multiply/screen/overlay blend modes, plus keyframed position/scale/rotation/opacity
-  - renders timed text overlays with editable content/font size/color/border/line spacing and keyframed position
+  - renders timed text overlays with editable content/font size/color/border/line spacing and keyframed position/scale/opacity
   - mixes additional audio clips with delay/volume/tempo normalization
 - CLI demo that generates source media and exports a real MP4
 - initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/effect/transform/crop/keyframe/transition controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview plus a persistent FFmpeg decode stream for realtime multi-clip/multi-layer playback, timeline waveform visualization, cached mixed project-audio playback through rodio, and non-blocking background export trigger
@@ -43,7 +43,7 @@ Not implemented yet:
 
 - independent z-ordering of the primary/base track itself (non-primary video/image/text layers are composited in project track order with transactional z+/z- controls)
 - arbitrary transform order and Bezier/vector masks; rectangle/ellipse masks are implemented in the model, CPU reference compositor, UI, and FFmpeg export.
-- complete animated keyframe rendering for every layer type (video/image overlay transform and opacity plus text position are implemented; text scale/opacity and primary-clip transform animation remain limited)
+- complete animated keyframe rendering for every layer type (primary-clip and video/image overlay transform/opacity plus text position/scale/opacity are implemented; easing parity, vector curves, and per-property edge cases remain limited)
 - exact CapCut-style transition placement/custom curve parity (transitions now use centered handle-aware xfade semantics that preserve timeline duration, with freeze/silence padding when source handles are unavailable)
 - hardware encoding
 - crash-recoverable chunked export

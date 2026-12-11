@@ -1015,7 +1015,27 @@ fn append_visual_composite_filters(
         if layer.is_text {
             let output_label = format!("vtext{}", current);
             let style = clip.text_style.clone().unwrap_or_default();
-            let font_size = (style.font_size * clip.transform.scale_x.max(0.1)).clamp(8.0, 400.0);
+            let base_font_size =
+                (style.font_size * clip.transform.scale_x.max(0.1)).clamp(8.0, 400.0);
+            let scale_expression = keyframed_time_expression(
+                clip,
+                "transform.scale_x",
+                clip.transform.scale_x,
+                clip.timeline_start,
+            );
+            let font_size_expression = if clip
+                .keyframes
+                .iter()
+                .any(|track| track.property == "transform.scale_x" && !track.points.is_empty())
+            {
+                format!("{}*({})", format_number(style.font_size), scale_expression)
+            } else {
+                format_number(base_font_size)
+            };
+            let opacity_expression = format!(
+                "min(max({},0),1)",
+                keyframed_time_expression(clip, "opacity", clip.opacity, clip.timeline_start,)
+            );
             let content = clip
                 .text_content
                 .as_deref()
@@ -1041,15 +1061,16 @@ fn append_visual_composite_filters(
                 clip.timeline_start,
             );
             parts.push(format!(
-            "[{}]drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:line_spacing={}:x='(w-text_w)/2+{}':y='(h-text_h)/2+{}':enable='between(t,{},{})'[{}]",
+            "[{}]drawtext=fontfile={}:text='{}':fontsize='{}':fontcolor={}:borderw={}:bordercolor={}:line_spacing={}:alpha='{}':x='(w-text_w)/2+{}':y='(h-text_h)/2+{}':enable='between(t,{},{})'[{}]",
             current,
             font_file,
             escaped,
-            format_number(font_size),
+            font_size_expression,
             color,
             format_number(style.border_width),
             border_color,
             format_number(style.line_spacing),
+            opacity_expression,
             x_expression,
             y_expression,
             format_number(clip.timeline_start),
@@ -1708,6 +1729,66 @@ fn effect_filters(clip: &Clip) -> Vec<String> {
     filters
 }
 
+fn primary_transform_filters(project: &Project, clip: &Clip) -> Vec<String> {
+    let animated = [
+        "transform.x",
+        "transform.y",
+        "transform.scale_x",
+        "transform.scale_y",
+        "transform.rotation_degrees",
+        "opacity",
+    ]
+    .iter()
+    .any(|property| {
+        clip.keyframes
+            .iter()
+            .any(|track| track.property == *property && !track.points.is_empty())
+    });
+    let static_transformed = clip.transform.x != 0.0
+        || clip.transform.y != 0.0
+        || (clip.transform.scale_x - 1.0).abs() > 0.000_001
+        || (clip.transform.scale_y - 1.0).abs() > 0.000_001
+        || clip.transform.rotation_degrees.abs() > 0.000_001
+        || (clip.opacity - 1.0).abs() > 0.000_001;
+    if !animated && !static_transformed {
+        return Vec::new();
+    }
+    let scale_x_expression = format!(
+        "max({},0.001)",
+        keyframed_time_expression(clip, "transform.scale_x", clip.transform.scale_x, 0.0)
+    );
+    let scale_y_expression = format!(
+        "max({},0.001)",
+        keyframed_time_expression(clip, "transform.scale_y", clip.transform.scale_y, 0.0)
+    );
+    let rotation_expression = format!(
+        "({})*3.141592653589793/180",
+        keyframed_time_expression(
+            clip,
+            "transform.rotation_degrees",
+            clip.transform.rotation_degrees,
+            0.0,
+        )
+    );
+    let x_expression = keyframed_time_expression(clip, "transform.x", clip.transform.x, 0.0);
+    let y_expression = keyframed_time_expression(clip, "transform.y", clip.transform.y, 0.0);
+    let opacity_expression = format!(
+        "min(max({},0),1)",
+        keyframed_time_expression_with_var(clip, "opacity", clip.opacity, 0.0, "T")
+    );
+    vec![format!(
+        "format=rgba,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,pad=w={}:h={}:x='(ow-iw)/2+{}':y='(oh-ih)/2+{}':color=black@0:eval=frame,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'",
+        scale_x_expression,
+        scale_y_expression,
+        rotation_expression,
+        project.canvas.width,
+        project.canvas.height,
+        x_expression,
+        y_expression,
+        opacity_expression
+    )]
+}
+
 fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> String {
     let mut filters = Vec::new();
     if let Some(crop) = crop_filter(clip) {
@@ -1730,6 +1811,7 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
         filters.push(format!("setpts=PTS/{}", format_number(clip.speed)));
     }
     filters.push(format!("fps={}", format_number(project.frame_rate)));
+    filters.extend(primary_transform_filters(project, clip));
     filters.extend(effect_filters(clip));
     filters.push(format!("format={}", config.pixel_format));
     filters.join(",")
