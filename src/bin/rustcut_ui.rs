@@ -462,6 +462,81 @@ impl RustcutApp {
         self.status = format!("nested {} clip(s) into compound", selected.len());
     }
 
+    fn auto_split_selected_at_scenes(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((_, clip)) = project.find_clip(&selected) else {
+            return;
+        };
+        if clip.asset.media_type != AssetType::Video {
+            self.status = "select a video clip for scene detection".into();
+            return;
+        }
+        self.status = "detecting scene changes...".into();
+        let output = ProcessCommand::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-i",
+                &clip.asset.path,
+                "-vf",
+                "select='gt(scene,0.28)',metadata=print",
+                "-an",
+                "-f",
+                "null",
+                "-",
+            ])
+            .output();
+        let Ok(output) = output else {
+            self.status = "scene detection failed to start".into();
+            return;
+        };
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let mut times = Vec::new();
+        for line in stderr.lines() {
+            if let Some(position) = line.find("pts_time:") {
+                let value = line[position + 9..]
+                    .split_whitespace()
+                    .next()
+                    .and_then(|value| value.parse::<f64>().ok());
+                if let Some(source_time) = value {
+                    let elapsed = if clip.reverse {
+                        clip.source_out() - source_time
+                    } else {
+                        source_time - clip.source_in
+                    };
+                    let timeline = clip.timeline_start + elapsed / clip.speed.max(0.000_001);
+                    if timeline > clip.timeline_start + 0.05 && timeline < clip.end() - 0.05 {
+                        times.push(timeline);
+                    }
+                }
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        times.dedup_by(|left, right| (*left - *right).abs() < 0.1);
+        if times.is_empty() {
+            self.status = "no scene cuts detected".into();
+            return;
+        }
+        let mut commands = Vec::new();
+        let mut current_id = selected.clone();
+        for (index, time) in times.iter().enumerate() {
+            let unique = unique_id(&format!("scene-{index}"));
+            commands.push(Command::SplitClip {
+                clip_id: current_id.clone(),
+                at: *time,
+                left_id: format!("{unique}-left"),
+                right_id: format!("{unique}-right"),
+            });
+            current_id = format!("{unique}-right");
+        }
+        self.execute(Command::Batch { commands });
+        self.status = format!("split at {} scene cuts", times.len());
+    }
+
     fn freeze_selected_frame(&mut self) {
         let Some(selected) = self.selected_clip.clone() else {
             return;
@@ -1972,6 +2047,9 @@ impl eframe::App for RustcutApp {
                                     }
                                     if ui.small_button("freeze frame").clicked() {
                                         self.freeze_selected_frame();
+                                    }
+                                    if ui.small_button("scene split").clicked() {
+                                        self.auto_split_selected_at_scenes();
                                     }
                                 });
                             }
