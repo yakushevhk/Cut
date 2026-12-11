@@ -518,7 +518,18 @@ impl RustcutApp {
             }
         };
         self.media_info_cache.insert(path.clone(), info.clone());
-        let media_type = if info.has_video() {
+        let is_image = PathBuf::from(&path)
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|extension| {
+                matches!(
+                    extension.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"
+                )
+            });
+        let media_type = if is_image {
+            AssetType::Image
+        } else if info.has_video() {
             AssetType::Video
         } else if info.has_audio() {
             AssetType::Audio
@@ -526,7 +537,11 @@ impl RustcutApp {
             self.status = "media has neither video nor audio".into();
             return;
         };
-        let duration = info.duration.max(0.1);
+        let duration = if is_image {
+            3.0
+        } else {
+            info.duration.max(0.1)
+        };
         let desired_kind = if media_type == AssetType::Audio {
             TrackKind::Audio
         } else {
