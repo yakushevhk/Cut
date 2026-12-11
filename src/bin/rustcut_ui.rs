@@ -946,6 +946,14 @@ impl eframe::App for RustcutApp {
                 ui.separator();
                 ui.label("project");
                 ui.add(egui::TextEdit::singleline(&mut self.project_path).desired_width(150.0));
+                if ui.small_button("browse").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Rustcut project", &["json"])
+                        .pick_file()
+                    {
+                        self.project_path = path.to_string_lossy().into_owned();
+                    }
+                }
                 if ui.button("New").clicked() {
                     self.engine = Some(CommandEngine::new(Project::new(
                         "untitled-project",
@@ -993,6 +1001,15 @@ impl eframe::App for RustcutApp {
                 ui.separator();
                 ui.label("export");
                 ui.add(egui::TextEdit::singleline(&mut self.export_path).desired_width(110.0));
+                if ui.small_button("browse").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("MP4 video", &["mp4"])
+                        .set_file_name("export.mp4")
+                        .save_file()
+                    {
+                        self.export_path = path.to_string_lossy().into_owned();
+                    }
+                }
                 ui.add(egui::TextEdit::singleline(&mut self.export_preset).desired_width(58.0));
                 ui.add(egui::DragValue::new(&mut self.export_crf).range(0..=51));
                 ui.add(
@@ -1033,6 +1050,20 @@ impl eframe::App for RustcutApp {
                 ui.separator();
                 ui.label("media path");
                 ui.add(egui::TextEdit::singleline(&mut self.import_path).desired_width(220.0));
+                if ui.small_button("browse").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter(
+                            "media",
+                            &[
+                                "mp4", "mov", "mkv", "webm", "mp3", "wav", "aac", "png", "jpg",
+                                "jpeg",
+                            ],
+                        )
+                        .pick_file()
+                    {
+                        self.import_path = path.to_string_lossy().into_owned();
+                    }
+                }
                 if ui.button("Import media").clicked() {
                     self.import_media_clip();
                 }
