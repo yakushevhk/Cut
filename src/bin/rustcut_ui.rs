@@ -1137,10 +1137,6 @@ impl RustcutApp {
             self.status = "motion tracking source must be video".into();
             return;
         }
-        if source_clip.reverse {
-            self.status = "reverse clips are not supported by motion tracking".into();
-            return;
-        }
         if self.motion_track_tasks.contains_key(&selected) {
             self.status = "motion tracking already running".into();
             return;
@@ -7135,7 +7131,10 @@ fn track_center_motion(
             "-i",
             &clip.asset.path,
             "-vf",
-            &format!("scale={analysis_width}:-2,fps={fps:.3},format=gray",),
+            &format!(
+                "{}scale={analysis_width}:-2,fps={fps:.3},format=gray",
+                if clip.reverse { "reverse," } else { "" }
+            ),
             "-f",
             "rawvideo",
             "pipe:1",
