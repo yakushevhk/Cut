@@ -17,7 +17,7 @@ Implemented:
 - scalar keyframe interpolation with linear/cubic easing/hold
 - CPU reference RGBA compositor primitive with center-relative transforms and source-over alpha blending
 - render-graph node/dependency/cache-invalidation foundation
-- FFmpeg export backend
+- configurable FFmpeg export backend (codec/preset/CRF/audio codec/bitrate/pixel format)
   - trims and concatenates clips
   - fills timeline gaps
   - normalizes canvas, fps, pixel format, audio rate/channels

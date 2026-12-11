@@ -28,9 +28,40 @@ pub struct ExportReport {
     pub duration_seconds: f64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportConfig {
+    pub video_codec: String,
+    pub preset: String,
+    pub crf: u8,
+    pub audio_codec: String,
+    pub audio_bitrate: String,
+    pub pixel_format: String,
+}
+
+impl Default for ExportConfig {
+    fn default() -> Self {
+        Self {
+            video_codec: "libx264".into(),
+            preset: "veryfast".into(),
+            crf: 20,
+            audio_codec: "aac".into(),
+            audio_bitrate: "160k".into(),
+            pixel_format: "yuv420p".into(),
+        }
+    }
+}
+
 pub fn export_project(
     project: &Project,
     output: impl AsRef<Path>,
+) -> Result<ExportReport, ExportError> {
+    export_project_with_config(project, output, &ExportConfig::default())
+}
+
+pub fn export_project_with_config(
+    project: &Project,
+    output: impl AsRef<Path>,
+    config: &ExportConfig,
 ) -> Result<ExportReport, ExportError> {
     project.validate()?;
     let output = output.as_ref().to_path_buf();
@@ -50,7 +81,7 @@ pub fn export_project(
     fs::create_dir_all(&work)?;
     let work = fs::canonicalize(&work)?;
 
-    let result = export_inner(project, &clips, &work, &output);
+    let result = export_inner(project, &clips, &work, &output, config);
     let _ = fs::remove_dir_all(&work);
     result
 }
@@ -60,6 +91,7 @@ fn export_inner(
     clips: &[Clip],
     work: &Path,
     output: &Path,
+    config: &ExportConfig,
 ) -> Result<ExportReport, ExportError> {
     let mut segment_paths = Vec::new();
     let mut rendered_clips = 0usize;
@@ -70,12 +102,12 @@ fn export_inner(
         if clip.timeline_start > cursor + 0.000_001 {
             let gap_duration = clip.timeline_start - cursor;
             let gap_path = work.join(format!("gap-{gap_segments:04}.ts"));
-            render_gap(project, gap_duration, &gap_path)?;
+            render_gap(project, gap_duration, &gap_path, config)?;
             segment_paths.push(gap_path);
             gap_segments += 1;
         }
         let segment_path = work.join(format!("clip-{rendered_clips:04}.ts"));
-        render_clip(project, clip, &segment_path)?;
+        render_clip(project, clip, &segment_path, config)?;
         segment_paths.push(segment_path);
         rendered_clips += 1;
         cursor = cursor.max(clip.end());
@@ -113,13 +145,17 @@ fn export_inner(
             "-i".into(),
             concat_path.to_string_lossy().into_owned(),
             "-c:v".into(),
-            "libx264".into(),
+            config.video_codec.clone(),
             "-preset".into(),
-            "veryfast".into(),
+            config.preset.clone(),
+            "-crf".into(),
+            config.crf.to_string(),
             "-pix_fmt".into(),
-            "yuv420p".into(),
+            config.pixel_format.clone(),
             "-c:a".into(),
-            "aac".into(),
+            config.audio_codec.clone(),
+            "-b:a".into(),
+            config.audio_bitrate.clone(),
             "-movflags".into(),
             "+faststart".into(),
             base_output.to_string_lossy().into_owned(),
@@ -134,6 +170,7 @@ fn export_inner(
             &overlay_clips,
             &text_clips,
             &audio_clips,
+            config,
         )?;
     }
 
@@ -222,6 +259,7 @@ fn apply_composite_pass(
     clips: &[Clip],
     text_clips: &[Clip],
     audio_clips: &[Clip],
+    config: &ExportConfig,
 ) -> Result<(), ExportError> {
     let mut args = vec![
         "-hide_banner".into(),
@@ -346,9 +384,14 @@ fn apply_composite_pass(
         "[aout]".to_string()
     };
     let filter_complex = if parts.is_empty() {
-        "[0:v]format=yuv420p[vfinal]".to_string()
+        format!("[0:v]format={}[vfinal]", config.pixel_format)
     } else {
-        format!("{};[{}]format=yuv420p[vfinal]", parts.join(";"), current)
+        format!(
+            "{};[{}]format={}[vfinal]",
+            parts.join(";"),
+            current,
+            config.pixel_format
+        )
     };
     args.extend([
         "-filter_complex".into(),
@@ -358,14 +401,16 @@ fn apply_composite_pass(
         "-map".into(),
         audio_map,
         "-c:v".into(),
-        "libx264".into(),
+        config.video_codec.clone(),
         "-preset".into(),
-        "veryfast".into(),
+        config.preset.clone(),
+        "-crf".into(),
+        config.crf.to_string(),
         "-c:a".into(),
         if audible_inputs.is_empty() {
             "copy".into()
         } else {
-            "aac".into()
+            config.audio_codec.clone()
         },
         "-movflags".into(),
         "+faststart".into(),
@@ -374,7 +419,12 @@ fn apply_composite_pass(
     run_ffmpeg(&args, "video/text compositing")
 }
 
-fn render_clip(project: &Project, clip: &Clip, output: &Path) -> Result<(), ExportError> {
+fn render_clip(
+    project: &Project,
+    clip: &Clip,
+    output: &Path,
+    config: &ExportConfig,
+) -> Result<(), ExportError> {
     let source_duration = clip.source_duration();
     let mut args = vec![
         "-hide_banner".into(),
@@ -398,7 +448,7 @@ fn render_clip(project: &Project, clip: &Clip, output: &Path) -> Result<(), Expo
         ]);
     }
 
-    let video_filter = video_filter_chain(project, clip);
+    let video_filter = video_filter_chain(project, clip, config);
     let audio_filter = audio_filter_chain(clip);
     args.extend(["-vf".into(), video_filter]);
     if has_audio {
@@ -414,13 +464,17 @@ fn render_clip(project: &Project, clip: &Clip, output: &Path) -> Result<(), Expo
             "1:a:0".into()
         },
         "-c:v".into(),
-        "libx264".into(),
+        config.video_codec.clone(),
         "-preset".into(),
-        "veryfast".into(),
+        config.preset.clone(),
+        "-crf".into(),
+        config.crf.to_string(),
         "-pix_fmt".into(),
-        "yuv420p".into(),
+        config.pixel_format.clone(),
         "-c:a".into(),
-        "aac".into(),
+        config.audio_codec.clone(),
+        "-b:a".into(),
+        config.audio_bitrate.clone(),
         "-ar".into(),
         "48000".into(),
         "-ac".into(),
@@ -433,7 +487,12 @@ fn render_clip(project: &Project, clip: &Clip, output: &Path) -> Result<(), Expo
     run_ffmpeg(&args, &format!("clip {}", clip.id))
 }
 
-fn render_gap(project: &Project, duration: f64, output: &Path) -> Result<(), ExportError> {
+fn render_gap(
+    project: &Project,
+    duration: f64,
+    output: &Path,
+    config: &ExportConfig,
+) -> Result<(), ExportError> {
     let video = format!(
         "color=c={}:s={}x{}:r={}:d={}",
         project.canvas.background,
@@ -463,13 +522,17 @@ fn render_gap(project: &Project, duration: f64, output: &Path) -> Result<(), Exp
             "-map".into(),
             "1:a:0".into(),
             "-c:v".into(),
-            "libx264".into(),
+            config.video_codec.clone(),
             "-preset".into(),
-            "veryfast".into(),
+            config.preset.clone(),
+            "-crf".into(),
+            config.crf.to_string(),
             "-pix_fmt".into(),
-            "yuv420p".into(),
+            config.pixel_format.clone(),
             "-c:a".into(),
-            "aac".into(),
+            config.audio_codec.clone(),
+            "-b:a".into(),
+            config.audio_bitrate.clone(),
             "-ar".into(),
             "48000".into(),
             "-ac".into(),
@@ -483,7 +546,7 @@ fn render_gap(project: &Project, duration: f64, output: &Path) -> Result<(), Exp
     )
 }
 
-fn video_filter_chain(project: &Project, clip: &Clip) -> String {
+fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> String {
     let mut filters = vec![
         format!(
             "scale={}x{}:force_original_aspect_ratio=decrease",
@@ -538,7 +601,7 @@ fn video_filter_chain(project: &Project, clip: &Clip) -> String {
             _ => {}
         }
     }
-    filters.push("format=yuv420p".into());
+    filters.push(format!("format={}", config.pixel_format));
     filters.join(",")
 }
 
