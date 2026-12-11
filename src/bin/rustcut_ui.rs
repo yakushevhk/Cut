@@ -542,6 +542,62 @@ impl RustcutApp {
         self.status = format!("split at {} scene cuts", times.len());
     }
 
+    fn detach_selected_audio(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((_, clip)) = project.find_clip(&selected) else {
+            return;
+        };
+        if clip.asset.media_type != AssetType::Video {
+            self.status = "select a video clip to detach audio".into();
+            return;
+        }
+        let mut commands = Vec::new();
+        let track_id = if let Some(track) = project
+            .tracks
+            .iter()
+            .find(|track| track.kind == TrackKind::Audio && !track.locked)
+        {
+            track.id.clone()
+        } else {
+            let track_id = unique_id("detached-audio-track");
+            commands.push(Command::AddTrack {
+                track: Track {
+                    id: track_id.clone(),
+                    name: "Detached audio".into(),
+                    kind: TrackKind::Audio,
+                    muted: false,
+                    locked: false,
+                    height: 42.0,
+                    clips: Vec::new(),
+                },
+                index: None,
+            });
+            track_id
+        };
+        let mut audio_clip = clip.clone();
+        audio_clip.id = unique_id("detached-audio");
+        audio_clip.name = format!("{} audio", clip.name);
+        audio_clip.transform = Transform::default();
+        audio_clip.crop = Crop::default();
+        audio_clip.mask = None;
+        audio_clip.transition_out = None;
+        commands.push(Command::AddClip {
+            track_id,
+            clip: audio_clip,
+        });
+        commands.push(Command::SetVolume {
+            clip_id: selected,
+            volume: 0.0,
+        });
+        self.execute(Command::Batch { commands });
+        self.status = "audio detached to audio track".into();
+    }
+
     fn freeze_selected_frame(&mut self) {
         let Some(selected) = self.selected_clip.clone() else {
             return;
@@ -2095,6 +2151,9 @@ impl eframe::App for RustcutApp {
                                     }
                                     if ui.small_button("scene split").clicked() {
                                         self.auto_split_selected_at_scenes();
+                                    }
+                                    if ui.small_button("detach audio").clicked() {
+                                        self.detach_selected_audio();
                                     }
                                 });
                             }
