@@ -1,6 +1,7 @@
 #![allow(clippy::collapsible_if)]
 
 use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
+use rustcut::animation::sample_keyframes;
 use rustcut::audio::{audio_cache_path, project_revision, render_audio_mix};
 use rustcut::audio_playback::AudioPlayback;
 use rustcut::commands::{Command, CommandEngine};
@@ -1731,6 +1732,7 @@ impl eframe::App for RustcutApp {
                                 "transform.scale_x",
                                 "transform.scale_y",
                                 "transform.rotation_degrees",
+                                "volume",
                             ];
                             ui.horizontal_wrapped(|ui| {
                                 for property in properties {
@@ -1752,6 +1754,7 @@ impl eframe::App for RustcutApp {
                                         track.points.clear();
                                     }
                                 });
+                                draw_keyframe_curve(ui, track, clip.duration);
                                 for (point_index, point) in track.points.iter_mut().enumerate() {
                                     ui.horizontal(|ui| {
                                         ui.label("t");
@@ -2104,6 +2107,56 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
         "transform.scale_y" => clip.transform.scale_y,
         "transform.rotation_degrees" => clip.transform.rotation_degrees,
         _ => 0.0,
+    }
+}
+
+fn draw_keyframe_curve(ui: &mut egui::Ui, track: &KeyframeTrack, duration: f64) {
+    if track.points.len() < 2 {
+        return;
+    }
+    let desired = Vec2::new(ui.available_width().max(120.0), 52.0);
+    let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 3.0, Color32::from_rgb(24, 27, 34));
+    let min_value = track
+        .points
+        .iter()
+        .map(|point| point.value)
+        .fold(f64::INFINITY, f64::min);
+    let max_value = track
+        .points
+        .iter()
+        .map(|point| point.value)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let spread = (max_value - min_value).max(0.000_001);
+    let time_max = duration.max(
+        track
+            .points
+            .iter()
+            .map(|point| point.time)
+            .fold(0.0, f64::max),
+    );
+    let position = |time: f64, value: f64| {
+        Pos2::new(
+            rect.left() + (time / time_max.max(0.000_001)) as f32 * rect.width(),
+            rect.bottom() - ((value - min_value) / spread) as f32 * (rect.height() - 8.0) - 4.0,
+        )
+    };
+    let mut samples = Vec::new();
+    for index in 0..=80 {
+        let time = time_max * index as f64 / 80.0;
+        if let Some(value) = sample_keyframes(&track.points, time) {
+            samples.push(position(time, value));
+        }
+    }
+    if samples.len() > 1 {
+        painter.add(egui::Shape::line(
+            samples,
+            Stroke::new(1.5_f32, Color32::from_rgb(100, 210, 255)),
+        ));
+    }
+    for point in &track.points {
+        painter.circle_filled(position(point.time, point.value), 3.0, Color32::WHITE);
     }
 }
 
