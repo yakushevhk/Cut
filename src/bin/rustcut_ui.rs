@@ -3594,6 +3594,35 @@ impl eframe::App for RustcutApp {
                                             }
                                         }
                                     }
+                                    EffectKind::ColorBalance => {
+                                        let mut tone = effect_string(effect, "tone", "midtones");
+                                        egui::ComboBox::from_label("tone range")
+                                            .selected_text(&tone)
+                                            .show_ui(ui, |ui| {
+                                                for value in ["shadows", "midtones", "highlights"] {
+                                                    ui.selectable_value(&mut tone, value.into(), value);
+                                                }
+                                            });
+                                        if tone != effect_string(effect, "tone", "midtones") {
+                                            effect.params["tone"] = json!(tone);
+                                        }
+                                        for (key, label) in [
+                                            ("red", "red/cyan"),
+                                            ("green", "green/magenta"),
+                                            ("blue", "blue/yellow"),
+                                        ] {
+                                            let mut value = effect_amount(effect, key, 0.0);
+                                            if ui
+                                                .add(
+                                                    egui::Slider::new(&mut value, -1.0..=1.0)
+                                                        .text(label),
+                                                )
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
                                     EffectKind::Curves => {
                                         for (key, label) in [
                                             ("shadows", "shadows"),
@@ -3739,6 +3768,7 @@ impl eframe::App for RustcutApp {
                                     ("+denoise", EffectKind::NoiseReduction),
                                     ("+video denoise", EffectKind::VideoDenoise),
                                     ("+curves", EffectKind::Curves),
+                                    ("+color balance", EffectKind::ColorBalance),
                                     ("+chroma", EffectKind::ChromaKey),
                                     ("+fade in", EffectKind::FadeIn),
                                     ("+fade out", EffectKind::FadeOut),
@@ -4912,6 +4942,7 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::NoiseReduction => "noise reduction",
         EffectKind::VideoDenoise => "video denoise",
         EffectKind::Curves => "curves",
+        EffectKind::ColorBalance => "color balance",
         EffectKind::FadeIn => "fade in",
         EffectKind::FadeOut => "fade out",
         EffectKind::ChromaKey => "chroma key",
@@ -4945,6 +4976,9 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::NoiseReduction => json!({"amount": 12.0}),
         EffectKind::VideoDenoise => json!({"strength": 4.0}),
         EffectKind::Curves => json!({"shadows": 0.0, "midtones": 0.0, "highlights": 0.0}),
+        EffectKind::ColorBalance => {
+            json!({"tone": "midtones", "red": 0.0, "green": 0.0, "blue": 0.0})
+        }
         EffectKind::ChromaKey => json!({"color": "green", "similarity": 0.3, "blend": 0.1}),
         _ => json!({}),
     };

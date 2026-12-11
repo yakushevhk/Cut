@@ -2660,6 +2660,29 @@ fn adjustment_effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
                     format_number(highlight_y)
                 ));
             }
+            EffectKind::ColorBalance => {
+                let red = number_param(&effect.params, "red", 0.0).clamp(-1.0, 1.0);
+                let green = number_param(&effect.params, "green", 0.0).clamp(-1.0, 1.0);
+                let blue = number_param(&effect.params, "blue", 0.0).clamp(-1.0, 1.0);
+                let tone = effect
+                    .params
+                    .get("tone")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("midtones");
+                let (prefix, channel) = match tone {
+                    "shadows" => ("s", "s"),
+                    "highlights" => ("h", "h"),
+                    _ => ("m", "m"),
+                };
+                filters.push(format!(
+                    "colorbalance=r{prefix}={}:g{channel}={}:b{channel}={}",
+                    format_number(red),
+                    format_number(green),
+                    format_number(blue),
+                    prefix = prefix,
+                    channel = channel
+                ));
+            }
             EffectKind::Blur => {
                 let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
                 filters.push(format!("gblur=sigma={}", format_number(sigma)));
@@ -2801,6 +2824,29 @@ fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
                     format_number(shadow_y),
                     format_number(mid_y),
                     format_number(highlight_y)
+                ));
+            }
+            EffectKind::ColorBalance => {
+                let red = number_param(&effect.params, "red", 0.0).clamp(-1.0, 1.0);
+                let green = number_param(&effect.params, "green", 0.0).clamp(-1.0, 1.0);
+                let blue = number_param(&effect.params, "blue", 0.0).clamp(-1.0, 1.0);
+                let tone = effect
+                    .params
+                    .get("tone")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("midtones");
+                let (prefix, channel) = match tone {
+                    "shadows" => ("s", "s"),
+                    "highlights" => ("h", "h"),
+                    _ => ("m", "m"),
+                };
+                filters.push(format!(
+                    "colorbalance=r{prefix}={}:g{channel}={}:b{channel}={}",
+                    format_number(red),
+                    format_number(green),
+                    format_number(blue),
+                    prefix = prefix,
+                    channel = channel
                 ));
             }
             EffectKind::Blur => {
