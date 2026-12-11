@@ -1,4 +1,4 @@
-use rustcut::audio::render_audio_mix;
+use rustcut::audio::{export_audio_mix, render_audio_mix};
 use rustcut::commands::{Command as EditCommand, CommandEngine};
 use rustcut::media::{extract_waveform, probe_media};
 use rustcut::model::{
@@ -54,6 +54,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let project = Project::load_json(project_path)?;
             let output = render_audio_mix(&project, cache_dir)?;
             println!("audio mix: {}", output.display());
+        }
+        Some("audio-export") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)")?;
+            let output = args
+                .next()
+                .ok_or("usage: rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)")?;
+            let project = Project::load_json(project_path)?;
+            let output = export_audio_mix(&project, &output, "aac", "160k")?;
+            println!("audio exported: {}", output.display());
         }
         Some("import") => {
             let media_path = args
