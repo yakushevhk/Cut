@@ -540,6 +540,7 @@ impl RustcutApp {
                     locked: false,
                     volume: 1.0,
                     volume_keyframes: Vec::new(),
+                    ducking: 0.0,
                     height: 42.0,
                     clips: Vec::new(),
                 });
@@ -935,6 +936,7 @@ impl RustcutApp {
                     locked: false,
                     volume: 1.0,
                     volume_keyframes: Vec::new(),
+                    ducking: 0.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1167,6 +1169,7 @@ impl RustcutApp {
                 locked: false,
                 volume: 1.0,
                 volume_keyframes: Vec::new(),
+                ducking: 0.0,
                 height: 42.0,
                 clips: Vec::new(),
             },
@@ -1251,6 +1254,7 @@ impl RustcutApp {
                     locked: false,
                     volume: 1.0,
                     volume_keyframes: Vec::new(),
+                    ducking: 0.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1325,6 +1329,7 @@ impl RustcutApp {
                     locked: false,
                     volume: 1.0,
                     volume_keyframes: Vec::new(),
+                    ducking: 0.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1430,6 +1435,7 @@ impl RustcutApp {
                     locked: false,
                     volume: 1.0,
                     volume_keyframes: Vec::new(),
+                    ducking: 0.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1507,6 +1513,7 @@ impl RustcutApp {
                     locked: false,
                     volume: 1.0,
                     volume_keyframes: Vec::new(),
+                    ducking: 0.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1579,6 +1586,7 @@ impl RustcutApp {
                     locked: false,
                     volume: 1.0,
                     volume_keyframes: Vec::new(),
+                    ducking: 0.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1760,6 +1768,7 @@ impl RustcutApp {
                     locked: false,
                     volume: 1.0,
                     volume_keyframes: Vec::new(),
+                    ducking: 0.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -4232,6 +4241,19 @@ impl eframe::App for RustcutApp {
                                                 self.execute(Command::SetTrackVolume {
                                                     track_id: track.id.clone(),
                                                     volume,
+                                                });
+                                            }
+                                            let mut ducking = track.ducking;
+                                            if ui
+                                                .add(
+                                                    egui::Slider::new(&mut ducking, 0.0..=1.0)
+                                                        .text("ducking"),
+                                                )
+                                                .changed()
+                                            {
+                                                self.execute(Command::SetTrackDucking {
+                                                    track_id: track.id.clone(),
+                                                    amount: ducking,
                                                 });
                                             }
                                             let mut automation = track.volume_keyframes.clone();

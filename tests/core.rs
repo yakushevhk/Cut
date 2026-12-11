@@ -48,6 +48,7 @@ fn project() -> Project {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![clip("a", 0.0, 2.0), clip("b", 3.0, 2.0)],
     });
@@ -189,6 +190,7 @@ fn can_add_track_transactionally() {
                 locked: false,
                 volume: 1.0,
                 volume_keyframes: Vec::new(),
+                ducking: 0.0,
                 height: 42.0,
                 clips: vec![],
             },
@@ -214,6 +216,7 @@ fn move_track_reorders_z_stack_transactionally() {
                 locked: false,
                 volume: 1.0,
                 volume_keyframes: Vec::new(),
+                ducking: 0.0,
                 height: 42.0,
                 clips: vec![],
             },
@@ -300,6 +303,7 @@ fn persistent_preview_stream_decodes_real_frames() {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![streaming_clip],
     });
@@ -362,6 +366,7 @@ fn persistent_preview_stream_supports_multiple_clips_and_gaps() {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![first, second],
     });
@@ -420,6 +425,7 @@ fn persistent_preview_stream_supports_text_overlays() {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![video],
     });
@@ -436,6 +442,7 @@ fn persistent_preview_stream_supports_text_overlays() {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![text],
     });
@@ -497,6 +504,7 @@ fn persistent_preview_stream_supports_video_overlay_layers() {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![video],
     });
@@ -514,6 +522,7 @@ fn persistent_preview_stream_supports_video_overlay_layers() {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![overlay],
     });
@@ -585,6 +594,7 @@ fn persistent_preview_stream_supports_xfade_transitions() {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![first, second],
     });
@@ -909,6 +919,7 @@ fn persistent_stream_outputs_composited_overlay_frames() {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![primary],
     });
@@ -924,6 +935,7 @@ fn persistent_stream_outputs_composited_overlay_frames() {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![sticker],
     });
@@ -1037,6 +1049,7 @@ fn prores_export_uses_final_codec_after_composite_pass() {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![primary],
     });
@@ -1052,6 +1065,7 @@ fn prores_export_uses_final_codec_after_composite_pass() {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![sticker],
     });

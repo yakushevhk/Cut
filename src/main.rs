@@ -539,6 +539,7 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![clip],
     });
@@ -561,6 +562,7 @@ fn demo_project(output: &Path) -> (Project, PathBuf) {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: Vec::new(),
     };
@@ -644,6 +646,7 @@ fn demo_project(output: &Path) -> (Project, PathBuf) {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![overlay_clip],
     });
@@ -676,6 +679,7 @@ fn demo_project(output: &Path) -> (Project, PathBuf) {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![title],
     });
@@ -701,6 +705,7 @@ fn demo_project(output: &Path) -> (Project, PathBuf) {
         locked: false,
         volume: 1.0,
         volume_keyframes: Vec::new(),
+        ducking: 0.0,
         height: 42.0,
         clips: vec![music],
     });

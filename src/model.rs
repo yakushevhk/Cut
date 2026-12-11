@@ -85,6 +85,8 @@ pub struct Track {
     pub volume: f64,
     #[serde(default)]
     pub volume_keyframes: Vec<KeyframeTrack>,
+    #[serde(default)]
+    pub ducking: f64,
     #[serde(default = "default_track_height")]
     pub height: f64,
     pub clips: Vec<Clip>,

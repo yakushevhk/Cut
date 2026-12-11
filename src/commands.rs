@@ -74,6 +74,10 @@ pub enum Command {
         track_id: String,
         keyframes: Vec<crate::model::KeyframeTrack>,
     },
+    SetTrackDucking {
+        track_id: String,
+        amount: f64,
+    },
     MoveTrack {
         track_id: String,
         new_index: usize,
@@ -435,6 +439,19 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 .find(|track| track.id == *track_id)
                 .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
             track.volume_keyframes = keyframes;
+        }
+        Command::SetTrackDucking { track_id, amount } => {
+            if !amount.is_finite() || !(0.0..=1.0).contains(&amount) {
+                return Err(CommandError::Invalid(
+                    "ducking amount must be between 0 and 1".into(),
+                ));
+            }
+            let track = project
+                .tracks
+                .iter_mut()
+                .find(|track| track.id == *track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            track.ducking = amount;
         }
         Command::SetTrackSolo { track_id, solo } => {
             let track = project

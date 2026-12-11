@@ -129,7 +129,7 @@ pub fn render_audio_mix(
         "anullsrc=r=48000:cl=stereo".into(),
     ];
     let mut audible_inputs = Vec::new();
-    for clip in clips {
+    for (clip, ducking) in clips {
         if !matches!(clip.asset.media_type, AssetType::Audio | AssetType::Video) {
             continue;
         }
@@ -147,7 +147,7 @@ pub fn render_audio_mix(
             "-i".into(),
             clip.asset.path.clone(),
         ]);
-        audible_inputs.push(clip);
+        audible_inputs.push((clip, ducking));
     }
 
     if audible_inputs.is_empty() {
@@ -167,10 +167,10 @@ pub fn render_audio_mix(
     } else {
         let mut parts = Vec::new();
         let mut input_labels = vec!["[0:a]".to_string()];
-        for (index, clip) in audible_inputs.iter().enumerate() {
+        for (index, (clip, ducking)) in audible_inputs.iter().enumerate() {
             let input_index = index + 1;
             let label = format!("a{index}");
-            let mut filters = vec!["aresample=48000".to_string()];
+            let mut filters = vec!["aresample=48000,aformat=channel_layouts=stereo".to_string()];
             if clip.reverse {
                 filters.push("areverse".into());
             }
@@ -222,15 +222,54 @@ pub fn render_audio_mix(
             let delay_ms = (clip.timeline_start * 1000.0).round().max(0.0) as u64;
             filters.push(format!("adelay={delay_ms}|{delay_ms}"));
             parts.push(format!("[{input_index}:a]{}[{label}]", filters.join(",")));
-            input_labels.push(format!("[{label}]"));
+            input_labels.push(format!("{label}|{}", format_number(*ducking)));
         }
         let master = master_volume_filter(project)
             .map(|filter| format!(",{filter}"))
             .unwrap_or_default();
+        let mut final_labels = vec!["[0:a]".to_string()];
+        let mut normal_labels = Vec::new();
+        let mut ducked_labels = Vec::new();
+        let mut ducking_amount = 0.0_f64;
+        for entry in input_labels.iter().skip(1) {
+            let (label, amount) = entry.split_once('|').unwrap();
+            let amount = amount.parse::<f64>().unwrap_or_default();
+            if amount > 0.000_001 {
+                ducked_labels.push(format!("[{label}]"));
+                ducking_amount = ducking_amount.max(amount);
+            } else {
+                normal_labels.push(format!("[{label}]"));
+            }
+        }
+        if !ducked_labels.is_empty() && !normal_labels.is_empty() {
+            parts.push(format!(
+                "{}amix=inputs={}:duration=longest:dropout_transition=0[npre]",
+                normal_labels.concat(),
+                normal_labels.len()
+            ));
+            parts.push(format!(
+                "{}amix=inputs={}:duration=longest:dropout_transition=0[dpre]",
+                ducked_labels.concat(),
+                ducked_labels.len()
+            ));
+            parts.push("[npre]asplit=2[nfinal][duckside]".into());
+            let ratio = 2.0 + ducking_amount * 18.0;
+            let threshold = 0.08 - ducking_amount * 0.055;
+            parts.push(format!(
+                "[dpre][duckside]sidechaincompress=threshold={}:ratio={}:attack=20:release=450:makeup=1[ducked]",
+                format_number(threshold.max(0.005)),
+                format_number(ratio)
+            ));
+            final_labels.push("[nfinal]".into());
+            final_labels.push("[ducked]".into());
+        } else {
+            final_labels.extend(normal_labels);
+            final_labels.extend(ducked_labels);
+        }
         parts.push(format!(
             "{}amix=inputs={}:duration=longest:dropout_transition=0,alimiter=limit=0.95,atrim=0:{},asetpts=PTS-STARTPTS{}[outa]",
-            input_labels.concat(),
-            input_labels.len(),
+            final_labels.concat(),
+            final_labels.len(),
             format_time(duration),
             master
         ));
@@ -263,7 +302,7 @@ pub fn render_audio_mix(
     Ok(output)
 }
 
-fn audible_clips(project: &Project) -> Vec<Clip> {
+fn audible_clips(project: &Project) -> Vec<(Clip, f64)> {
     let mut clips = Vec::new();
     let solo_active = project.tracks.iter().any(|track| track.solo);
     for track in &project.tracks {
@@ -274,6 +313,7 @@ fn audible_clips(project: &Project) -> Vec<Clip> {
             continue;
         }
         clips.extend(track.ordered_clips().into_iter().map(|clip| {
+            let ducking = track.ducking.clamp(0.0, 1.0);
             let mut clip = clip.clone();
             if let Some(automation) = track.volume_keyframes.iter().find(|keyframes| {
                 keyframes.property == "track.volume" && !keyframes.points.is_empty()
@@ -283,12 +323,12 @@ fn audible_clips(project: &Project) -> Vec<Clip> {
             } else {
                 clip.volume *= track.volume * project.master_volume;
             }
-            clip
+            (clip, ducking)
         }));
     }
     clips.sort_by(|a, b| {
-        a.timeline_start
-            .partial_cmp(&b.timeline_start)
+        a.0.timeline_start
+            .partial_cmp(&b.0.timeline_start)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     clips
