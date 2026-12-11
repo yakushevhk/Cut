@@ -160,6 +160,7 @@ fn demo_project(output: &Path) -> (Project, PathBuf) {
     overlay_clip.transform.y = -210.0;
     overlay_clip.transform.scale_x = 0.28;
     overlay_clip.transform.scale_y = 0.28;
+    overlay_clip.transform.rotation_degrees = -8.0;
     overlay_clip.opacity = 0.92;
     project.tracks.push(Track {
         id: "video-overlay".into(),

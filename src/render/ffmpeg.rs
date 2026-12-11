@@ -321,8 +321,17 @@ fn apply_composite_pass(
         let opacity = clip.opacity.clamp(0.0, 1.0);
         let start = clip.timeline_start;
         let end = clip.end();
+        let rotation = if clip.transform.rotation_degrees.abs() > 0.000_001 {
+            format!(
+                "rotate={}:c=none,",
+                format_number(clip.transform.rotation_degrees.to_radians())
+            )
+        } else {
+            String::new()
+        };
         parts.push(format!(
-            "[{input_index}:v]scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS+{}/TB,format=rgba,colorchannelmixer=aa={}[{}]",
+            "[{input_index}:v]{}scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS+{}/TB,format=rgba,colorchannelmixer=aa={}[{}]",
+            rotation,
             format_number(scale_x),
             format_number(scale_y),
             format_number(project.frame_rate),
