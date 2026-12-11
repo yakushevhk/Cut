@@ -6752,6 +6752,17 @@ fn track_center_motion(
         return Err("center template has too little texture".into());
     }
 
+    let template_sample_mean = {
+        let mut sum = 0.0;
+        let mut count = 0usize;
+        for ty in (0..template_size).step_by(2) {
+            for tx in (0..template_size).step_by(2) {
+                sum += frames[(start_y + ty) * width + start_x + tx] as f64;
+                count += 1;
+            }
+        }
+        sum / count.max(1) as f64
+    };
     let radius = 12isize;
     let mut smooth_x = center_x;
     let mut smooth_y = center_y;
@@ -6766,7 +6777,7 @@ fn track_center_motion(
             let guess_y = smooth_y.round() as isize;
             let mut best_x = guess_x;
             let mut best_y = guess_y;
-            let mut best_error = usize::MAX;
+            let mut best_error = f64::MAX;
             for candidate_y in (guess_y - radius)..=(guess_y + radius) {
                 for candidate_x in (guess_x - radius)..=(guess_x + radius) {
                     let origin_x = candidate_x - template_size as isize / 2;
@@ -6778,16 +6789,30 @@ fn track_center_motion(
                     {
                         continue;
                     }
-                    let mut error = 0usize;
+                    let mut candidate_sum = 0.0;
+                    let mut sample_count = 0usize;
                     for ty in (0..template_size).step_by(2) {
                         for tx in (0..template_size).step_by(2) {
-                            let template_value =
-                                frames[(start_y + ty) * width + start_x + tx] as usize;
+                            candidate_sum += frames[frame_offset
+                                + (origin_y as usize + ty) * width
+                                + origin_x as usize
+                                + tx] as f64;
+                            sample_count += 1;
+                        }
+                    }
+                    let candidate_mean = candidate_sum / sample_count.max(1) as f64;
+                    let mut error = 0.0;
+                    for ty in (0..template_size).step_by(2) {
+                        for tx in (0..template_size).step_by(2) {
+                            let template_value = frames[(start_y + ty) * width + start_x + tx]
+                                as f64
+                                - template_sample_mean;
                             let candidate_value = frames[frame_offset
                                 + (origin_y as usize + ty) * width
                                 + origin_x as usize
-                                + tx] as usize;
-                            error += template_value.abs_diff(candidate_value);
+                                + tx] as f64
+                                - candidate_mean;
+                            error += (template_value - candidate_value).abs();
                         }
                     }
                     if error < best_error {
