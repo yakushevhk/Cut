@@ -1333,6 +1333,17 @@ impl eframe::App for RustcutApp {
                                     |next| (clip.end() - next.timeline_start).abs() <= 0.000_001,
                                 );
                             if let Some(next) = adjacent_next {
+                                ui.horizontal(|ui| {
+                                    ui.label("roll");
+                                    for (label, direction) in [("-1f", -1.0), ("+1f", 1.0)] {
+                                        if ui.small_button(label).clicked() {
+                                            self.execute(Command::RollEdit {
+                                                clip_id: selected.clone(),
+                                                delta: direction / project.frame_rate.max(1.0),
+                                            });
+                                        }
+                                    }
+                                });
                                 let mut transition = clip.transition_out.clone();
                                 let original_transition = transition.clone();
                                 ui.horizontal_wrapped(|ui| {

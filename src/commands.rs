@@ -61,6 +61,10 @@ pub enum Command {
         clip_id: String,
         source_delta: f64,
     },
+    RollEdit {
+        clip_id: String,
+        delta: f64,
+    },
     MoveClip {
         clip_id: String,
         target_track_id: String,
@@ -356,6 +360,58 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             mutate_clip(project, &clip_id, |clip| {
                 clip.source_in = (clip.source_in + source_delta).max(0.0);
             })?;
+        }
+        Command::RollEdit { clip_id, delta } => {
+            if !delta.is_finite() {
+                return Err(CommandError::Invalid("roll delta must be finite".into()));
+            }
+            let mut found = None;
+            'tracks: for track in &project.tracks {
+                let ordered = track.ordered_clips();
+                for index in 0..ordered.len().saturating_sub(1) {
+                    if ordered[index].id == clip_id {
+                        let left = ordered[index];
+                        let right = ordered[index + 1];
+                        if (left.end() - right.timeline_start).abs() > 0.000_001 {
+                            return Err(CommandError::Invalid(
+                                "roll edit requires adjacent clips".into(),
+                            ));
+                        }
+                        found = Some((track.id.clone(), right.id.clone(), left.end()));
+                        break 'tracks;
+                    }
+                }
+            }
+            let Some((track_id, right_id, boundary)) = found else {
+                return Err(CommandError::ClipNotFound(clip_id));
+            };
+            let new_boundary = boundary + delta;
+            let track = project
+                .track_mut(&track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            ensure_unlocked(track.id.clone(), track.locked)?;
+            let left_index = track
+                .clips
+                .iter()
+                .position(|clip| clip.id == clip_id)
+                .ok_or_else(|| CommandError::ClipNotFound(clip_id.clone()))?;
+            let right_index = track
+                .clips
+                .iter()
+                .position(|clip| clip.id == right_id)
+                .ok_or_else(|| CommandError::ClipNotFound(right_id.clone()))?;
+            let left_duration = new_boundary - track.clips[left_index].timeline_start;
+            let right_duration = track.clips[right_index].end() - new_boundary;
+            if left_duration <= 0.000_001 || right_duration <= 0.000_001 {
+                return Err(CommandError::Invalid(
+                    "roll edit would collapse a clip".into(),
+                ));
+            }
+            track.clips[left_index].duration = left_duration;
+            let right = &mut track.clips[right_index];
+            right.source_in += delta * right.speed;
+            right.timeline_start = new_boundary;
+            right.duration = right_duration;
         }
         Command::MoveClip {
             clip_id,

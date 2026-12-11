@@ -563,6 +563,37 @@ fn persistent_preview_stream_supports_xfade_transitions() {
 }
 
 #[test]
+fn roll_edit_moves_shared_boundary_without_changing_span() {
+    let mut project = project();
+    project.tracks[0].clips[1].timeline_start = 2.0;
+    project.tracks[0].clips[1].source_in = 3.0;
+    let mut engine = CommandEngine::new(project);
+    engine
+        .execute(Command::RollEdit {
+            clip_id: "a".into(),
+            delta: 0.5,
+        })
+        .unwrap();
+    let track = &engine.project().tracks[0];
+    let left = track.clips.iter().find(|clip| clip.id == "a").unwrap();
+    let right = track.clips.iter().find(|clip| clip.id == "b").unwrap();
+    assert_eq!(left.end(), 2.5);
+    assert_eq!(right.timeline_start, 2.5);
+    assert_eq!(right.source_in, 3.5);
+    assert_eq!(right.end(), 4.0);
+    assert!(engine.undo());
+    assert_eq!(
+        engine.project().tracks[0]
+            .clips
+            .iter()
+            .find(|clip| clip.id == "b")
+            .unwrap()
+            .timeline_start,
+        2.0
+    );
+}
+
+#[test]
 fn markers_are_transactional_and_serialized() {
     let mut engine = CommandEngine::new(project());
     engine
