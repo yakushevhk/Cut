@@ -812,6 +812,8 @@ fn render_primary_filter(
                 "[{audio_label}][sa{index}]acrossfade=d={}:c1=tri:c2=tri[{output_audio}]",
                 format_number(duration),
             ));
+            // Transition overlap consumes media handles outside the nominal clip range,
+            // so the timeline position of the next cut does not move.
             current_timeline_duration += segments[index].timeline_duration;
         } else {
             filters.push(format!(

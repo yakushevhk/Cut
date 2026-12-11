@@ -619,6 +619,91 @@ fn persistent_preview_stream_supports_xfade_transitions() {
 }
 
 #[test]
+fn chained_transitions_preserve_timeline_duration() {
+    let media = std::env::temp_dir().join(format!(
+        "rustcut-transition-chain-{}.mp4",
+        std::process::id()
+    ));
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=3:size=320x180:rate=30",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("transition-chain-project", "chain", 320, 180, 30.0);
+    let mut clips = Vec::new();
+    for index in 0..3 {
+        let mut item = clip(&format!("chain-{index}"), index as f64 * 0.6, 0.6);
+        item.asset.path = media.to_string_lossy().into_owned();
+        item.source_in = index as f64 * 0.6;
+        if index < 2 {
+            item.transition_out = Some(Transition {
+                id: format!("chain-transition-{index}"),
+                kind: TransitionKind::Dissolve,
+                duration: 0.2,
+            });
+        }
+        clips.push(item);
+    }
+    project.tracks.push(Track {
+        id: "video-chain".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips,
+    });
+    project.validate().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "rustcut-transition-chain-output-{}.mp4",
+        std::process::id()
+    ));
+    rustcut::render::export_project(&project, &output).unwrap();
+    let probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=duration",
+            "-of",
+            "csv=p=0",
+            output.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let duration = String::from_utf8_lossy(&probe.stdout)
+        .trim()
+        .parse::<f64>()
+        .unwrap();
+    assert!(
+        (duration - 1.8).abs() < 0.08,
+        "chained transition duration {duration} should stay near 1.8"
+    );
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn roll_edit_moves_shared_boundary_without_changing_span() {
     let mut project = project();
     project.tracks[0].clips[1].timeline_start = 2.0;
