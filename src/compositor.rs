@@ -98,9 +98,12 @@ pub fn composite(
         let scaled_height = (layer.frame.height as f64 * layer.transform.scale_y)
             .round()
             .max(1.0) as i64;
-        let origin_x = (canvas_width as f64 / 2.0 - scaled_width as f64 / 2.0 + layer.transform.x)
+        let origin_x = (canvas_width as f64 / 2.0 - scaled_width as f64 * layer.transform.anchor_x
+            + layer.transform.x)
             .round() as i64;
-        let origin_y = (canvas_height as f64 / 2.0 - scaled_height as f64 / 2.0 + layer.transform.y)
+        let origin_y = (canvas_height as f64 / 2.0
+            - scaled_height as f64 * layer.transform.anchor_y
+            + layer.transform.y)
             .round() as i64;
         for dy in 0..scaled_height {
             let y = origin_y + dy;

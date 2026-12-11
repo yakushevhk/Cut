@@ -1483,10 +1483,16 @@ fn append_visual_composite_filters(
             opacity_expression,
             overlay_label
         ));
-            let x_expression =
-                keyframed_time_expression(clip, "transform.x", clip.transform.x, start);
-            let y_expression =
-                keyframed_time_expression(clip, "transform.y", clip.transform.y, start);
+            let x_expression = format!(
+                "{}+(0.5-{})*w",
+                keyframed_time_expression(clip, "transform.x", clip.transform.x, start),
+                format_number(clip.transform.anchor_x)
+            );
+            let y_expression = format!(
+                "{}+(0.5-{})*h",
+                keyframed_time_expression(clip, "transform.y", clip.transform.y, start),
+                format_number(clip.transform.anchor_y)
+            );
             if clip.blend_mode == BlendMode::Normal {
                 parts.push(format!(
                     "[{}][{}]overlay=x='(W-w)/2+{}':y='(H-h)/2+{}':enable='between(t,{},{})'[{}]",
