@@ -1447,6 +1447,17 @@ impl eframe::App for RustcutApp {
                                 ui.label("requires an adjacent following clip");
                             }
 
+                            ui.horizontal(|ui| {
+                                ui.label("slip");
+                                for (label, direction) in [("-1f", -1.0), ("+1f", 1.0)] {
+                                    if ui.small_button(label).clicked() {
+                                        self.execute(Command::SlipClip {
+                                            clip_id: selected.clone(),
+                                            source_delta: direction / project.frame_rate.max(1.0),
+                                        });
+                                    }
+                                }
+                            });
                             let mut opacity = clip.opacity;
                             if ui
                                 .add(egui::Slider::new(&mut opacity, 0.0..=1.0).text("opacity"))
