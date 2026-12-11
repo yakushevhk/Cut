@@ -1,5 +1,6 @@
 use crate::animation::{
     animated_property, clip_volume_expression, ffmpeg_keyframed_expression, master_volume_filter,
+    sample_keyframes,
 };
 use crate::model::{
     BlendMode, Clip, EffectKind, MaskKind, Project, Transition, TransitionKind, ValidationError,
@@ -2032,6 +2033,145 @@ fn apply_composite_pass(
     run_ffmpeg(&args, "video/text compositing")
 }
 
+fn speed_ramp_track(clip: &Clip) -> Option<crate::model::KeyframeTrack> {
+    clip.keyframes
+        .iter()
+        .find(|track| track.property == "speed" && track.points.len() > 1)
+        .cloned()
+}
+
+fn render_speed_ramp_intermediate(
+    clip: &Clip,
+    output: &Path,
+    frame_rate: f64,
+) -> Result<Option<Clip>, ExportError> {
+    let Some(track) = speed_ramp_track(clip) else {
+        return Ok(None);
+    };
+    if clip.reverse || !matches!(clip.asset.media_type, crate::model::AssetType::Video) {
+        return Ok(None);
+    }
+    let duration = clip.duration.max(0.01);
+    let frame_duration = 1.0 / frame_rate.max(1.0);
+    let chunk_duration = (duration / 64.0).max(frame_duration).min(0.25);
+    let chunk_count = ((duration / chunk_duration).ceil() as usize).clamp(1, 96);
+    let has_audio = probe_has_audio(&clip.asset.path)?;
+    let mut args = vec!["-hide_banner".into(), "-y".into()];
+    let mut source_cursor = clip.source_in;
+    let mut chunks = Vec::new();
+    for index in 0..chunk_count {
+        let output_start = duration * index as f64 / chunk_count as f64;
+        let output_end = duration * (index + 1) as f64 / chunk_count as f64;
+        let output_duration = (output_end - output_start).max(frame_duration * 0.5);
+        let center = (output_start + output_end) / 2.0;
+        let speed = sample_keyframes(&track.points, center)
+            .unwrap_or(clip.speed)
+            .clamp(0.1, 10.0);
+        let source_duration = (output_duration * speed).max(0.01);
+        args.extend([
+            "-ss".into(),
+            format_time(source_cursor),
+            "-t".into(),
+            format_time(source_duration),
+            "-i".into(),
+            clip.asset.path.clone(),
+        ]);
+        chunks.push((index, speed, output_duration));
+        source_cursor += source_duration;
+    }
+    if !has_audio {
+        args.extend([
+            "-f".into(),
+            "lavfi".into(),
+            "-t".into(),
+            format_time(duration),
+            "-i".into(),
+            "anullsrc=channel_layout=stereo:sample_rate=48000".into(),
+        ]);
+    }
+
+    let mut parts = Vec::new();
+    let mut concat_inputs = Vec::new();
+    for (index, speed, _) in &chunks {
+        let video_label = format!("srv{index}");
+        let audio_label = format!("sra{index}");
+        parts.push(format!(
+            "[{index}:v]setpts=PTS-STARTPTS,setpts=PTS/{speed},fps={fps}[{video_label}]",
+            speed = format_number(*speed),
+            fps = format_number(frame_rate)
+        ));
+        if has_audio {
+            let mut remaining = *speed;
+            let mut tempo = Vec::new();
+            while remaining > 2.0 {
+                tempo.push("atempo=2.0".to_string());
+                remaining /= 2.0;
+            }
+            while remaining < 0.5 {
+                tempo.push("atempo=0.5".to_string());
+                remaining /= 0.5;
+            }
+            tempo.push(format!("atempo={}", format_number(remaining)));
+            parts.push(format!(
+                "[{index}:a]aresample=48000,{}[{audio_label}]",
+                tempo.join(",")
+            ));
+        }
+        concat_inputs.push(format!("[{video_label}]"));
+        if has_audio {
+            concat_inputs.push(format!("[{audio_label}]"));
+        }
+    }
+    if has_audio {
+        parts.push(format!(
+            "{}concat=n={}:v=1:a=1[srvout][sraout]",
+            concat_inputs.join(""),
+            chunks.len()
+        ));
+    } else {
+        parts.push(format!(
+            "{}concat=n={}:v=1:a=0[srvout]",
+            concat_inputs.join(""),
+            chunks.len()
+        ));
+    }
+    args.extend(["-filter_complex".into(), parts.join(";")]);
+    args.extend(["-map".into(), "[srvout]".into()]);
+    if has_audio {
+        args.extend(["-map".into(), "[sraout]".into()]);
+    } else {
+        args.extend(["-map".into(), format!("{}:a", chunks.len())]);
+    }
+    args.extend([
+        "-c:v".into(),
+        "libx264".into(),
+        "-preset".into(),
+        "ultrafast".into(),
+        "-crf".into(),
+        "16".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-b:a".into(),
+        "192k".into(),
+        "-movflags".into(),
+        "+faststart".into(),
+        output.to_string_lossy().into_owned(),
+    ]);
+    run_ffmpeg(&args, "speed ramp preprocessing")?;
+
+    let mut ramped = clip.clone();
+    ramped.asset.path = output.to_string_lossy().into_owned();
+    ramped.asset.proxy_path = None;
+    ramped.source_in = 0.0;
+    ramped.speed = 1.0;
+    ramped
+        .keyframes
+        .retain(|keyframe_track| keyframe_track.property != "speed");
+    Ok(Some(ramped))
+}
+
 fn render_clip(
     project: &Project,
     clip: &Clip,
@@ -2040,6 +2180,12 @@ fn render_clip(
     pre_extension: f64,
     post_extension: f64,
 ) -> Result<(), ExportError> {
+    let mut ramped_clip = None;
+    if pre_extension.abs() < 0.000_001 && post_extension.abs() < 0.000_001 {
+        let intermediate = output.with_extension("speedramp.mp4");
+        ramped_clip = render_speed_ramp_intermediate(clip, &intermediate, project.frame_rate)?;
+    }
+    let clip = ramped_clip.as_ref().unwrap_or(clip);
     let desired_source_start = clip.source_in - pre_extension * clip.speed;
     let desired_source_end = clip.source_out() + post_extension * clip.speed;
     let media_duration = crate::media::probe_media(&clip.asset.path)
