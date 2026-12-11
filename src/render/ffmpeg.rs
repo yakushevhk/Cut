@@ -228,6 +228,11 @@ fn export_project_with_depth(
         cancelled,
         progress,
     );
+    let result = if result.is_ok() && depth == 0 {
+        embed_marker_chapters(project, &output, config).and(result)
+    } else {
+        result
+    };
     let _ = fs::remove_dir_all(&work);
     result
 }
@@ -458,6 +463,103 @@ fn export_inner(
         gap_segments,
         duration_seconds: report_duration,
     })
+}
+
+fn embed_marker_chapters(
+    project: &Project,
+    output: &Path,
+    config: &ExportConfig,
+) -> Result<(), ExportError> {
+    if project.markers.is_empty() {
+        return Ok(());
+    }
+    let supported = output
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "mp4" | "mov" | "m4v" | "mkv"
+            )
+        });
+    if !supported {
+        return Ok(());
+    }
+    let project_duration = project.duration();
+    let range_start = config.export_start.unwrap_or(0.0).max(0.0);
+    let range_end = config
+        .export_end
+        .unwrap_or(project_duration)
+        .min(project_duration);
+    let mut markers = project
+        .markers
+        .iter()
+        .filter(|marker| marker.time >= range_start && marker.time < range_end)
+        .cloned()
+        .collect::<Vec<_>>();
+    markers.sort_by(|left, right| left.time.total_cmp(&right.time));
+    if markers.is_empty() {
+        return Ok(());
+    }
+    let mut metadata = String::from(";FFMETADATA1\n");
+    let export_duration = (range_end - range_start).max(0.001);
+    for (index, marker) in markers.iter().enumerate() {
+        let start = ((marker.time - range_start).max(0.0) * 1000.0).round() as u64;
+        let end_time = markers
+            .get(index + 1)
+            .map(|next| next.time - range_start)
+            .unwrap_or(export_duration)
+            .min(export_duration);
+        let end = (end_time.max((start as f64 + 1.0) / 1000.0) * 1000.0).round() as u64;
+        let title = marker
+            .name
+            .replace('\\', "\\\\")
+            .replace(';', "\\;")
+            .replace('#', "\\#")
+            .replace('=', "\\=")
+            .replace('\n', " ");
+        metadata.push_str(&format!(
+            "[CHAPTER]\nTIMEBASE=1/1000\nSTART={start}\nEND={end}\ntitle={title}\n"
+        ));
+    }
+    let metadata_path = output.with_extension("chapters.ffmetadata");
+    let extension = output
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("mp4");
+    let stem = output
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("export");
+    let chaptered_path = output.with_file_name(format!("{stem}.chaptered.{extension}"));
+    fs::write(&metadata_path, metadata)?;
+    let args = vec![
+        "-hide_banner".into(),
+        "-y".into(),
+        "-i".into(),
+        output.to_string_lossy().into_owned(),
+        "-i".into(),
+        metadata_path.to_string_lossy().into_owned(),
+        "-map".into(),
+        "0".into(),
+        "-map_metadata".into(),
+        "1".into(),
+        "-map_chapters".into(),
+        "1".into(),
+        "-c".into(),
+        "copy".into(),
+        "-movflags".into(),
+        "+faststart".into(),
+        chaptered_path.to_string_lossy().into_owned(),
+    ];
+    let result = run_ffmpeg(&args, "chapter metadata embedding");
+    let _ = fs::remove_file(&metadata_path);
+    if result.is_ok() && chaptered_path.exists() {
+        fs::rename(&chaptered_path, output)?;
+    } else {
+        let _ = fs::remove_file(&chaptered_path);
+    }
+    result
 }
 
 fn export_range_duration(config: &ExportConfig, duration: f64) -> Option<f64> {
