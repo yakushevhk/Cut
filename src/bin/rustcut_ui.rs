@@ -2854,6 +2854,23 @@ impl eframe::App for RustcutApp {
                             background,
                         });
                     }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("social");
+                        for (label, width, height) in [
+                            ("16:9", 1920, 1080),
+                            ("9:16", 1080, 1920),
+                            ("1:1", 1080, 1080),
+                            ("4:5", 1080, 1350),
+                        ] {
+                            if ui.small_button(label).clicked() {
+                                self.execute(Command::SetCanvas {
+                                    width,
+                                    height,
+                                    background: project.canvas.background.clone(),
+                                });
+                            }
+                        }
+                    });
                     let mut frame_rate = project.frame_rate;
                     if ui
                         .add(egui::DragValue::new(&mut frame_rate).range(1.0..=240.0).speed(0.1))
