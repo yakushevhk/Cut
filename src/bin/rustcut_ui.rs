@@ -2250,6 +2250,34 @@ impl eframe::App for RustcutApp {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.export_audio_bitrate).desired_width(45.0),
                 );
+                egui::ComboBox::from_label("preset")
+                    .selected_text("choose")
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(false, "web balanced").clicked() {
+                            self.export_video_codec = "libx264".into();
+                            self.export_pixel_format = "yuv420p".into();
+                            self.export_preset = "veryfast".into();
+                            self.export_crf = 20;
+                            self.export_audio_codec = "aac".into();
+                            self.export_audio_bitrate = "160k".into();
+                        }
+                        if ui.selectable_label(false, "high quality").clicked() {
+                            self.export_video_codec = "libx264".into();
+                            self.export_pixel_format = "yuv420p".into();
+                            self.export_preset = "slow".into();
+                            self.export_crf = 16;
+                            self.export_audio_codec = "aac".into();
+                            self.export_audio_bitrate = "256k".into();
+                        }
+                        if ui.selectable_label(false, "small file").clicked() {
+                            self.export_video_codec = "libx264".into();
+                            self.export_pixel_format = "yuv420p".into();
+                            self.export_preset = "faster".into();
+                            self.export_crf = 26;
+                            self.export_audio_codec = "aac".into();
+                            self.export_audio_bitrate = "96k".into();
+                        }
+                    });
                 ui.checkbox(&mut self.export_range_enabled, "range");
                 if self.export_range_enabled {
                     ui.add(egui::DragValue::new(&mut self.export_range_start).speed(0.1));
