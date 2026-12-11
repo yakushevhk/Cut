@@ -1006,12 +1006,78 @@ fn draw_timeline(
         );
         painter.rect_filled(lane, 3.0, Color32::from_rgb(32, 35, 42));
         painter.text(
-            Pos2::new(rect.left() + 8.0, top + 14.0),
+            Pos2::new(rect.left() + 8.0, top + 2.0),
             egui::Align2::LEFT_TOP,
             format!("{} [{}]", track.name, track.clips.len()),
             egui::FontId::proportional(13.0),
+            if track.muted {
+                Color32::from_gray(110)
+            } else {
+                Color32::WHITE
+            },
+        );
+        let mute_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 8.0, top + 24.0),
+            Vec2::new(42.0, 14.0),
+        );
+        let lock_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 56.0, top + 24.0),
+            Vec2::new(42.0, 14.0),
+        );
+        let mute_response = ui.interact(
+            mute_rect,
+            ui.id().with(("track-mute", &track.id)),
+            egui::Sense::click(),
+        );
+        let lock_response = ui.interact(
+            lock_rect,
+            ui.id().with(("track-lock", &track.id)),
+            egui::Sense::click(),
+        );
+        painter.rect_filled(
+            mute_rect,
+            2.0,
+            if track.muted {
+                Color32::from_rgb(150, 70, 70)
+            } else {
+                Color32::from_rgb(55, 60, 70)
+            },
+        );
+        painter.rect_filled(
+            lock_rect,
+            2.0,
+            if track.locked {
+                Color32::from_rgb(150, 110, 50)
+            } else {
+                Color32::from_rgb(55, 60, 70)
+            },
+        );
+        painter.text(
+            mute_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            if track.muted { "muted" } else { "mute" },
+            egui::FontId::proportional(10.0),
             Color32::WHITE,
         );
+        painter.text(
+            lock_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            if track.locked { "locked" } else { "lock" },
+            egui::FontId::proportional(10.0),
+            Color32::WHITE,
+        );
+        if mute_response.clicked() {
+            commands.push(Command::SetTrackMuted {
+                track_id: track.id.clone(),
+                muted: !track.muted,
+            });
+        }
+        if lock_response.clicked() {
+            commands.push(Command::SetTrackLocked {
+                track_id: track.id.clone(),
+                locked: !track.locked,
+            });
+        }
         for clip in &track.clips {
             if let Some(command) = draw_clip(
                 &painter,

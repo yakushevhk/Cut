@@ -13,6 +13,14 @@ pub enum Command {
         track: Track,
         index: Option<usize>,
     },
+    SetTrackMuted {
+        track_id: String,
+        muted: bool,
+    },
+    SetTrackLocked {
+        track_id: String,
+        locked: bool,
+    },
     AddClip {
         track_id: String,
         clip: Clip,
@@ -163,6 +171,22 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 .unwrap_or(project.tracks.len())
                 .min(project.tracks.len());
             project.tracks.insert(position, track.clone());
+        }
+        Command::SetTrackMuted { track_id, muted } => {
+            let track = project
+                .tracks
+                .iter_mut()
+                .find(|track| track.id == *track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            track.muted = muted;
+        }
+        Command::SetTrackLocked { track_id, locked } => {
+            let track = project
+                .tracks
+                .iter_mut()
+                .find(|track| track.id == *track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            track.locked = locked;
         }
         Command::AddClip { track_id, clip } => {
             let track = project
