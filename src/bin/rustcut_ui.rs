@@ -59,6 +59,7 @@ struct RustcutApp {
     selected_clips: Vec<String>,
     clipboard: Vec<(Clip, String)>,
     paste_insert_mode: bool,
+    auto_proxy: bool,
     status: String,
     preview_time: f64,
     preview_texture: Option<egui::TextureHandle>,
@@ -115,6 +116,7 @@ impl Default for RustcutApp {
             selected_clips: Vec::new(),
             clipboard: Vec::new(),
             paste_insert_mode: false,
+            auto_proxy: true,
             status: "open a project file or start with out/demo.project.json".into(),
             preview_time: -1.0,
             preview_texture: None,
@@ -1048,6 +1050,13 @@ impl RustcutApp {
             self.status = "media has neither video nor audio".into();
             return;
         };
+        if self.auto_proxy
+            && media_type == AssetType::Video
+            && info.width.is_some_and(|width| width > 640)
+            && !self.proxy_tasks.contains_key(&path)
+        {
+            self.start_proxy_generation(path.clone());
+        }
         let duration = if is_image {
             3.0
         } else {
@@ -1817,6 +1826,7 @@ impl eframe::App for RustcutApp {
                         .hint_text("filter media")
                         .desired_width(145.0),
                 );
+                ui.checkbox(&mut self.auto_proxy, "auto proxy");
                 ui.horizontal(|ui| {
                     if ui.small_button("import captions").clicked() {
                         self.import_captions();
