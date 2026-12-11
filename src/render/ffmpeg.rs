@@ -1106,7 +1106,16 @@ pub fn start_primary_preview_stream(
         &visual_layers,
         first_overlay_input,
     );
-    filters.push(format!("[{visual_output}]format=rgba[pout]"));
+    if (config.preview_scale - 1.0).abs() > 0.000_001 {
+        let scale = config.preview_scale.clamp(0.1, 1.0);
+        filters.push(format!(
+            "[{visual_output}]scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',format=rgba[pout]",
+            format_number(scale),
+            format_number(scale)
+        ));
+    } else {
+        filters.push(format!("[{visual_output}]format=rgba[pout]"));
+    }
     args.extend([
         "-filter_complex".into(),
         filters.join(";"),
@@ -1133,8 +1142,14 @@ pub fn start_primary_preview_stream(
     let child = Arc::new(Mutex::new(child));
     let thread_child = Arc::clone(&child);
     let (sender, receiver) = mpsc::sync_channel(12);
-    let width = project.canvas.width;
-    let height = project.canvas.height;
+    let width = ((project.canvas.width as f64) * config.preview_scale.clamp(0.1, 1.0))
+        .round()
+        .max(2.0) as u32
+        & !1;
+    let height = ((project.canvas.height as f64) * config.preview_scale.clamp(0.1, 1.0))
+        .round()
+        .max(2.0) as u32
+        & !1;
     std::thread::spawn(move || {
         let frame_size = width as usize * height as usize * 4;
         let mut frame_index = 0u64;

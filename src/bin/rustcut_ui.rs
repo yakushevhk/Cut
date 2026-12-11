@@ -4468,7 +4468,11 @@ impl eframe::App for RustcutApp {
                     && self.playback_rate > 0.0
                     && self.preview_stream.is_none()
                 {
-                    match start_primary_preview_stream(&project, self.playhead, &ExportConfig::default())
+                    let stream_config = ExportConfig {
+                        preview_scale: self.preview_scale,
+                        ..ExportConfig::default()
+                    };
+                    match start_primary_preview_stream(&project, self.playhead, &stream_config)
                     {
                         Ok(stream) => {
                             self.preview_stream_revision = Some(project_revision(&project));
