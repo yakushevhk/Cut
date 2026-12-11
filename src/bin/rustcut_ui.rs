@@ -1691,6 +1691,16 @@ fn draw_timeline(
         }
     }
 
+    let mut snap_points = vec![0.0, duration, *playhead];
+    for snap_track in &project.tracks {
+        for snap_clip in &snap_track.clips {
+            snap_points.push(snap_clip.timeline_start);
+            snap_points.push(snap_clip.end());
+        }
+    }
+    snap_points.sort_by(|left, right| left.total_cmp(right));
+    snap_points.dedup_by(|left, right| (*left - *right).abs() < 0.000_001);
+
     for (track_index, track) in project.tracks.iter().enumerate() {
         let top = rect.top() + 30.0 + track_index as f32 * (row_height + lane_gap);
         let lane = Rect::from_min_size(
@@ -1829,6 +1839,7 @@ fn draw_timeline(
                 row_height,
                 selected_clip,
                 waveforms.get(&clip.asset.path),
+                &snap_points,
             ) {
                 commands.push(command);
             }
@@ -1858,6 +1869,7 @@ fn draw_clip(
     row_height: f32,
     selected_clip: &mut Option<String>,
     waveform: Option<&Vec<f64>>,
+    snap_points: &[f64],
 ) -> Option<Command> {
     let left = x_for_time(clip.timeline_start);
     let right = x_for_time(clip.end());
@@ -1988,7 +2000,32 @@ fn draw_clip(
     }
     if response.drag_stopped() {
         let delta_seconds = f64::from(body_total_drag / pixels_per_second.max(1.0));
-        let new_start = (clip.timeline_start + delta_seconds).max(0.0);
+        let mut new_start = (clip.timeline_start + delta_seconds).max(0.0);
+        let snap_threshold = 10.0 / pixels_per_second.max(1.0) as f64;
+        if let Some((_, snapped_start, _)) = snap_points
+            .iter()
+            .map(|point| {
+                let by_start = ((new_start - point).abs(), *point, *point);
+                let by_end = (
+                    ((new_start + clip.duration) - point).abs(),
+                    point - clip.duration,
+                    *point,
+                );
+                if by_start.0 <= by_end.0 {
+                    by_start
+                } else {
+                    by_end
+                }
+            })
+            .filter(|(distance, _, point)| {
+                *distance <= snap_threshold
+                    && (*point - clip.timeline_start).abs() > 0.000_001
+                    && (*point - clip.end()).abs() > 0.000_001
+            })
+            .min_by(|left, right| left.0.total_cmp(&right.0))
+        {
+            new_start = snapped_start.max(0.0);
+        }
         if (new_start - clip.timeline_start).abs() > 0.000_001 {
             return Some(Command::MoveClip {
                 clip_id: clip.id.clone(),
@@ -1999,7 +2036,19 @@ fn draw_clip(
     }
     if left_response.drag_stopped() {
         let delta_seconds = f64::from(left_total_drag / pixels_per_second.max(1.0));
-        let new_start = (clip.timeline_start + delta_seconds).clamp(0.0, clip.end() - 0.001);
+        let mut new_start = (clip.timeline_start + delta_seconds).clamp(0.0, clip.end() - 0.001);
+        let snap_threshold = 10.0 / pixels_per_second.max(1.0) as f64;
+        if let Some(point) = snap_points
+            .iter()
+            .filter(|point| (*point - new_start).abs() <= snap_threshold)
+            .min_by(|left, right| {
+                (*left - new_start)
+                    .abs()
+                    .total_cmp(&(*right - new_start).abs())
+            })
+        {
+            new_start = (*point).clamp(0.0, clip.end() - 0.001);
+        }
         if (new_start - clip.timeline_start).abs() > 0.000_001 {
             return Some(Command::TrimClip {
                 clip_id: clip.id.clone(),
@@ -2010,7 +2059,15 @@ fn draw_clip(
     }
     if right_response.drag_stopped() {
         let delta_seconds = f64::from(right_total_drag / pixels_per_second.max(1.0));
-        let new_end = (clip.end() + delta_seconds).max(clip.timeline_start + 0.001);
+        let mut new_end = (clip.end() + delta_seconds).max(clip.timeline_start + 0.001);
+        let snap_threshold = 10.0 / pixels_per_second.max(1.0) as f64;
+        if let Some(point) = snap_points
+            .iter()
+            .filter(|point| (*point - new_end).abs() <= snap_threshold)
+            .min_by(|left, right| (*left - new_end).abs().total_cmp(&(*right - new_end).abs()))
+        {
+            new_end = (*point).max(clip.timeline_start + 0.001);
+        }
         if (new_end - clip.end()).abs() > 0.000_001 {
             return Some(Command::TrimClip {
                 clip_id: clip.id.clone(),
