@@ -51,6 +51,7 @@ struct RustcutApp {
     playhead: f64,
     timeline_zoom: f64,
     timeline_view_start: f64,
+    snapping_enabled: bool,
     selected_clip: Option<String>,
     clipboard: Option<(Clip, TrackKind)>,
     status: String,
@@ -93,6 +94,7 @@ impl Default for RustcutApp {
             playhead: 0.0,
             timeline_zoom: 1.0,
             timeline_view_start: 0.0,
+            snapping_enabled: true,
             selected_clip: None,
             clipboard: None,
             status: "open a project file or start with out/demo.project.json".into(),
@@ -2297,6 +2299,7 @@ impl eframe::App for RustcutApp {
                                 .text("zoom")
                                 .logarithmic(true),
                         );
+                        ui.checkbox(&mut self.snapping_enabled, "snap");
                         if ui.small_button("fit").clicked() {
                             self.timeline_zoom = 1.0;
                             self.timeline_view_start = 0.0;
@@ -2393,6 +2396,7 @@ impl eframe::App for RustcutApp {
                             &self.thumbnail_textures,
                             &mut self.timeline_zoom,
                             &mut self.timeline_view_start,
+                            self.snapping_enabled,
                         );
                     });
                     for command in commands {
@@ -2824,6 +2828,7 @@ fn draw_timeline(
     thumbnails: &HashMap<String, egui::TextureHandle>,
     timeline_zoom: &mut f64,
     timeline_view_start: &mut f64,
+    snapping_enabled: bool,
 ) -> Vec<Command> {
     let available = ui.available_size();
     let timeline_height = 45.0 + project.tracks.len() as f32 * 50.0;
@@ -2894,6 +2899,9 @@ fn draw_timeline(
             snap_points.push(snap_clip.timeline_start);
             snap_points.push(snap_clip.end());
         }
+    }
+    if !snapping_enabled {
+        snap_points.clear();
     }
     snap_points.sort_by(|left, right| left.total_cmp(right));
     snap_points.dedup_by(|left, right| (*left - *right).abs() < 0.000_001);
