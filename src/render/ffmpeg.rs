@@ -2308,8 +2308,71 @@ fn render_speed_ramp_intermediate(
     if speed_ramp_track(clip).is_none() {
         return Ok(None);
     }
-    if clip.reverse || !matches!(clip.asset.media_type, crate::model::AssetType::Video) {
+    if !matches!(clip.asset.media_type, crate::model::AssetType::Video) {
         return Ok(None);
+    }
+    if clip.reverse {
+        let reversed_path = output.with_extension("reverse-source.mp4");
+        let mut video_filter = "reverse".to_string();
+        let mut audio_filter = "aresample=48000,areverse".to_string();
+        if (clip.speed - 1.0).abs() > 0.000_001 {
+            video_filter.push_str(&format!(",setpts=PTS/{}", format_number(clip.speed)));
+            let mut remaining = clip.speed;
+            let mut tempo = Vec::new();
+            while remaining > 2.0 {
+                tempo.push("atempo=2.0".to_string());
+                remaining /= 2.0;
+            }
+            while remaining < 0.5 {
+                tempo.push("atempo=0.5".to_string());
+                remaining /= 0.5;
+            }
+            tempo.push(format!("atempo={}", format_number(remaining)));
+            audio_filter.push(',');
+            audio_filter.push_str(&tempo.join(","));
+        }
+        video_filter.push_str(&format!(",fps={}", format_number(frame_rate)));
+        let args = [
+            "-hide_banner".into(),
+            "-y".into(),
+            "-ss".into(),
+            format_time(clip.source_in),
+            "-t".into(),
+            format_time(clip.source_duration()),
+            "-i".into(),
+            clip.asset.path.clone(),
+            "-vf".into(),
+            video_filter,
+            "-af".into(),
+            audio_filter,
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            "ultrafast".into(),
+            "-crf".into(),
+            "16".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            "192k".into(),
+            reversed_path.to_string_lossy().into_owned(),
+        ];
+        run_ffmpeg(&args, "reverse speed ramp preprocessing")?;
+        let mut forward = clip.clone();
+        forward.asset.path = reversed_path.to_string_lossy().into_owned();
+        forward.asset.proxy_path = None;
+        forward.reverse = false;
+        forward.source_in = 0.0;
+        forward.speed = 1.0;
+        return render_speed_ramp_intermediate(
+            &forward,
+            output,
+            frame_rate,
+            pre_extension,
+            post_extension,
+        );
     }
     let duration = clip.duration.max(0.01);
     let pre_extension = pre_extension.max(0.0);
