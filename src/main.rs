@@ -1,5 +1,5 @@
 use rustcut::commands::{Command as EditCommand, CommandEngine};
-use rustcut::media::probe_media;
+use rustcut::media::{extract_waveform, probe_media};
 use rustcut::model::{
     AssetRef, AssetType, Clip, Effect, EffectKind, KeyframeTrack, Project, Track, TrackKind,
     Transform,
@@ -33,6 +33,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let path = args.next().ok_or("usage: rustcut inspect MEDIA")?;
             let info = probe_media(path)?;
             println!("{}", serde_json::to_string_pretty(&info)?);
+        }
+        Some("waveform") => {
+            let path = args
+                .next()
+                .ok_or("usage: rustcut waveform MEDIA [BUCKETS]")?;
+            let buckets = args
+                .next()
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(256);
+            let peaks = extract_waveform(path, buckets)?;
+            println!("{}", serde_json::to_string(&peaks)?);
         }
         Some("import") => {
             let media_path = args
@@ -114,7 +125,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             eprintln!(
-                "rustcut — clean-room Rust video editor vertical slice\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut export PROJECT.json OUTPUT.mp4\n  rustcut demo [OUTPUT.mp4]"
+                "rustcut — clean-room Rust video editor vertical slice\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut export PROJECT.json OUTPUT.mp4\n  rustcut demo [OUTPUT.mp4]"
             );
             std::process::exit(2);
         }

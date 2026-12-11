@@ -59,6 +59,43 @@ pub fn probe_media(path: impl AsRef<Path>) -> Result<MediaInfo, ProbeError> {
     parse_probe_json(&output.stdout)
 }
 
+pub fn extract_waveform(path: impl AsRef<Path>, buckets: usize) -> Result<Vec<f64>, ProbeError> {
+    let output = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path.as_ref())
+        .args(["-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"])
+        .output()
+        .map_err(ProbeError::Start)?;
+    if !output.status.success() {
+        return Err(ProbeError::Probe(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
+    }
+    Ok(waveform_peaks(&output.stdout, buckets))
+}
+
+fn waveform_peaks(pcm_s16le: &[u8], buckets: usize) -> Vec<f64> {
+    if buckets == 0 || pcm_s16le.len() < 2 {
+        return Vec::new();
+    }
+    let samples: Vec<i16> = pcm_s16le
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(|bytes| i16::from_le_bytes([bytes[0], bytes[1]]))
+        .collect();
+    if samples.is_empty() {
+        return Vec::new();
+    }
+    let mut peaks = vec![0.0_f64; buckets];
+    for (index, sample) in samples.iter().enumerate() {
+        let bucket = (index * buckets / samples.len()).min(buckets - 1);
+        peaks[bucket] = peaks[bucket].max(f64::from(sample.abs()) / f64::from(i16::MAX));
+    }
+    peaks
+}
+
 fn parse_probe_json(bytes: &[u8]) -> Result<MediaInfo, ProbeError> {
     let json: Value = serde_json::from_slice(bytes).map_err(ProbeError::Json)?;
     let duration = json
@@ -149,5 +186,18 @@ mod tests {
     fn parses_fraction() {
         assert_eq!(parse_fraction("30/1"), Some(30.0));
         assert_eq!(parse_fraction("0/0"), None);
+    }
+
+    #[test]
+    fn waveform_peaks_normalizes_samples() {
+        let samples = [0_i16, 1_000, 20_000, 0];
+        let pcm: Vec<u8> = samples
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect();
+        let peaks = waveform_peaks(&pcm, 2);
+        assert_eq!(peaks.len(), 2);
+        assert!(peaks[0] > 0.0);
+        assert!(peaks[1] > peaks[0]);
     }
 }
