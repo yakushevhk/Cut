@@ -13,7 +13,7 @@ Implemented:
 - video/audio/text/sticker/adjustment track types in the model
 - clips with timeline/source timing, speed, transform, opacity, volume, effects, keyframes
 - overlap validation
-- transactional commands with undo/redo, including move/trim/split/ripple-delete/slip
+- transactional commands with undo/redo, including move/trim/split/delete/duplicate/ripple-delete/slip
 - scalar keyframe interpolation with linear/cubic easing/hold
 - CPU reference RGBA compositor primitive with center-relative transforms and source-over alpha blending
 - render-graph node/dependency/cache-invalidation foundation
@@ -28,7 +28,7 @@ Implemented:
   - renders timed text overlays with editable content/font size/color/border/line spacing
   - mixes additional audio clips with delay/volume/tempo normalization
 - CLI demo that generates source media and exports a real MP4
-- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/effect/transform/crop/keyframe controls/text styling, split/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview, and non-blocking background export trigger
+- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/effect/transform/crop/keyframe controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview, and non-blocking background export trigger
 
 Not implemented yet:
 

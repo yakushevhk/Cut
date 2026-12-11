@@ -211,3 +211,21 @@ fn validates_keyframe_ranges() {
     project.tracks[0].clips[0] = invalid;
     assert!(project.validate().is_ok());
 }
+
+#[test]
+fn duplicate_places_copy_after_source_without_overlap() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::DuplicateClip {
+            clip_id: "a".into(),
+        })
+        .unwrap();
+    let project = engine.project();
+    let track = &project.tracks[0];
+    assert_eq!(track.clips.len(), 3);
+    let copy = track.clips.iter().find(|clip| clip.id == "a-copy").unwrap();
+    assert_eq!(copy.timeline_start, 5.0);
+    project.validate().unwrap();
+    assert!(engine.undo());
+    assert_eq!(engine.project().tracks[0].clips.len(), 2);
+}

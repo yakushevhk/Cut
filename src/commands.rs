@@ -28,6 +28,9 @@ pub enum Command {
     RemoveClip {
         clip_id: String,
     },
+    DuplicateClip {
+        clip_id: String,
+    },
     RippleDeleteClip {
         clip_id: String,
     },
@@ -194,6 +197,30 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
             ensure_unlocked(track.id.clone(), track.locked)?;
             track.clips.push(clip);
+        }
+        Command::DuplicateClip { clip_id } => {
+            let (track_index, source) = project
+                .tracks
+                .iter()
+                .enumerate()
+                .find_map(|(index, track)| {
+                    track
+                        .clips
+                        .iter()
+                        .find(|clip| clip.id == *clip_id)
+                        .map(|clip| (index, clip.clone()))
+                })
+                .ok_or_else(|| CommandError::ClipNotFound(clip_id.clone()))?;
+            if project.tracks[track_index].locked {
+                return Err(CommandError::TrackLocked(
+                    project.tracks[track_index].id.clone(),
+                ));
+            }
+            let mut duplicate = source.clone();
+            duplicate.id = unique_clip_id(project, &format!("{}-copy", source.id));
+            duplicate.timeline_start =
+                first_free_start(&project.tracks[track_index], source.end(), source.duration);
+            project.tracks[track_index].clips.push(duplicate);
         }
         Command::RemoveClip { clip_id } => {
             let mut found = false;
@@ -385,6 +412,37 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
     }
     Ok(())
+}
+
+fn unique_clip_id(project: &Project, base: &str) -> String {
+    let mut candidate = base.to_string();
+    let mut counter = 2;
+    while project
+        .tracks
+        .iter()
+        .flat_map(|track| &track.clips)
+        .any(|clip| clip.id == candidate)
+    {
+        candidate = format!("{base}-{counter}");
+        counter += 1;
+    }
+    candidate
+}
+
+fn first_free_start(track: &Track, desired: f64, duration: f64) -> f64 {
+    let mut start = desired.max(0.0);
+    loop {
+        let end = start + duration;
+        if let Some(conflict) = track
+            .clips
+            .iter()
+            .find(|clip| start < clip.end() && clip.timeline_start < end)
+        {
+            start = conflict.end();
+        } else {
+            return start;
+        }
+    }
 }
 
 fn take_clip(project: &mut Project, clip_id: &str) -> Result<(String, Clip), CommandError> {

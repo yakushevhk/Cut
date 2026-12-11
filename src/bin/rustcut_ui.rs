@@ -763,6 +763,17 @@ impl eframe::App for RustcutApp {
                                         right_id: format!("{selected}-right"),
                                     });
                                 }
+                                if ui.button("Duplicate").clicked() {
+                                    self.execute(Command::DuplicateClip {
+                                        clip_id: selected.clone(),
+                                    });
+                                }
+                                if ui.button("Delete").clicked() {
+                                    self.execute(Command::RemoveClip {
+                                        clip_id: selected.clone(),
+                                    });
+                                    self.selected_clip = None;
+                                }
                                 if ui.button("Ripple delete").clicked() {
                                     self.execute(Command::RippleDeleteClip {
                                         clip_id: selected.clone(),
