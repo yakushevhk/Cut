@@ -6,7 +6,9 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, mpsc};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -23,6 +25,8 @@ pub enum ExportError {
     Ffmpeg { context: String, stderr: String },
     #[error("ffprobe failed for {path}: {stderr}")]
     Ffprobe { path: String, stderr: String },
+    #[error("export cancelled")]
+    Cancelled,
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -76,7 +80,20 @@ pub fn export_project_with_config(
     output: impl AsRef<Path>,
     config: &ExportConfig,
 ) -> Result<ExportReport, ExportError> {
-    export_project_with_depth(project, output, config, 0)
+    export_project_with_depth(project, output, config, 0, None)
+}
+
+pub fn export_project_with_config_cancelled(
+    project: &Project,
+    output: impl AsRef<Path>,
+    config: &ExportConfig,
+    cancelled: Arc<AtomicBool>,
+) -> Result<ExportReport, ExportError> {
+    export_project_with_depth(project, output, config, 0, Some(cancelled))
+}
+
+fn export_cancelled(cancelled: Option<&Arc<AtomicBool>>) -> bool {
+    cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed))
 }
 
 fn export_project_with_depth(
@@ -84,7 +101,11 @@ fn export_project_with_depth(
     output: impl AsRef<Path>,
     config: &ExportConfig,
     depth: usize,
+    cancelled: Option<Arc<AtomicBool>>,
 ) -> Result<ExportReport, ExportError> {
+    if export_cancelled(cancelled.as_ref()) {
+        return Err(ExportError::Cancelled);
+    }
     project.validate()?;
     let output = output.as_ref().to_path_buf();
     let track = project
@@ -111,7 +132,13 @@ fn export_project_with_depth(
     let work = fs::canonicalize(&work)?;
 
     let mut prepared_project = project.clone();
-    prepare_compound_clips(&mut prepared_project, &work, config, depth)?;
+    prepare_compound_clips(
+        &mut prepared_project,
+        &work,
+        config,
+        depth,
+        cancelled.clone(),
+    )?;
     let prepared_clips: Vec<Clip> = clips
         .iter()
         .filter_map(|clip| {
@@ -120,7 +147,14 @@ fn export_project_with_depth(
                 .map(|(_, prepared)| prepared.clone())
         })
         .collect();
-    let result = export_inner(&prepared_project, &prepared_clips, &work, &output, config);
+    let result = export_inner(
+        &prepared_project,
+        &prepared_clips,
+        &work,
+        &output,
+        config,
+        cancelled,
+    );
     let _ = fs::remove_dir_all(&work);
     result
 }
@@ -201,6 +235,7 @@ fn export_inner(
     work: &Path,
     output: &Path,
     config: &ExportConfig,
+    cancelled: Option<Arc<AtomicBool>>,
 ) -> Result<ExportReport, ExportError> {
     let mut segments = Vec::new();
     let mut rendered_clips = 0usize;
@@ -213,6 +248,9 @@ fn export_inner(
     fs::create_dir_all(&cache_dir)?;
 
     for (clip_index, clip) in clips.iter().enumerate() {
+        if export_cancelled(cancelled.as_ref()) {
+            return Err(ExportError::Cancelled);
+        }
         if clip.timeline_start > cursor + 0.000_001 {
             let gap_duration = clip.timeline_start - cursor;
             let gap_path = gap_cache_path(&cache_dir, project, gap_duration, config);
@@ -299,6 +337,7 @@ fn prepare_compound_clips(
     work: &Path,
     config: &ExportConfig,
     depth: usize,
+    cancelled: Option<Arc<AtomicBool>>,
 ) -> Result<(), ExportError> {
     if depth >= 6 {
         return Err(ExportError::InvalidInput(
@@ -325,7 +364,13 @@ fn prepare_compound_clips(
                 .collect::<String>();
             let nested_output =
                 work.join(format!("compound-{safe_id}-{track_index}-{clip_index}.mp4"));
-            export_project_with_depth(&nested, &nested_output, config, depth + 1)?;
+            export_project_with_depth(
+                &nested,
+                &nested_output,
+                config,
+                depth + 1,
+                cancelled.clone(),
+            )?;
             let clip = &mut project.tracks[track_index].clips[clip_index];
             clip.asset.path = nested_output.to_string_lossy().into_owned();
             clip.asset.media_type = crate::model::AssetType::Video;
