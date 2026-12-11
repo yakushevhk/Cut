@@ -542,6 +542,35 @@ impl RustcutApp {
         self.status = format!("split at {} scene cuts", times.len());
     }
 
+    fn normalize_selected_audio(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((_, clip)) = project.find_clip(&selected) else {
+            return;
+        };
+        if !matches!(clip.asset.media_type, AssetType::Audio | AssetType::Video) {
+            self.status = "select an audio or video clip to normalize".into();
+            return;
+        }
+        self.status = "measuring loudness...".into();
+        match measure_integrated_loudness(&clip.asset.path) {
+            Ok(loudness) => {
+                let gain_db = -14.0 - loudness;
+                let volume = (clip.volume * 10_f64.powf(gain_db / 20.0)).clamp(0.0, 10.0);
+                self.execute(Command::SetVolume {
+                    clip_id: selected,
+                    volume,
+                });
+                self.status = format!("normalized {loudness:.1} LUFS toward -14 LUFS");
+            }
+            Err(error) => self.status = format!("loudness measurement failed: {error}"),
+        }
+    }
+
     fn detach_selected_audio(&mut self) {
         let Some(selected) = self.selected_clip.clone() else {
             return;
@@ -2154,6 +2183,9 @@ impl eframe::App for RustcutApp {
                                     }
                                     if ui.small_button("detach audio").clicked() {
                                         self.detach_selected_audio();
+                                    }
+                                    if ui.small_button("normalize").clicked() {
+                                        self.normalize_selected_audio();
                                     }
                                 });
                             }
