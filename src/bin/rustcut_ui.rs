@@ -9,8 +9,8 @@ use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::{MediaInfo, extract_waveform, measure_integrated_loudness, probe_media};
 use rustcut::model::{
     AssetRef, AssetType, BlendMode, Clip, Crop, Easing, Effect, EffectKind, FitMode, Keyframe,
-    KeyframeTrack, Marker, Mask, MaskKind, Project, TextAlign, Track, TrackKind, Transform,
-    Transition, TransitionKind,
+    KeyframeTrack, Marker, Mask, MaskKind, Project, TextAlign, TextStyle, Track, TrackKind,
+    Transform, Transition, TransitionKind,
 };
 use rustcut::render::{
     ExportConfig, ExportProgress, ExportReport, PreviewStream,
@@ -1510,6 +1510,120 @@ impl RustcutApp {
         self.selected_clip = Some(id);
     }
 
+    fn add_text_template(&mut self, template: &str) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let mut commands = Vec::new();
+        let (track_id, existing_track) = if let Some(track) = project
+            .tracks
+            .iter()
+            .find(|track| track.kind == TrackKind::Text && !track.locked)
+        {
+            (track.id.clone(), Some(track.clone()))
+        } else {
+            let track_id = format!("text-track-{}", project.tracks.len() + 1);
+            commands.push(Command::AddTrack {
+                track: Track {
+                    id: track_id.clone(),
+                    name: "Text".into(),
+                    kind: TrackKind::Text,
+                    muted: false,
+                    solo: false,
+                    locked: false,
+                    volume: 1.0,
+                    height: 42.0,
+                    clips: Vec::new(),
+                },
+                index: None,
+            });
+            (track_id, None)
+        };
+        let (name, content, y, style, duration) = match template {
+            "title" => (
+                "Title",
+                "TITLE TEXT",
+                0.0,
+                TextStyle {
+                    font_size: 82.0,
+                    border_width: 4.0,
+                    shadow_y: 4.0,
+                    ..TextStyle::default()
+                },
+                3.0,
+            ),
+            "lower-third" => (
+                "Lower third",
+                "NAME | TITLE",
+                210.0,
+                TextStyle {
+                    font_size: 42.0,
+                    align: TextAlign::Left,
+                    background_color: "black@0.55".into(),
+                    box_padding: 12.0,
+                    border_width: 0.0,
+                    ..TextStyle::default()
+                },
+                4.0,
+            ),
+            _ => (
+                "Caption",
+                "Caption text",
+                155.0,
+                TextStyle {
+                    font_size: 44.0,
+                    background_color: "black@0.45".into(),
+                    box_padding: 8.0,
+                    border_width: 1.0,
+                    ..TextStyle::default()
+                },
+                2.5,
+            ),
+        };
+        let start = existing_track
+            .as_ref()
+            .map(|track| find_free_start(track, self.playhead, duration))
+            .unwrap_or(self.playhead);
+        let id = unique_id(template);
+        let clip = Clip {
+            id: id.clone(),
+            name: name.into(),
+            enabled: true,
+            color: None,
+            asset: AssetRef {
+                path: String::new(),
+                proxy_path: None,
+                media_type: AssetType::Text,
+            },
+            text_content: Some(content.into()),
+            text_style: Some(style),
+            timeline_start: start,
+            duration,
+            source_in: 0.0,
+            speed: 1.0,
+            reverse: false,
+            fit_mode: rustcut::model::FitMode::Fit,
+            crop: Crop::default(),
+            mask: None,
+            transition_out: None,
+            blend_mode: BlendMode::Normal,
+            transform: Transform {
+                y,
+                ..Transform::default()
+            },
+            opacity: 1.0,
+            volume: 0.0,
+            pan: 0.0,
+            effects: Vec::new(),
+            keyframes: Vec::new(),
+        };
+        commands.push(Command::AddClip { track_id, clip });
+        self.execute(Command::Batch { commands });
+        self.selected_clip = Some(id);
+        self.status = format!("{name} template added");
+    }
+
     fn import_media_clip(&mut self) {
         let path = self.import_path.trim().to_owned();
         if path.is_empty() {
@@ -2371,6 +2485,15 @@ impl eframe::App for RustcutApp {
                 ui.separator();
                 if ui.button("Add text").clicked() {
                     self.add_text_clip();
+                }
+                if ui.small_button("title").clicked() {
+                    self.add_text_template("title");
+                }
+                if ui.small_button("lower third").clicked() {
+                    self.add_text_template("lower-third");
+                }
+                if ui.small_button("caption").clicked() {
+                    self.add_text_template("caption");
                 }
                 if ui.button("Add adjustment").clicked() {
                     self.add_adjustment_clip();
