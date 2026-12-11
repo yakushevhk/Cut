@@ -45,7 +45,7 @@ Not implemented yet:
 - arbitrary transform order and Bezier/vector masks; rectangle/ellipse masks are implemented in the model, CPU reference compositor, UI, and FFmpeg export.
 - complete animated keyframe rendering for every layer type (video/image overlay transform and opacity plus text position are implemented; text scale/opacity and primary-clip transform animation remain limited)
 - true crossfade/xfade transitions (fade-to-black/white timeline transitions are implemented)
-- frame-accurate transition handle/overlap semantics (both persistent preview and export currently use xfade overlap-duration semantics, so multi-layer timing after transitions is approximate)
+- exact CapCut-style transition placement/custom curve parity (transitions now use centered handle-aware xfade semantics that preserve timeline duration, with freeze/silence padding when source handles are unavailable)
 - hardware encoding
 - crash-recoverable chunked export
 - full CapCut feature parity

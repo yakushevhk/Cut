@@ -37,7 +37,7 @@ pub struct ExportReport {
 
 struct TimelineSegment {
     path: PathBuf,
-    duration: f64,
+    timeline_duration: f64,
     transition_out: Option<Transition>,
 }
 
@@ -111,23 +111,40 @@ fn export_inner(
     let mut gap_segments = 0usize;
     let mut cursor = 0.0;
 
-    for clip in clips {
+    for (clip_index, clip) in clips.iter().enumerate() {
         if clip.timeline_start > cursor + 0.000_001 {
             let gap_duration = clip.timeline_start - cursor;
             let gap_path = work.join(format!("gap-{gap_segments:04}.ts"));
             render_gap(project, gap_duration, &gap_path, config)?;
             segments.push(TimelineSegment {
                 path: gap_path,
-                duration: gap_duration,
+                timeline_duration: gap_duration,
                 transition_out: None,
             });
             gap_segments += 1;
         }
         let segment_path = work.join(format!("clip-{rendered_clips:04}.ts"));
-        render_clip(project, clip, &segment_path, config)?;
+        let pre_extension = clip_index
+            .checked_sub(1)
+            .and_then(|previous| clips[previous].transition_out.as_ref())
+            .map(|transition| transition.duration / 2.0)
+            .unwrap_or(0.0);
+        let post_extension = clip
+            .transition_out
+            .as_ref()
+            .map(|transition| transition.duration / 2.0)
+            .unwrap_or(0.0);
+        render_clip(
+            project,
+            clip,
+            &segment_path,
+            config,
+            pre_extension,
+            post_extension,
+        )?;
         segments.push(TimelineSegment {
             path: segment_path,
-            duration: clip.duration,
+            timeline_duration: clip.duration,
             transition_out: clip.transition_out.clone(),
         });
         rendered_clips += 1;
@@ -171,14 +188,7 @@ fn export_inner(
 fn effective_primary_duration(segments: &[TimelineSegment]) -> f64 {
     segments
         .iter()
-        .map(|segment| {
-            segment.duration
-                - segment
-                    .transition_out
-                    .as_ref()
-                    .map(|transition| transition.duration)
-                    .unwrap_or(0.0)
-        })
+        .map(|segment| segment.timeline_duration)
         .sum()
 }
 
@@ -257,16 +267,16 @@ fn render_primary_filter(
     }
     let mut video_label = "sv0".to_string();
     let mut audio_label = "sa0".to_string();
-    let mut current_duration = segments
+    let mut current_timeline_duration = segments
         .first()
-        .map(|segment| segment.duration)
+        .map(|segment| segment.timeline_duration)
         .unwrap_or(0.0);
     for index in 1..segments.len() {
         let output_video = format!("xv{index}");
         let output_audio = format!("xa{index}");
         if let Some(transition) = segments[index - 1].transition_out.as_ref() {
-            let duration = transition.duration.min(current_duration).max(0.01);
-            let offset = (current_duration - duration).max(0.0);
+            let duration = transition.duration.min(current_timeline_duration).max(0.01);
+            let offset = (current_timeline_duration - duration / 2.0).max(0.0);
             filters.push(format!(
                 "[{video_label}][sv{index}]xfade=transition={}:duration={}:offset={}[{output_video}]",
                 xfade_transition_name(transition),
@@ -277,12 +287,12 @@ fn render_primary_filter(
                 "[{audio_label}][sa{index}]acrossfade=d={}:c1=tri:c2=tri[{output_audio}]",
                 format_number(duration),
             ));
-            current_duration += segments[index].duration - duration;
+            current_timeline_duration += segments[index].timeline_duration;
         } else {
             filters.push(format!(
                 "[{video_label}][{audio_label}][sv{index}][sa{index}]concat=n=2:v=1:a=1[{output_video}][{output_audio}]",
             ));
-            current_duration += segments[index].duration;
+            current_timeline_duration += segments[index].timeline_duration;
         }
         video_label = output_video;
         audio_label = output_audio;
@@ -317,6 +327,53 @@ fn render_primary_filter(
         output.to_string_lossy().into_owned(),
     ]);
     run_ffmpeg(&args, "primary timeline transition composition")
+}
+
+struct ClipHandleTiming {
+    actual_source_start: f64,
+    source_duration: f64,
+    missing_pre_seconds: f64,
+    missing_post_seconds: f64,
+}
+
+fn clip_handle_timing(clip: &Clip, pre_extension: f64, post_extension: f64) -> ClipHandleTiming {
+    let desired_source_start = clip.source_in - pre_extension * clip.speed;
+    let desired_source_end = clip.source_out() + post_extension * clip.speed;
+    let media_duration = crate::media::probe_media(&clip.asset.path)
+        .ok()
+        .map(|info| info.duration);
+    let actual_source_start = desired_source_start.max(0.0);
+    let actual_source_end = media_duration
+        .map(|duration| desired_source_end.min(duration))
+        .unwrap_or(desired_source_end);
+    let source_duration = (actual_source_end - actual_source_start).max(0.001);
+    let missing_pre_seconds = ((actual_source_start - desired_source_start) / clip.speed).max(0.0);
+    let missing_post_seconds = ((desired_source_end - actual_source_end) / clip.speed).max(0.0);
+    ClipHandleTiming {
+        actual_source_start,
+        source_duration,
+        missing_pre_seconds,
+        missing_post_seconds,
+    }
+}
+
+fn padded_video_filter(
+    project: &Project,
+    clip: &Clip,
+    config: &ExportConfig,
+    missing_pre_seconds: f64,
+    missing_post_seconds: f64,
+) -> String {
+    let mut video_filter = video_filter_chain(project, clip, config);
+    let pre_frames = (missing_pre_seconds * clip.speed * project.frame_rate).round() as u32;
+    let post_frames = (missing_post_seconds * clip.speed * project.frame_rate).round() as u32;
+    if pre_frames > 0 || post_frames > 0 {
+        video_filter = format!(
+            "tpad=start={}:start_mode=clone:stop={}:stop_mode=clone,{}",
+            pre_frames, post_frames, video_filter
+        );
+    }
+    video_filter
 }
 
 pub struct PreviewStream {
@@ -370,16 +427,35 @@ pub fn start_primary_preview_stream(
 
     let mut args = vec!["-hide_banner".into(), "-loglevel".into(), "error".into()];
     enum Segment<'a> {
-        Clip(&'a Clip),
+        Clip {
+            clip: &'a Clip,
+            pre_extension: f64,
+            post_extension: f64,
+        },
         Gap(f64),
     }
     let mut segments = Vec::new();
     let mut cursor = 0.0;
-    for clip in clips {
+    for (clip_index, clip) in clips.iter().enumerate() {
+        let clip = *clip;
         if clip.timeline_start > cursor + 0.000_001 {
             segments.push(Segment::Gap(clip.timeline_start - cursor));
         }
-        segments.push(Segment::Clip(clip));
+        let pre_extension = clip_index
+            .checked_sub(1)
+            .and_then(|previous| clips[previous].transition_out.as_ref())
+            .map(|transition| transition.duration / 2.0)
+            .unwrap_or(0.0);
+        let post_extension = clip
+            .transition_out
+            .as_ref()
+            .map(|transition| transition.duration / 2.0)
+            .unwrap_or(0.0);
+        segments.push(Segment::Clip {
+            clip,
+            pre_extension,
+            post_extension,
+        });
         cursor = cursor.max(clip.end());
     }
 
@@ -409,14 +485,19 @@ pub fn start_primary_preview_stream(
                     label
                 ));
             }
-            Segment::Clip(clip) => {
+            Segment::Clip {
+                clip,
+                pre_extension,
+                post_extension,
+            } => {
+                let timing = clip_handle_timing(clip, *pre_extension, *post_extension);
                 match clip.asset.media_type {
                     crate::model::AssetType::Image => {
                         args.extend([
                             "-loop".into(),
                             "1".into(),
                             "-t".into(),
-                            format_time(clip.source_duration()),
+                            format_time(timing.source_duration),
                             "-i".into(),
                             clip.asset.path.clone(),
                         ]);
@@ -424,9 +505,9 @@ pub fn start_primary_preview_stream(
                     _ => {
                         args.extend([
                             "-ss".into(),
-                            format_time(clip.source_in),
+                            format_time(timing.actual_source_start),
                             "-t".into(),
-                            format_time(clip.source_duration()),
+                            format_time(timing.source_duration),
                             "-i".into(),
                             clip.asset.path.clone(),
                         ]);
@@ -434,7 +515,13 @@ pub fn start_primary_preview_stream(
                 }
                 filters.push(format!(
                     "[{index}:v]{},setpts=PTS-STARTPTS[{}]",
-                    video_filter_chain(project, clip, config),
+                    padded_video_filter(
+                        project,
+                        clip,
+                        config,
+                        timing.missing_pre_seconds,
+                        timing.missing_post_seconds,
+                    ),
                     label
                 ));
             }
@@ -468,13 +555,13 @@ pub fn start_primary_preview_stream(
             }
         }
     }
-    let has_transitions = segments
-        .iter()
-        .any(|segment| matches!(segment, Segment::Clip(clip) if clip.transition_out.is_some()));
+    let has_transitions = segments.iter().any(
+        |segment| matches!(segment, Segment::Clip { clip, .. } if clip.transition_out.is_some()),
+    );
     if has_transitions {
         let mut current = "ps0".to_string();
         let mut current_duration = match segments.first() {
-            Some(Segment::Clip(clip)) => clip.duration,
+            Some(Segment::Clip { clip, .. }) => clip.duration,
             Some(Segment::Gap(duration)) => *duration,
             None => 0.0,
         };
@@ -482,23 +569,23 @@ pub fn start_primary_preview_stream(
             let next_label = format!("ps{index}");
             let output_label = format!("ptx{index}");
             let next_duration = match &segments[index] {
-                Segment::Clip(clip) => clip.duration,
+                Segment::Clip { clip, .. } => clip.duration,
                 Segment::Gap(duration) => *duration,
             };
             let transition = match &segments[index - 1] {
-                Segment::Clip(clip) => clip.transition_out.as_ref(),
+                Segment::Clip { clip, .. } => clip.transition_out.as_ref(),
                 Segment::Gap(_) => None,
             };
             if let Some(transition) = transition {
                 let duration = transition.duration.min(current_duration).max(0.01);
-                let offset = (current_duration - duration).max(0.0);
+                let offset = (current_duration - duration / 2.0).max(0.0);
                 filters.push(format!(
                     "[{current}][{next_label}]xfade=transition={}:duration={}:offset={}[{output_label}]",
                     xfade_transition_name(transition),
                     format_number(duration),
                     format_number(offset),
                 ));
-                current_duration += next_duration - duration;
+                current_duration += next_duration;
             } else {
                 filters.push(format!(
                     "[{current}][{next_label}]concat=n=2:v=1:a=0[{output_label}]"
@@ -1179,13 +1266,26 @@ fn render_clip(
     clip: &Clip,
     output: &Path,
     config: &ExportConfig,
+    pre_extension: f64,
+    post_extension: f64,
 ) -> Result<(), ExportError> {
-    let source_duration = clip.source_duration();
+    let desired_source_start = clip.source_in - pre_extension * clip.speed;
+    let desired_source_end = clip.source_out() + post_extension * clip.speed;
+    let media_duration = crate::media::probe_media(&clip.asset.path)
+        .ok()
+        .map(|info| info.duration);
+    let actual_source_start = desired_source_start.max(0.0);
+    let actual_source_end = media_duration
+        .map(|duration| desired_source_end.min(duration))
+        .unwrap_or(desired_source_end);
+    let source_duration = (actual_source_end - actual_source_start).max(0.001);
+    let missing_pre_seconds = ((actual_source_start - desired_source_start) / clip.speed).max(0.0);
+    let missing_post_seconds = ((desired_source_end - actual_source_end) / clip.speed).max(0.0);
     let mut args = vec![
         "-hide_banner".into(),
         "-y".into(),
         "-ss".into(),
-        format_time(clip.source_in),
+        format_time(actual_source_start),
         "-t".into(),
         format_time(source_duration),
         "-i".into(),
@@ -1203,8 +1303,34 @@ fn render_clip(
         ]);
     }
 
-    let video_filter = video_filter_chain(project, clip, config);
-    let audio_filter = audio_filter_chain(clip);
+    let mut video_filter = video_filter_chain(project, clip, config);
+    let pre_frames = (missing_pre_seconds * clip.speed * project.frame_rate).round() as u32;
+    let post_frames = (missing_post_seconds * clip.speed * project.frame_rate).round() as u32;
+    if pre_frames > 0 || post_frames > 0 {
+        video_filter = format!(
+            "tpad=start={}:start_mode=clone:stop={}:stop_mode=clone,{}",
+            pre_frames, post_frames, video_filter
+        );
+    }
+    let mut audio_filter = audio_filter_chain(clip);
+    if missing_pre_seconds > 0.000_001 {
+        if !audio_filter.is_empty() {
+            audio_filter.push(',');
+        }
+        audio_filter.push_str(&format!(
+            "adelay={}:all=1",
+            (missing_pre_seconds * 1000.0).round() as u64
+        ));
+    }
+    if missing_post_seconds > 0.000_001 {
+        if !audio_filter.is_empty() {
+            audio_filter.push(',');
+        }
+        audio_filter.push_str(&format!(
+            "apad=pad_dur={}",
+            format_number(missing_post_seconds)
+        ));
+    }
     args.extend(["-vf".into(), video_filter]);
     if has_audio {
         args.extend(["-af".into(), audio_filter]);
