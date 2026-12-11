@@ -3566,7 +3566,7 @@ impl eframe::App for RustcutApp {
                         ui.add(egui::Slider::new(&mut frame_rate, 12.0..=120.0).text("frame rate"));
                         ui.horizontal(|ui| {
                             ui.label("background");
-                            ui.text_edit_singleline(&mut background);
+                            color_picker(ui, &mut background);
                         });
                         if ui.button("apply").clicked() {
                             let mut commands = Vec::new();
