@@ -1,0 +1,460 @@
+#![allow(clippy::collapsible_if)]
+
+use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
+use rustcut::commands::{Command, CommandEngine};
+use rustcut::model::{Clip, Project};
+use rustcut::render::export_project;
+use std::path::PathBuf;
+use std::process::Command as ProcessCommand;
+
+fn main() -> eframe::Result {
+    let project_path = std::env::args().nth(1).map(PathBuf::from);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Rustcut")
+            .with_inner_size([1280.0, 800.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Rustcut",
+        options,
+        Box::new(move |_creation_context| {
+            let mut app = RustcutApp::default();
+            if let Some(path) = project_path {
+                app.open_project(path);
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+struct RustcutApp {
+    engine: Option<CommandEngine>,
+    project_path: String,
+    playhead: f64,
+    selected_clip: Option<String>,
+    status: String,
+    preview_time: f64,
+    preview_texture: Option<egui::TextureHandle>,
+    export_path: String,
+}
+
+impl Default for RustcutApp {
+    fn default() -> Self {
+        Self {
+            engine: None,
+            project_path: "out/demo.project.json".into(),
+            playhead: 0.0,
+            selected_clip: None,
+            status: "open a project file or start with out/demo.project.json".into(),
+            preview_time: -1.0,
+            preview_texture: None,
+            export_path: "out/export.mp4".into(),
+        }
+    }
+}
+
+impl RustcutApp {
+    fn open_project(&mut self, path: PathBuf) {
+        match Project::load_json(&path) {
+            Ok(project) => {
+                self.project_path = path.to_string_lossy().into_owned();
+                self.engine = Some(CommandEngine::new(project));
+                self.selected_clip = None;
+                self.playhead = 0.0;
+                self.preview_time = -1.0;
+                self.status = "project loaded".into();
+            }
+            Err(error) => self.status = format!("failed to open project: {error}"),
+        }
+    }
+
+    fn execute(&mut self, command: Command) {
+        if let Some(engine) = &mut self.engine {
+            match engine.execute(command) {
+                Ok(()) => self.status = "edit applied".into(),
+                Err(error) => self.status = format!("edit rejected: {error}"),
+            }
+        }
+    }
+
+    fn project(&self) -> Option<&Project> {
+        self.engine.as_ref().map(CommandEngine::project)
+    }
+}
+
+impl eframe::App for RustcutApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let undo = ctx.input(|input| input.key_pressed(egui::Key::Z) && input.modifiers.ctrl);
+        let redo = ctx.input(|input| input.key_pressed(egui::Key::Y) && input.modifiers.ctrl);
+        if undo {
+            if let Some(engine) = &mut self.engine {
+                if !engine.undo() {
+                    self.status = "nothing to undo".into();
+                }
+            }
+        }
+        if redo {
+            if let Some(engine) = &mut self.engine {
+                if !engine.redo() {
+                    self.status = "nothing to redo".into();
+                }
+            }
+        }
+
+        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("Rustcut");
+                ui.separator();
+                ui.label("project");
+                ui.text_edit_singleline(&mut self.project_path);
+                if ui.button("Open").clicked() {
+                    let path = PathBuf::from(self.project_path.clone());
+                    self.open_project(path);
+                }
+                if ui.button("Save").clicked() {
+                    if let Some(project) = self.project() {
+                        match project.save_json(&self.project_path) {
+                            Ok(()) => self.status = "project saved".into(),
+                            Err(error) => self.status = format!("save failed: {error}"),
+                        }
+                    }
+                }
+                if ui.button("Undo").clicked() {
+                    if let Some(engine) = &mut self.engine {
+                        if !engine.undo() {
+                            self.status = "nothing to undo".into();
+                        }
+                    }
+                }
+                if ui.button("Redo").clicked() {
+                    if let Some(engine) = &mut self.engine {
+                        if !engine.redo() {
+                            self.status = "nothing to redo".into();
+                        }
+                    }
+                }
+                ui.separator();
+                ui.label("export");
+                ui.text_edit_singleline(&mut self.export_path);
+                if ui.button("Export").clicked() {
+                    if let Some(project) = self.project().cloned() {
+                        self.status = "exporting...".into();
+                        match export_project(&project, &self.export_path) {
+                            Ok(report) => {
+                                self.status = format!(
+                                    "exported {} clips in {:.3}s",
+                                    report.rendered_clips, report.duration_seconds
+                                );
+                            }
+                            Err(error) => self.status = format!("export failed: {error}"),
+                        }
+                    }
+                }
+            });
+        });
+
+        egui::SidePanel::right("inspector")
+            .default_width(300.0)
+            .show(ctx, |ui| {
+                ui.heading("Inspector");
+                if let Some(project) = self.project().cloned() {
+                    ui.label(format!(
+                        "canvas {}x{}",
+                        project.canvas.width, project.canvas.height
+                    ));
+                    ui.label(format!("fps {:.3}", project.frame_rate));
+                    ui.label(format!("duration {:.3}s", project.duration()));
+                    ui.separator();
+                    if let Some(selected) = self.selected_clip.clone() {
+                        if let Some((track, clip)) = project.find_clip(&selected) {
+                            ui.label(format!("clip: {}", clip.name));
+                            ui.label(format!("track: {}", track.name));
+                            ui.label(format!(
+                                "time {:.3}–{:.3}s",
+                                clip.timeline_start,
+                                clip.end()
+                            ));
+                            let mut opacity = clip.opacity;
+                            if ui
+                                .add(egui::Slider::new(&mut opacity, 0.0..=1.0).text("opacity"))
+                                .changed()
+                            {
+                                self.execute(Command::SetOpacity {
+                                    clip_id: selected.clone(),
+                                    opacity,
+                                });
+                            }
+                            let mut volume = clip.volume;
+                            if ui
+                                .add(egui::Slider::new(&mut volume, 0.0..=2.0).text("volume"))
+                                .changed()
+                            {
+                                self.execute(Command::SetVolume {
+                                    clip_id: selected.clone(),
+                                    volume,
+                                });
+                            }
+                            ui.horizontal(|ui| {
+                                if ui.button("Split at playhead").clicked() {
+                                    self.execute(Command::SplitClip {
+                                        clip_id: selected.clone(),
+                                        at: self.playhead,
+                                        left_id: format!("{selected}-left"),
+                                        right_id: format!("{selected}-right"),
+                                    });
+                                }
+                                if ui.button("Ripple delete").clicked() {
+                                    self.execute(Command::RippleDeleteClip {
+                                        clip_id: selected.clone(),
+                                    });
+                                    self.selected_clip = None;
+                                }
+                            });
+                        } else {
+                            ui.label("selected clip no longer exists");
+                        }
+                    } else {
+                        ui.label("select a timeline clip");
+                    }
+                } else {
+                    ui.label("no project loaded");
+                }
+                ui.separator();
+                ui.label(&self.status);
+            });
+
+        egui::TopBottomPanel::bottom("timeline")
+            .default_height(250.0)
+            .show(ctx, |ui| {
+                ui.heading("Timeline");
+                let project = self.project().cloned();
+                if let Some(project) = project {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("playhead {:.2}s", self.playhead));
+                        if ui.button("Split selected").clicked() {
+                            if let Some(selected) = self.selected_clip.clone() {
+                                self.execute(Command::SplitClip {
+                                    clip_id: selected.clone(),
+                                    at: self.playhead,
+                                    left_id: format!("{selected}-left"),
+                                    right_id: format!("{selected}-right"),
+                                });
+                            }
+                        }
+                    });
+                    draw_timeline(ui, &project, &mut self.playhead, &mut self.selected_clip);
+                } else {
+                    ui.label("no timeline loaded");
+                }
+            });
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("Preview");
+            let project = self.project().cloned();
+            if let Some(project) = project {
+                if (self.preview_time - self.playhead).abs() > 0.04 || self.preview_texture.is_none() {
+                    if let Some(image) = load_source_preview(&project, self.playhead) {
+                        self.preview_texture = Some(ui.ctx().load_texture(
+                            "rustcut-preview",
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                        self.preview_time = self.playhead;
+                    }
+                }
+                if let Some(texture) = &self.preview_texture {
+                    let available = ui.available_size();
+                    let image_aspect = texture.aspect_ratio();
+                    let width = available.x.min(available.y * image_aspect);
+                    let size = Vec2::new(width, width / image_aspect);
+                    ui.centered_and_justified(|ui| {
+                        ui.image((texture.id(), size));
+                    });
+                } else {
+                    ui.label("no decodable source frame at playhead");
+                }
+                ui.label("preview is currently source-frame only; export uses the full FFmpeg render pipeline");
+            } else {
+                ui.label("open a project to preview");
+            }
+        });
+    }
+}
+
+fn draw_timeline(
+    ui: &mut egui::Ui,
+    project: &Project,
+    playhead: &mut f64,
+    selected_clip: &mut Option<String>,
+) {
+    let available = ui.available_size();
+    let desired = Vec2::new(available.x, available.y.max(150.0));
+    let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::click_and_drag());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 4.0, Color32::from_rgb(18, 20, 25));
+    let duration = project.duration().max(1.0);
+    let content_left = rect.left() + 110.0;
+    let content_width = (rect.width() - 120.0).max(1.0);
+    let x_for_time = |time: f64| content_left + (time / duration) as f32 * content_width;
+    let row_height = 42.0f32;
+    let lane_gap = 8.0f32;
+
+    if response.clicked() || response.dragged() {
+        if let Some(position) = response.interact_pointer_pos() {
+            if position.x >= content_left {
+                *playhead = (((position.x - content_left) / content_width) as f64 * duration)
+                    .clamp(0.0, duration);
+            }
+        }
+    }
+
+    for (track_index, track) in project.tracks.iter().enumerate() {
+        let top = rect.top() + 30.0 + track_index as f32 * (row_height + lane_gap);
+        let lane = Rect::from_min_size(
+            Pos2::new(content_left, top),
+            Vec2::new(content_width, row_height),
+        );
+        painter.rect_filled(lane, 3.0, Color32::from_rgb(32, 35, 42));
+        painter.text(
+            Pos2::new(rect.left() + 8.0, top + 14.0),
+            egui::Align2::LEFT_TOP,
+            format!("{} [{}]", track.name, track.clips.len()),
+            egui::FontId::proportional(13.0),
+            Color32::WHITE,
+        );
+        for clip in &track.clips {
+            draw_clip(
+                &painter,
+                ui,
+                clip,
+                x_for_time,
+                top,
+                row_height,
+                selected_clip,
+            );
+        }
+    }
+
+    let playhead_x = x_for_time(*playhead);
+    painter.line_segment(
+        [
+            Pos2::new(playhead_x, rect.top() + 20.0),
+            Pos2::new(playhead_x, rect.bottom() - 8.0),
+        ],
+        Stroke::new(2.0_f32, Color32::from_rgb(255, 80, 80)),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_clip(
+    painter: &egui::Painter,
+    ui: &mut egui::Ui,
+    clip: &Clip,
+    x_for_time: impl Fn(f64) -> f32,
+    top: f32,
+    row_height: f32,
+    selected_clip: &mut Option<String>,
+) {
+    let left = x_for_time(clip.timeline_start);
+    let right = x_for_time(clip.end());
+    let clip_rect = Rect::from_min_max(
+        Pos2::new(left, top + 3.0),
+        Pos2::new(right.max(left + 8.0), top + row_height - 3.0),
+    );
+    let selected = selected_clip.as_deref() == Some(clip.id.as_str());
+    let fill = if selected {
+        Color32::from_rgb(70, 130, 210)
+    } else {
+        Color32::from_rgb(55, 90, 145)
+    };
+    painter.rect_filled(clip_rect, 3.0, fill);
+    painter.rect_stroke(
+        clip_rect,
+        3.0,
+        Stroke::new(
+            if selected { 2.0 } else { 1.0_f32 },
+            if selected {
+                Color32::WHITE
+            } else {
+                Color32::from_gray(90)
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        clip_rect.left_top() + Vec2::new(5.0, 5.0),
+        egui::Align2::LEFT_TOP,
+        &clip.name,
+        egui::FontId::proportional(12.0),
+        Color32::WHITE,
+    );
+    let response = ui.interact(
+        clip_rect,
+        ui.id().with(("clip", &clip.id)),
+        egui::Sense::click(),
+    );
+    if response.clicked() {
+        *selected_clip = Some(clip.id.clone());
+    }
+}
+
+fn load_source_preview(project: &Project, playhead: f64) -> Option<ColorImage> {
+    let track = project.primary_video_track()?;
+    let clip = track
+        .clips
+        .iter()
+        .find(|clip| clip.timeline_start <= playhead && playhead < clip.end())?;
+    let source_time = clip.source_in + (playhead - clip.timeline_start) * clip.speed;
+    let output = ProcessCommand::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{source_time:.6}"),
+            "-i",
+            &clip.asset.path,
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "ppm",
+            "pipe:1",
+        ])
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then_some(())
+        .and(parse_ppm(&output.stdout))
+}
+
+fn parse_ppm(bytes: &[u8]) -> Option<ColorImage> {
+    let mut parts = bytes.splitn(4, |byte| byte.is_ascii_whitespace());
+    if parts.next()? != b"P6" {
+        return None;
+    }
+    let width = std::str::from_utf8(parts.next()?)
+        .ok()?
+        .parse::<usize>()
+        .ok()?;
+    let height = std::str::from_utf8(parts.next()?)
+        .ok()?
+        .parse::<usize>()
+        .ok()?;
+    let rest = parts.next()?;
+    if rest.len() < 4 || !rest.starts_with(b"255") {
+        return None;
+    }
+    let pixels = &rest[4..];
+    if pixels.len() < width * height * 3 {
+        return None;
+    }
+    Some(ColorImage::from_rgb(
+        [width, height],
+        &pixels[..width * height * 3],
+    ))
+}

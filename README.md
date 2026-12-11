@@ -28,6 +28,7 @@ Implemented:
   - renders basic timed text overlays
   - mixes additional audio clips with delay/volume/tempo normalization
 - CLI demo that generates source media and exports a real MP4
+- initial native egui timeline UI with project open/save, clip selection, inspector sliders, split/ripple-delete, undo/redo, source-frame preview, and export trigger
 
 Not implemented yet:
 
@@ -35,7 +36,7 @@ Not implemented yet:
 - arbitrary transform order, crop/masks/blend modes
 - animated keyframe rendering
 - transitions
-- timeline UI/preview
+- true composited realtime preview
 - hardware encoding
 - crash-recoverable chunked export
 - full CapCut feature parity
@@ -46,6 +47,14 @@ Not implemented yet:
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```
+
+## Run the native UI
+
+```bash
+cargo run --bin rustcut_ui -- out/demo.project.json
+```
+
+The UI preview is currently an approximate source-frame preview. The Export button uses the full FFmpeg render pipeline.
 
 ## Run the demo
 
