@@ -24,7 +24,7 @@ Implemented:
 - overlap validation
 - transactional commands with undo/redo, including move/trim/split/delete/duplicate/ripple-delete/slip
 - scalar keyframe interpolation with linear/cubic easing/hold
-- CPU reference RGBA compositor primitive with center-relative transforms and source-over alpha blending
+- CPU reference RGBA compositor primitive with center-relative transforms, source-over alpha blending, and normal/add/multiply/screen/overlay blend-mode semantics
 - render-graph node/dependency/cache-invalidation foundation plus deterministic logical project graph construction
 - ffprobe-backed media inspection, asynchronous waveform extraction/caching, media asset bin with metadata/reinsertion, and one-command media import
 - non-destructive JSON project editing through CLI operations for split/move/trim/opacity/volume/remove/ripple-delete/slip
@@ -42,7 +42,7 @@ Implemented:
 Not implemented yet:
 
 - full z-order compositor for arbitrary overlapping layers
-- arbitrary transform order, masks/blend modes
+- arbitrary transform order and masks; blend modes are implemented in the CPU reference compositor/model but not yet in the FFmpeg export backend
 - complete animated keyframe rendering for every layer type (video/image overlay transform and opacity plus text position are implemented; text scale/opacity and primary-clip transform animation remain limited)
 - true crossfade/xfade transitions (fade-to-black/white boundary transitions are implemented)
 - true low-latency realtime composited preview (current preview is composited but still FFmpeg-per-frame)

@@ -20,6 +20,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
         speed: 1.0,
         crop: Crop::default(),
         transition_out: None,
+        blend_mode: rustcut::model::BlendMode::Normal,
         transform: Transform::default(),
         opacity: 1.0,
         volume: 1.0,

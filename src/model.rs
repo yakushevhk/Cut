@@ -105,6 +105,17 @@ impl Default for TextStyle {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BlendMode {
+    #[default]
+    Normal,
+    Add,
+    Multiply,
+    Screen,
+    Overlay,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Transition {
     pub id: String,
@@ -155,6 +166,8 @@ pub struct Clip {
     pub crop: Crop,
     #[serde(default)]
     pub transition_out: Option<Transition>,
+    #[serde(default)]
+    pub blend_mode: BlendMode,
     pub transform: Transform,
     pub opacity: f64,
     pub volume: f64,

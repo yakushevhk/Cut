@@ -6,8 +6,8 @@ use rustcut::audio_playback::AudioPlayback;
 use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::{MediaInfo, extract_waveform, probe_media};
 use rustcut::model::{
-    AssetRef, AssetType, Clip, Crop, Easing, Effect, EffectKind, Keyframe, KeyframeTrack, Project,
-    Track, TrackKind, Transform, Transition, TransitionKind,
+    AssetRef, AssetType, BlendMode, Clip, Crop, Easing, Effect, EffectKind, Keyframe,
+    KeyframeTrack, Project, Track, TrackKind, Transform, Transition, TransitionKind,
 };
 use rustcut::render::{ExportConfig, ExportReport, export_project, render_preview_ppm};
 use serde_json::json;
@@ -189,6 +189,7 @@ impl RustcutApp {
             speed: 1.0,
             crop: Crop::default(),
             transition_out: None,
+            blend_mode: BlendMode::Normal,
             transform,
             opacity: 1.0,
             volume: 1.0,
@@ -291,6 +292,7 @@ impl RustcutApp {
             speed: 1.0,
             crop: Crop::default(),
             transition_out: None,
+            blend_mode: BlendMode::Normal,
             transform: Transform::default(),
             opacity: 1.0,
             volume: 1.0,
@@ -699,6 +701,30 @@ impl eframe::App for RustcutApp {
                                 egui::Slider::new(&mut transform.rotation_degrees, -180.0..=180.0)
                                     .text("rotation"),
                             );
+                            let mut blend_mode = clip.blend_mode;
+                            egui::ComboBox::from_label("blend mode")
+                                .selected_text(blend_mode_label(blend_mode))
+                                .show_ui(ui, |ui| {
+                                    for mode in [
+                                        BlendMode::Normal,
+                                        BlendMode::Add,
+                                        BlendMode::Multiply,
+                                        BlendMode::Screen,
+                                        BlendMode::Overlay,
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut blend_mode,
+                                            mode,
+                                            blend_mode_label(mode),
+                                        );
+                                    }
+                                });
+                            if blend_mode != clip.blend_mode {
+                                self.execute(Command::SetBlendMode {
+                                    clip_id: selected.clone(),
+                                    blend_mode,
+                                });
+                            }
                             if transform != original_transform {
                                 self.execute(Command::SetTransform {
                                     clip_id: selected.clone(),
@@ -1249,6 +1275,16 @@ fn upsert_keyframe(keyframes: &mut Vec<KeyframeTrack>, property: &str, time: f64
                 easing: Easing::Linear,
             }],
         });
+    }
+}
+
+fn blend_mode_label(mode: BlendMode) -> &'static str {
+    match mode {
+        BlendMode::Normal => "normal",
+        BlendMode::Add => "add",
+        BlendMode::Multiply => "multiply",
+        BlendMode::Screen => "screen",
+        BlendMode::Overlay => "overlay",
     }
 }
 

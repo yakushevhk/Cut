@@ -1,5 +1,5 @@
 use crate::model::{
-    Clip, Crop, Effect, KeyframeTrack, Project, TextStyle, Track, Transform, Transition,
+    BlendMode, Clip, Crop, Effect, KeyframeTrack, Project, TextStyle, Track, Transform, Transition,
     ValidationError,
 };
 use thiserror::Error;
@@ -78,6 +78,10 @@ pub enum Command {
     SetTransform {
         clip_id: String,
         transform: Transform,
+    },
+    SetBlendMode {
+        clip_id: String,
+        blend_mode: BlendMode,
     },
     SetCrop {
         clip_id: String,
@@ -411,6 +415,12 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetKeyframes { clip_id, keyframes } => {
             mutate_clip(project, &clip_id, |clip| clip.keyframes = keyframes.clone())?;
+        }
+        Command::SetBlendMode {
+            clip_id,
+            blend_mode,
+        } => {
+            mutate_clip(project, &clip_id, |clip| clip.blend_mode = blend_mode)?;
         }
         Command::SetTransform { clip_id, transform } => {
             if !transform.x.is_finite()

@@ -1,3 +1,5 @@
+use crate::model::BlendMode;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RgbaFrame {
     pub width: u32,
@@ -69,6 +71,7 @@ pub struct CompositeLayer {
     pub frame: RgbaFrame,
     pub transform: LayerTransform,
     pub opacity: f64,
+    pub blend_mode: BlendMode,
 }
 
 /// CPU reference source-over compositor.
@@ -124,7 +127,7 @@ pub fn composite(
                         output.pixels[dst_index + 2],
                         output.pixels[dst_index + 3],
                     ];
-                    let blended = source_over(src, dst, layer.opacity);
+                    let blended = source_over(src, dst, layer.opacity, layer.blend_mode);
                     output.pixels[dst_index..dst_index + 4].copy_from_slice(&blended);
                 }
             }
@@ -133,7 +136,7 @@ pub fn composite(
     output
 }
 
-fn source_over(src: [u8; 4], dst: [u8; 4], opacity: f64) -> [u8; 4] {
+fn source_over(src: [u8; 4], dst: [u8; 4], opacity: f64, blend_mode: BlendMode) -> [u8; 4] {
     let src_alpha = (src[3] as f64 / 255.0) * opacity.clamp(0.0, 1.0);
     let dst_alpha = dst[3] as f64 / 255.0;
     let out_alpha = src_alpha + dst_alpha * (1.0 - src_alpha);
@@ -144,7 +147,20 @@ fn source_over(src: [u8; 4], dst: [u8; 4], opacity: f64) -> [u8; 4] {
     for channel in 0..3 {
         let sc = src[channel] as f64;
         let dc = dst[channel] as f64;
-        let value = (sc * src_alpha + dc * dst_alpha * (1.0 - src_alpha)) / out_alpha;
+        let blended_channel = match blend_mode {
+            BlendMode::Normal => sc,
+            BlendMode::Add => (sc + dc).min(255.0),
+            BlendMode::Multiply => sc * dc / 255.0,
+            BlendMode::Screen => 255.0 - (255.0 - sc) * (255.0 - dc) / 255.0,
+            BlendMode::Overlay => {
+                if dc <= 127.5 {
+                    2.0 * sc * dc / 255.0
+                } else {
+                    255.0 - 2.0 * (255.0 - sc) * (255.0 - dc) / 255.0
+                }
+            }
+        };
+        let value = (blended_channel * src_alpha + dc * dst_alpha * (1.0 - src_alpha)) / out_alpha;
         out[channel] = value.round().clamp(0.0, 255.0) as u8;
     }
     out[3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
@@ -161,6 +177,7 @@ mod tests {
             frame: RgbaFrame::solid(10, 10, [255, 0, 0, 255]),
             transform: LayerTransform::default(),
             opacity: 1.0,
+            blend_mode: BlendMode::Normal,
         };
         let out = composite(20, 20, [0, 0, 0, 255], &[layer]);
         assert_eq!(out.pixel(10, 10), Some([255, 0, 0, 255]));
@@ -173,9 +190,22 @@ mod tests {
             frame: RgbaFrame::solid(20, 20, [255, 255, 255, 255]),
             transform: LayerTransform::default(),
             opacity: 0.5,
+            blend_mode: BlendMode::Normal,
         };
         let out = composite(20, 20, [0, 0, 0, 255], &[layer]);
         assert_eq!(out.pixel(10, 10), Some([128, 128, 128, 255]));
+    }
+
+    #[test]
+    fn multiply_blend_darkens_channel() {
+        let layer = CompositeLayer {
+            frame: RgbaFrame::solid(20, 20, [128, 255, 255, 255]),
+            transform: LayerTransform::default(),
+            opacity: 1.0,
+            blend_mode: BlendMode::Multiply,
+        };
+        let out = composite(20, 20, [128, 0, 0, 255], &[layer]);
+        assert_eq!(out.pixel(10, 10), Some([64, 0, 0, 255]));
     }
 
     #[test]
@@ -189,6 +219,7 @@ mod tests {
             frame: RgbaFrame::solid(5, 5, [0, 255, 0, 255]),
             transform,
             opacity: 1.0,
+            blend_mode: BlendMode::Normal,
         };
         let out = composite(20, 20, [0, 0, 0, 255], &[layer]);
         assert_eq!(out.pixel(14, 14), Some([0, 255, 0, 255]));
