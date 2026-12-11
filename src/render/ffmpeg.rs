@@ -125,6 +125,76 @@ fn export_project_with_depth(
     result
 }
 
+fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
+    let mut hash = seed ^ 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn clip_segment_cache_path(
+    cache_dir: &Path,
+    project: &Project,
+    clip: &Clip,
+    config: &ExportConfig,
+    pre_extension: f64,
+    post_extension: f64,
+) -> PathBuf {
+    let mut hash = 0x1234_5678_9abc_def0;
+    if let Ok(json) = serde_json::to_vec(clip) {
+        hash = stable_hash_bytes(&json, hash);
+    }
+    for value in [
+        project.canvas.width.to_string(),
+        project.canvas.height.to_string(),
+        project.frame_rate.to_string(),
+        project.canvas.background.clone(),
+        config.video_codec.clone(),
+        config.preset.clone(),
+        config.crf.to_string(),
+        config.audio_codec.clone(),
+        config.audio_bitrate.clone(),
+        config.pixel_format.clone(),
+        pre_extension.to_string(),
+        post_extension.to_string(),
+    ] {
+        hash = stable_hash_bytes(value.as_bytes(), hash);
+    }
+    if let Ok(metadata) = fs::metadata(&clip.asset.path) {
+        hash = stable_hash_bytes(metadata.len().to_string().as_bytes(), hash);
+        if let Ok(modified) = metadata.modified()
+            && let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH)
+        {
+            hash = stable_hash_bytes(duration.as_nanos().to_string().as_bytes(), hash);
+        }
+    }
+    cache_dir.join(format!("segment-{hash:016x}.ts"))
+}
+
+fn gap_cache_path(
+    cache_dir: &Path,
+    project: &Project,
+    duration: f64,
+    config: &ExportConfig,
+) -> PathBuf {
+    let key = format!(
+        "gap:{}x{}:{}:{}:{}:{}:{}",
+        project.canvas.width,
+        project.canvas.height,
+        project.frame_rate,
+        project.canvas.background,
+        duration,
+        config.video_codec,
+        config.pixel_format
+    );
+    cache_dir.join(format!(
+        "gap-{:016x}.ts",
+        stable_hash_bytes(key.as_bytes(), 0)
+    ))
+}
+
 fn export_inner(
     project: &Project,
     clips: &[Clip],
@@ -136,12 +206,19 @@ fn export_inner(
     let mut rendered_clips = 0usize;
     let mut gap_segments = 0usize;
     let mut cursor = 0.0;
+    let cache_dir = output
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(".rustcut-render-cache");
+    fs::create_dir_all(&cache_dir)?;
 
     for (clip_index, clip) in clips.iter().enumerate() {
         if clip.timeline_start > cursor + 0.000_001 {
             let gap_duration = clip.timeline_start - cursor;
-            let gap_path = work.join(format!("gap-{gap_segments:04}.ts"));
-            render_gap(project, gap_duration, &gap_path, config)?;
+            let gap_path = gap_cache_path(&cache_dir, project, gap_duration, config);
+            if !gap_path.exists() {
+                render_gap(project, gap_duration, &gap_path, config)?;
+            }
             segments.push(TimelineSegment {
                 path: gap_path,
                 timeline_duration: gap_duration,
@@ -149,7 +226,6 @@ fn export_inner(
             });
             gap_segments += 1;
         }
-        let segment_path = work.join(format!("clip-{rendered_clips:04}.ts"));
         let pre_extension = clip_index
             .checked_sub(1)
             .and_then(|previous| clips[previous].transition_out.as_ref())
@@ -160,14 +236,24 @@ fn export_inner(
             .as_ref()
             .map(|transition| transition.duration / 2.0)
             .unwrap_or(0.0);
-        render_clip(
+        let segment_path = clip_segment_cache_path(
+            &cache_dir,
             project,
             clip,
-            &segment_path,
             config,
             pre_extension,
             post_extension,
-        )?;
+        );
+        if !segment_path.exists() {
+            render_clip(
+                project,
+                clip,
+                &segment_path,
+                config,
+                pre_extension,
+                post_extension,
+            )?;
+        }
         segments.push(TimelineSegment {
             path: segment_path,
             timeline_duration: clip.duration,

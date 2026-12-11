@@ -28,7 +28,7 @@ Implemented:
 - render-graph node/dependency/cache-invalidation foundation plus deterministic logical project graph construction
 - ffprobe-backed media inspection plus user-triggered preview proxy generation, asynchronous waveform extraction/caching, media asset bin with metadata/reinsertion, and one-command media import
 - non-destructive JSON project editing through CLI operations for split/move/trim/opacity/volume/remove/ripple-delete/slip
-- configurable FFmpeg export backend (codec/preset/CRF/audio codec/bitrate/pixel format)
+- configurable FFmpeg export backend with persistent segment-level render caching/resume (codec/preset/CRF/audio codec/bitrate/pixel format)
   - trims and concatenates clips
   - fills timeline gaps
   - normalizes canvas, fps, pixel format, audio rate/channels
@@ -46,7 +46,6 @@ Not implemented yet:
 - complete animated keyframe rendering for every layer type (primary-clip and video/image overlay transform/opacity plus text position/scale/opacity are implemented; easing parity, vector curves, and per-property edge cases remain limited)
 - exact CapCut-style transition placement/custom curve parity (transitions now use centered handle-aware xfade semantics that preserve timeline duration, with freeze/silence padding when source handles are unavailable)
 - hardware encoding
-- crash-recoverable chunked export
 - compound-clip editing UI and full CapCut feature parity
 
 ## Build and test
