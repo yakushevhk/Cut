@@ -74,6 +74,30 @@ pub fn extract_waveform(path: impl AsRef<Path>, buckets: usize) -> Result<Vec<f6
     Ok(waveform_peaks(&output.stdout, buckets))
 }
 
+pub fn measure_integrated_loudness(path: impl AsRef<Path>) -> Result<f64, ProbeError> {
+    let output = Command::new("ffmpeg")
+        .args(["-hide_banner", "-i"])
+        .arg(path.as_ref())
+        .args(["-vn", "-af", "ebur128", "-f", "null", "-"])
+        .output()
+        .map_err(ProbeError::Start)?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    for line in stderr.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("I:") {
+            let value = trimmed
+                .trim_start_matches("I:")
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<f64>().ok());
+            if let Some(value) = value {
+                return Ok(value);
+            }
+        }
+    }
+    Err(ProbeError::Probe("integrated loudness not reported".into()))
+}
+
 fn waveform_peaks(pcm_s16le: &[u8], buckets: usize) -> Vec<f64> {
     if buckets == 0 || pcm_s16le.len() < 2 {
         return Vec::new();

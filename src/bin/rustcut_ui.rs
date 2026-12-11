@@ -5,7 +5,7 @@ use rustcut::animation::sample_keyframes;
 use rustcut::audio::{audio_cache_path, project_revision, render_audio_mix};
 use rustcut::audio_playback::AudioPlayback;
 use rustcut::commands::{Command, CommandEngine};
-use rustcut::media::{MediaInfo, extract_waveform, probe_media};
+use rustcut::media::{MediaInfo, extract_waveform, measure_integrated_loudness, probe_media};
 use rustcut::model::{
     AssetRef, AssetType, BlendMode, Clip, Crop, Easing, Effect, EffectKind, Keyframe,
     KeyframeTrack, Marker, Mask, MaskKind, Project, TextAlign, Track, TrackKind, Transform,
@@ -79,6 +79,8 @@ struct RustcutApp {
     audio_playback: Option<AudioPlayback>,
     waveforms: HashMap<String, Vec<f64>>,
     waveform_tasks: HashMap<String, Receiver<Result<Vec<f64>, String>>>,
+    loudness: HashMap<String, f64>,
+    loudness_tasks: HashMap<String, Receiver<Result<f64, String>>>,
     thumbnail_textures: HashMap<String, egui::TextureHandle>,
     thumbnail_tasks: HashMap<String, Receiver<Result<ColorImage, String>>>,
     proxy_tasks: HashMap<String, Receiver<Result<PathBuf, String>>>,
@@ -125,6 +127,8 @@ impl Default for RustcutApp {
             audio_playback: None,
             waveforms: HashMap::new(),
             waveform_tasks: HashMap::new(),
+            loudness: HashMap::new(),
+            loudness_tasks: HashMap::new(),
             thumbnail_textures: HashMap::new(),
             thumbnail_tasks: HashMap::new(),
             proxy_tasks: HashMap::new(),
@@ -1097,6 +1101,24 @@ impl eframe::App for RustcutApp {
         for path in waveform_disconnected {
             self.waveform_tasks.remove(&path);
         }
+        let mut loudness_finished = Vec::new();
+        let mut loudness_disconnected = Vec::new();
+        for (path, receiver) in &self.loudness_tasks {
+            match receiver.try_recv() {
+                Ok(result) => loudness_finished.push((path.clone(), result)),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => loudness_disconnected.push(path.clone()),
+            }
+        }
+        for (path, result) in loudness_finished {
+            self.loudness_tasks.remove(&path);
+            if let Ok(value) = result {
+                self.loudness.insert(path, value);
+            }
+        }
+        for path in loudness_disconnected {
+            self.loudness_tasks.remove(&path);
+        }
         if !self.waveform_tasks.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
@@ -1538,6 +1560,27 @@ impl eframe::App for RustcutApp {
                         }
                         if has_proxy {
                             ui.label("proxy ready");
+                        }
+                        if info.as_ref().is_some_and(|media| media.has_audio()) {
+                            if let Some(value) = self.loudness.get(&path) {
+                                ui.label(format!("loudness {value:.1} LUFS"));
+                            } else {
+                                let measuring = self.loudness_tasks.contains_key(&path);
+                                if ui
+                                    .small_button(if measuring { "measuring" } else { "loudness" })
+                                    .clicked()
+                                    && !measuring
+                                {
+                                    let measure_path = path.clone();
+                                    let (sender, receiver) = mpsc::channel();
+                                    std::thread::spawn(move || {
+                                        let result = measure_integrated_loudness(&measure_path)
+                                            .map_err(|error| error.to_string());
+                                        let _ = sender.send(result);
+                                    });
+                                    self.loudness_tasks.insert(path.clone(), receiver);
+                                }
+                            }
                         }
                         if ui.small_button("insert at playhead").clicked() {
                             self.insert_media_asset(path.clone());
