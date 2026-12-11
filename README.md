@@ -26,7 +26,7 @@ Implemented:
 - scalar keyframe interpolation with linear/cubic easing/hold
 - CPU reference RGBA compositor primitive with center-relative transforms and source-over alpha blending
 - render-graph node/dependency/cache-invalidation foundation
-- ffprobe-backed media inspection, waveform extraction, and one-command media import
+- ffprobe-backed media inspection, asynchronous waveform extraction/caching, media asset bin with metadata/reinsertion, and one-command media import
 - non-destructive JSON project editing through CLI operations for split/move/trim/opacity/volume/remove/ripple-delete/slip
 - configurable FFmpeg export backend (codec/preset/CRF/audio codec/bitrate/pixel format)
   - trims and concatenates clips
@@ -37,7 +37,7 @@ Implemented:
   - renders timed text overlays with editable content/font size/color/border/line spacing
   - mixes additional audio clips with delay/volume/tempo normalization
 - CLI demo that generates source media and exports a real MP4
-- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/effect/transform/crop/keyframe controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview, cached mixed project-audio playback through rodio, and non-blocking background export trigger
+- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/effect/transform/crop/keyframe controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview, timeline waveform visualization, cached mixed project-audio playback through rodio, and non-blocking background export trigger
 
 Not implemented yet:
 

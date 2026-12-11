@@ -4,13 +4,14 @@ use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
 use rustcut::audio::{audio_cache_path, project_revision, render_audio_mix};
 use rustcut::audio_playback::AudioPlayback;
 use rustcut::commands::{Command, CommandEngine};
-use rustcut::media::probe_media;
+use rustcut::media::{MediaInfo, extract_waveform, probe_media};
 use rustcut::model::{
     AssetRef, AssetType, Clip, Crop, Easing, Effect, EffectKind, Keyframe, KeyframeTrack, Project,
     Track, TrackKind, Transform,
 };
 use rustcut::render::{ExportConfig, ExportReport, export_project, render_preview_ppm};
 use serde_json::json;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
 use std::sync::mpsc::{self, Receiver};
@@ -53,6 +54,10 @@ struct RustcutApp {
     audio_task_revision: Option<u64>,
     pending_play: bool,
     audio_playback: Option<AudioPlayback>,
+    waveforms: HashMap<String, Vec<f64>>,
+    waveform_tasks: HashMap<String, Receiver<Result<Vec<f64>, String>>>,
+    media_info_cache: HashMap<String, MediaInfo>,
+    media_info_errors: HashMap<String, String>,
 }
 
 impl Default for RustcutApp {
@@ -74,6 +79,10 @@ impl Default for RustcutApp {
             audio_task_revision: None,
             pending_play: false,
             audio_playback: None,
+            waveforms: HashMap::new(),
+            waveform_tasks: HashMap::new(),
+            media_info_cache: HashMap::new(),
+            media_info_errors: HashMap::new(),
         }
     }
 }
@@ -191,15 +200,19 @@ impl RustcutApp {
     }
 
     fn import_media_clip(&mut self) {
-        let Some(project) = self.project().cloned() else {
-            self.status = "open a project first".into();
-            return;
-        };
         let path = self.import_path.trim().to_owned();
         if path.is_empty() {
             self.status = "enter a media path to import".into();
             return;
         }
+        self.insert_media_asset(path);
+    }
+
+    fn insert_media_asset(&mut self, path: String) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
         let info = match probe_media(&path) {
             Ok(info) => info,
             Err(error) => {
@@ -207,6 +220,7 @@ impl RustcutApp {
                 return;
             }
         };
+        self.media_info_cache.insert(path.clone(), info.clone());
         let media_type = if info.has_video() {
             AssetType::Video
         } else if info.has_audio() {
@@ -221,14 +235,13 @@ impl RustcutApp {
         } else {
             TrackKind::Video
         };
+        let primary_track_id = project.primary_video_track().map(|track| track.id.as_str());
         let existing = project.tracks.iter().find(|track| {
             track.kind == desired_kind
                 && !track.locked
                 && (desired_kind == TrackKind::Audio
-                    || !project
-                        .tracks
-                        .iter()
-                        .any(|track| track.kind == TrackKind::Video))
+                    || primary_track_id.is_none()
+                    || Some(track.id.as_str()) != primary_track_id)
         });
         let mut commands = Vec::new();
         let (track_id, existing_track) = if let Some(track) = existing {
@@ -400,6 +413,28 @@ impl eframe::App for RustcutApp {
         if self.audio_task.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
+        let mut waveform_finished = Vec::new();
+        let mut waveform_disconnected = Vec::new();
+        for (path, receiver) in &self.waveform_tasks {
+            match receiver.try_recv() {
+                Ok(result) => waveform_finished.push((path.clone(), result)),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => waveform_disconnected.push(path.clone()),
+            }
+        }
+        for (path, result) in waveform_finished {
+            self.waveform_tasks.remove(&path);
+            if let Ok(peaks) = result {
+                self.waveforms.insert(path, peaks);
+            }
+        }
+        for path in waveform_disconnected {
+            self.waveform_tasks.remove(&path);
+        }
+        if !self.waveform_tasks.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+
         let mut export_finished = None;
         if let Some(receiver) = &self.export_task {
             if let Ok(result) = receiver.try_recv() {
@@ -548,6 +583,78 @@ impl eframe::App for RustcutApp {
                 }
             });
         });
+
+        let mut media_entries = Vec::new();
+        if let Some(project) = self.project() {
+            let mut assets = BTreeMap::new();
+            for clip in project.tracks.iter().flat_map(|track| track.clips.iter()) {
+                if !clip.asset.path.is_empty() {
+                    assets
+                        .entry(clip.asset.path.clone())
+                        .or_insert(clip.asset.media_type);
+                }
+            }
+            for (path, media_type) in assets {
+                if !self.media_info_cache.contains_key(&path)
+                    && !self.media_info_errors.contains_key(&path)
+                {
+                    match probe_media(&path) {
+                        Ok(info) => {
+                            self.media_info_cache.insert(path.clone(), info);
+                        }
+                        Err(error) => {
+                            self.media_info_errors
+                                .insert(path.clone(), error.to_string());
+                        }
+                    }
+                }
+                media_entries.push((
+                    path.clone(),
+                    media_type,
+                    self.media_info_cache.get(&path).cloned(),
+                    self.media_info_errors.get(&path).cloned(),
+                ));
+            }
+        }
+
+        egui::SidePanel::left("media_browser")
+            .default_width(165.0)
+            .resizable(true)
+            .show(ctx, |ui| {
+                ui.heading("Media");
+                if media_entries.is_empty() {
+                    ui.label("import media to build the project asset bin");
+                }
+                for (path, media_type, info, error) in media_entries {
+                    ui.group(|ui| {
+                        let name = PathBuf::from(&path)
+                            .file_name()
+                            .and_then(|value| value.to_str())
+                            .unwrap_or(path.as_str())
+                            .to_owned();
+                        ui.label(name);
+                        ui.label(format!("{media_type:?}"));
+                        if let Some(info) = info {
+                            let mut details = format!("{:.2}s", info.duration);
+                            if let (Some(width), Some(height)) = (info.width, info.height) {
+                                details.push_str(&format!(" {width}x{height}"));
+                            }
+                            if let Some(codec) = &info.video_codec {
+                                details.push_str(&format!(" {codec}"));
+                            }
+                            if let Some(codec) = &info.audio_codec {
+                                details.push_str(&format!(" / {codec}"));
+                            }
+                            ui.label(details);
+                        } else if let Some(error) = error {
+                            ui.label(format!("probe failed: {error}"));
+                        }
+                        if ui.small_button("insert at playhead").clicked() {
+                            self.insert_media_asset(path.clone());
+                        }
+                    });
+                }
+            });
 
         egui::SidePanel::right("inspector")
             .default_width(300.0)
@@ -927,6 +1034,32 @@ impl eframe::App for RustcutApp {
                             }
                         }
                     });
+                    for clip in project.tracks.iter().flat_map(|track| track.clips.iter()) {
+                        if !matches!(clip.asset.media_type, AssetType::Audio | AssetType::Video)
+                            || clip.asset.path.is_empty()
+                            || self.waveforms.contains_key(&clip.asset.path)
+                            || self.waveform_tasks.contains_key(&clip.asset.path)
+                        {
+                            continue;
+                        }
+                        let path = clip.asset.path.clone();
+                        let task_path = path.clone();
+                        let (sender, receiver) = mpsc::channel();
+                        std::thread::spawn(move || {
+                            let result = extract_waveform(&task_path, 256)
+                                .map_err(|error| error.to_string());
+                            eprintln!(
+                                "waveform task {task_path}: {:?}",
+                                result.as_ref().map(|peaks| peaks.len())
+                            );
+                            let _ = sender.send(result);
+                        });
+                        self.waveform_tasks.insert(path, receiver);
+                    }
+                    if !self.waveform_tasks.is_empty() {
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(150));
+                    }
                     let playhead_before_timeline = self.playhead;
                     let mut commands = Vec::new();
                     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -935,6 +1068,7 @@ impl eframe::App for RustcutApp {
                             &project,
                             &mut self.playhead,
                             &mut self.selected_clip,
+                            &self.waveforms,
                         );
                     });
                     for command in commands {
@@ -1119,6 +1253,7 @@ fn draw_timeline(
     project: &Project,
     playhead: &mut f64,
     selected_clip: &mut Option<String>,
+    waveforms: &HashMap<String, Vec<f64>>,
 ) -> Vec<Command> {
     let available = ui.available_size();
     let timeline_height = 45.0 + project.tracks.len() as f32 * 50.0;
@@ -1242,6 +1377,7 @@ fn draw_timeline(
                 top,
                 row_height,
                 selected_clip,
+                waveforms.get(&clip.asset.path),
             ) {
                 commands.push(command);
             }
@@ -1270,6 +1406,7 @@ fn draw_clip(
     top: f32,
     row_height: f32,
     selected_clip: &mut Option<String>,
+    waveform: Option<&Vec<f64>>,
 ) -> Option<Command> {
     let left = x_for_time(clip.timeline_start);
     let right = x_for_time(clip.end());
@@ -1339,6 +1476,26 @@ fn draw_clip(
         Color32::from_rgb(55, 90, 145)
     };
     painter.rect_filled(clip_rect, 3.0, fill);
+    if let Some(peaks) = waveform {
+        if peaks.len() > 1 && clip_rect.width() > 8.0 {
+            let middle = clip_rect.center().y;
+            let max_peak = peaks.iter().copied().fold(0.001_f64, f64::max);
+            let amplitude = ((clip_rect.height() * 0.38) / max_peak as f32).max(2.0);
+            let step = (peaks.len() as f32 / clip_rect.width().max(1.0)).ceil() as usize;
+            for index in (0..peaks.len()).step_by(step.max(1)) {
+                let x =
+                    clip_rect.left() + clip_rect.width() * index as f32 / (peaks.len() - 1) as f32;
+                let half_height = (peaks[index] as f32 * amplitude).max(1.0);
+                painter.line_segment(
+                    [
+                        Pos2::new(x, middle - half_height),
+                        Pos2::new(x, middle + half_height),
+                    ],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(210, 240, 255, 220)),
+                );
+            }
+        }
+    }
     painter.rect_stroke(
         clip_rect,
         3.0,
