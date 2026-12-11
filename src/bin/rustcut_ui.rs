@@ -1298,7 +1298,16 @@ impl eframe::App for RustcutApp {
                     ui.separator();
                     if let Some(selected) = self.selected_clip.clone() {
                         if let Some((track, clip)) = project.find_clip(&selected) {
-                            ui.label(format!("clip: {}", clip.name));
+                            let mut clip_name = clip.name.clone();
+                            ui.horizontal(|ui| {
+                                ui.label("clip");
+                                if ui.text_edit_singleline(&mut clip_name).changed() {
+                                    self.execute(Command::RenameClip {
+                                        clip_id: selected.clone(),
+                                        name: clip_name.clone(),
+                                    });
+                                }
+                            });
                             ui.label(format!("track: {}", track.name));
                             ui.label(format!(
                                 "time {:.3}–{:.3}s",
