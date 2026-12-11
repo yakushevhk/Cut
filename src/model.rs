@@ -116,6 +116,38 @@ pub enum BlendMode {
     Overlay,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskKind {
+    Rectangle,
+    Ellipse,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Mask {
+    pub kind: MaskKind,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub feather: f64,
+    pub invert: bool,
+}
+
+impl Default for Mask {
+    fn default() -> Self {
+        Self {
+            kind: MaskKind::Rectangle,
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+            feather: 0.0,
+            invert: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Transition {
     pub id: String,
@@ -177,6 +209,8 @@ pub struct Clip {
     pub speed: f64,
     #[serde(default)]
     pub crop: Crop,
+    #[serde(default)]
+    pub mask: Option<Mask>,
     #[serde(default)]
     pub transition_out: Option<Transition>,
     #[serde(default)]
@@ -485,6 +519,21 @@ fn validate_clip(clip: &Clip) -> Result<(), ValidationError> {
         || clip.crop.top + clip.crop.bottom >= 1.0
     {
         return Err(invalid("crop edges must keep positive source area"));
+    }
+    if let Some(mask) = &clip.mask {
+        let values = [mask.x, mask.y, mask.width, mask.height, mask.feather];
+        if values.iter().any(|value| !value.is_finite()) {
+            return Err(invalid("mask values must be finite"));
+        }
+        if mask.width <= 0.0 || mask.height <= 0.0 || mask.width > 1.0 || mask.height > 1.0 {
+            return Err(invalid("mask width and height must be in the 0..1 range"));
+        }
+        if mask.x < 0.0 || mask.y < 0.0 || mask.x + mask.width > 1.0 || mask.y + mask.height > 1.0 {
+            return Err(invalid("mask rectangle must remain inside the clip"));
+        }
+        if !(0.0..=0.5).contains(&mask.feather) {
+            return Err(invalid("mask feather must be between 0 and 0.5"));
+        }
     }
     if !clip.opacity.is_finite() || !(0.0..=1.0).contains(&clip.opacity) {
         return Err(invalid("opacity must be between 0 and 1"));

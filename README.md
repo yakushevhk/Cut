@@ -32,7 +32,7 @@ Implemented:
   - trims and concatenates clips
   - fills timeline gaps
   - normalizes canvas, fps, pixel format, audio rate/channels
-  - applies clip speed, volume, brightness/contrast/saturation/blur/sharpen/chroma-key/fades
+  - applies clip speed, volume, rectangle/ellipse masks, brightness/contrast/saturation/blur/sharpen/chroma-key/fades
   - renders video/image overlays with crop/effects plus keyframed position/scale/rotation/opacity
   - renders timed text overlays with editable content/font size/color/border/line spacing and keyframed position
   - mixes additional audio clips with delay/volume/tempo normalization
@@ -42,7 +42,7 @@ Implemented:
 Not implemented yet:
 
 - full z-order compositor for arbitrary overlapping layers
-- arbitrary transform order and masks; blend modes are implemented in the CPU reference compositor/model but not yet in the FFmpeg export backend
+- arbitrary transform order and Bezier/vector masks; rectangle/ellipse masks are implemented in the model, CPU reference compositor, UI, and FFmpeg export. Blend modes are implemented in the CPU reference compositor/model but not yet in the FFmpeg export backend
 - complete animated keyframe rendering for every layer type (video/image overlay transform and opacity plus text position are implemented; text scale/opacity and primary-clip transform animation remain limited)
 - true crossfade/xfade transitions (fade-to-black/white timeline transitions are implemented)
 - true low-latency realtime composited preview (current preview is composited but still FFmpeg-per-frame)

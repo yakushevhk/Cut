@@ -1,4 +1,4 @@
-use crate::model::BlendMode;
+use crate::model::{BlendMode, Mask, MaskKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RgbaFrame {
@@ -72,6 +72,7 @@ pub struct CompositeLayer {
     pub transform: LayerTransform,
     pub opacity: f64,
     pub blend_mode: BlendMode,
+    pub mask: Option<Mask>,
 }
 
 /// CPU reference source-over compositor.
@@ -119,7 +120,17 @@ pub fn composite(
                 if src_x >= layer.frame.width {
                     continue;
                 }
-                if let Some(src) = layer.frame.pixel(src_x, src_y) {
+                if let Some(mut src) = layer.frame.pixel(src_x, src_y) {
+                    if let Some(mask) = &layer.mask {
+                        let u = (src_x as f64 + 0.5) / layer.frame.width as f64;
+                        let v = (src_y as f64 + 0.5) / layer.frame.height as f64;
+                        src[3] = (src[3] as f64 * mask_coverage(mask, u, v))
+                            .round()
+                            .clamp(0.0, 255.0) as u8;
+                        if src[3] == 0 {
+                            continue;
+                        }
+                    }
                     let dst_index = (y as usize * output.width as usize + x as usize) * 4;
                     let dst = [
                         output.pixels[dst_index],
@@ -134,6 +145,48 @@ pub fn composite(
         }
     }
     output
+}
+
+fn mask_coverage(mask: &Mask, u: f64, v: f64) -> f64 {
+    let coverage = match mask.kind {
+        MaskKind::Rectangle => {
+            let x0 = mask.x;
+            let y0 = mask.y;
+            let x1 = mask.x + mask.width;
+            let y1 = mask.y + mask.height;
+            if mask.feather <= 0.000_001 {
+                if u >= x0 && u <= x1 && v >= y0 && v <= y1 {
+                    1.0
+                } else {
+                    0.0
+                }
+            } else {
+                let feather = mask.feather.max(0.000_001);
+                ((u - x0) / feather)
+                    .min((x1 - u) / feather)
+                    .min((v - y0) / feather)
+                    .min((y1 - v) / feather)
+                    .clamp(0.0, 1.0)
+            }
+        }
+        MaskKind::Ellipse => {
+            let cx = mask.x + mask.width / 2.0;
+            let cy = mask.y + mask.height / 2.0;
+            let rx = (mask.width / 2.0).max(0.000_001);
+            let ry = (mask.height / 2.0).max(0.000_001);
+            let distance = (((u - cx) / rx).powi(2) + ((v - cy) / ry).powi(2)).sqrt();
+            if mask.feather <= 0.000_001 {
+                if distance <= 1.0 { 1.0 } else { 0.0 }
+            } else {
+                ((1.0 - distance) / (mask.feather * 2.0).max(0.000_001)).clamp(0.0, 1.0)
+            }
+        }
+    };
+    if mask.invert {
+        1.0 - coverage
+    } else {
+        coverage
+    }
 }
 
 fn source_over(src: [u8; 4], dst: [u8; 4], opacity: f64, blend_mode: BlendMode) -> [u8; 4] {
@@ -178,6 +231,7 @@ mod tests {
             transform: LayerTransform::default(),
             opacity: 1.0,
             blend_mode: BlendMode::Normal,
+            mask: None,
         };
         let out = composite(20, 20, [0, 0, 0, 255], &[layer]);
         assert_eq!(out.pixel(10, 10), Some([255, 0, 0, 255]));
@@ -191,6 +245,7 @@ mod tests {
             transform: LayerTransform::default(),
             opacity: 0.5,
             blend_mode: BlendMode::Normal,
+            mask: None,
         };
         let out = composite(20, 20, [0, 0, 0, 255], &[layer]);
         assert_eq!(out.pixel(10, 10), Some([128, 128, 128, 255]));
@@ -203,9 +258,32 @@ mod tests {
             transform: LayerTransform::default(),
             opacity: 1.0,
             blend_mode: BlendMode::Multiply,
+            mask: None,
         };
         let out = composite(20, 20, [128, 0, 0, 255], &[layer]);
         assert_eq!(out.pixel(10, 10), Some([64, 0, 0, 255]));
+    }
+
+    #[test]
+    fn rectangle_mask_removes_outside_pixels() {
+        let layer = CompositeLayer {
+            frame: RgbaFrame::solid(20, 20, [255, 255, 255, 255]),
+            transform: LayerTransform::default(),
+            opacity: 1.0,
+            blend_mode: BlendMode::Normal,
+            mask: Some(Mask {
+                kind: MaskKind::Rectangle,
+                x: 0.25,
+                y: 0.25,
+                width: 0.5,
+                height: 0.5,
+                feather: 0.0,
+                invert: false,
+            }),
+        };
+        let out = composite(20, 20, [0, 0, 0, 255], &[layer]);
+        assert_eq!(out.pixel(10, 10), Some([255, 255, 255, 255]));
+        assert_eq!(out.pixel(2, 2), Some([0, 0, 0, 255]));
     }
 
     #[test]
@@ -220,6 +298,7 @@ mod tests {
             transform,
             opacity: 1.0,
             blend_mode: BlendMode::Normal,
+            mask: None,
         };
         let out = composite(20, 20, [0, 0, 0, 255], &[layer]);
         assert_eq!(out.pixel(14, 14), Some([0, 255, 0, 255]));

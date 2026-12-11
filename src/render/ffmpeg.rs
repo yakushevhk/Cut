@@ -1,5 +1,7 @@
 use crate::animation::animated_property;
-use crate::model::{Clip, EffectKind, Project, Transition, TransitionKind, ValidationError};
+use crate::model::{
+    Clip, EffectKind, MaskKind, Project, Transition, TransitionKind, ValidationError,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -707,6 +709,10 @@ fn apply_composite_pass(
         if let Some(crop) = crop_filter(clip) {
             effect_prefix.insert(0, crop);
         }
+        if let Some(mask) = mask_filter(clip, false) {
+            let position = usize::from(crop_filter(clip).is_some());
+            effect_prefix.insert(position, mask);
+        }
         let crop_prefix = if effect_prefix.is_empty() {
             String::new()
         } else {
@@ -1064,6 +1070,50 @@ fn xfade_transition_name(transition: &Transition) -> &'static str {
     }
 }
 
+fn mask_filter(clip: &Clip, multiply_rgb: bool) -> Option<String> {
+    let mask = clip.mask.as_ref()?;
+    let x0 = format!("{}*W", format_number(mask.x));
+    let y0 = format!("{}*H", format_number(mask.y));
+    let x1 = format!("{}*W", format_number(mask.x + mask.width));
+    let y1 = format!("{}*H", format_number(mask.y + mask.height));
+    let coverage = match mask.kind {
+        MaskKind::Rectangle => {
+            if mask.feather <= 0.000_001 {
+                format!("between(X,{x0},{x1})*between(Y,{y0},{y1})")
+            } else {
+                let feather = format!("{}*min(W,H)", format_number(mask.feather.max(0.000_001)));
+                format!(
+                    "min(max(min((X-({x0}))/({feather}),(({x1})-X)/({feather}),min((Y-({y0}))/({feather}),(({y1})-Y)/({feather}))),0),1)"
+                )
+            }
+        }
+        MaskKind::Ellipse => {
+            let cx = format_number(mask.x + mask.width / 2.0);
+            let cy = format_number(mask.y + mask.height / 2.0);
+            let rx = format_number((mask.width / 2.0).max(0.000_001));
+            let ry = format_number((mask.height / 2.0).max(0.000_001));
+            let distance = format!("sqrt(pow((X/W-{cx})/{rx},2)+pow((Y/H-{cy})/{ry},2))");
+            if mask.feather <= 0.000_001 {
+                format!("lte({distance},1)")
+            } else {
+                let feather = format_number(mask.feather.max(0.000_001) * 2.0);
+                format!("min(max((1-({distance}))/{feather},0),1)")
+            }
+        }
+    };
+    let coverage = if mask.invert {
+        format!("1-({coverage})")
+    } else {
+        coverage
+    };
+    let rgb = if multiply_rgb {
+        format!("r='r(X,Y)*({coverage})':g='g(X,Y)*({coverage})':b='b(X,Y)*({coverage})'")
+    } else {
+        "r='r(X,Y)':g='g(X,Y)':b='b(X,Y)'".to_string()
+    };
+    Some(format!("format=rgba,geq={rgb}:a='alpha(X,Y)*({coverage})'"))
+}
+
 fn crop_filter(clip: &Clip) -> Option<String> {
     let crop = &clip.crop;
     let active = crop.left > 0.0 || crop.right > 0.0 || crop.top > 0.0 || crop.bottom > 0.0;
@@ -1145,6 +1195,9 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
     let mut filters = Vec::new();
     if let Some(crop) = crop_filter(clip) {
         filters.push(crop);
+    }
+    if let Some(mask) = mask_filter(clip, true) {
+        filters.push(mask);
     }
     filters.extend([
         format!(

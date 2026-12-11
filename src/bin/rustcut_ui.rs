@@ -7,7 +7,8 @@ use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::{MediaInfo, extract_waveform, probe_media};
 use rustcut::model::{
     AssetRef, AssetType, BlendMode, Clip, Crop, Easing, Effect, EffectKind, Keyframe,
-    KeyframeTrack, Project, Track, TrackKind, Transform, Transition, TransitionKind,
+    KeyframeTrack, Mask, MaskKind, Project, Track, TrackKind, Transform, Transition,
+    TransitionKind,
 };
 use rustcut::render::{ExportConfig, ExportReport, export_project, render_preview_ppm};
 use serde_json::json;
@@ -188,6 +189,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             crop: Crop::default(),
+            mask: None,
             transition_out: None,
             blend_mode: BlendMode::Normal,
             transform,
@@ -291,6 +293,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             crop: Crop::default(),
+            mask: None,
             transition_out: None,
             blend_mode: BlendMode::Normal,
             transform: Transform::default(),
@@ -742,6 +745,55 @@ impl eframe::App for RustcutApp {
                                 self.execute(Command::SetCrop {
                                     clip_id: selected.clone(),
                                     crop,
+                                });
+                            }
+
+                            ui.separator();
+                            ui.label("mask");
+                            let mut mask = clip.mask.clone();
+                            let original_mask = mask.clone();
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.small_button("none").clicked() {
+                                    mask = None;
+                                }
+                                if ui.small_button("rectangle").clicked() {
+                                    mask = Some(Mask {
+                                        kind: MaskKind::Rectangle,
+                                        ..Mask::default()
+                                    });
+                                }
+                                if ui.small_button("ellipse").clicked() {
+                                    mask = Some(Mask {
+                                        kind: MaskKind::Ellipse,
+                                        ..Mask::default()
+                                    });
+                                }
+                            });
+                            if let Some(value) = &mut mask {
+                                ui.add(egui::Slider::new(&mut value.x, 0.0..=1.0).text("x"));
+                                ui.add(egui::Slider::new(&mut value.y, 0.0..=1.0).text("y"));
+                                let max_width = (1.0 - value.x).max(0.01);
+                                let max_height = (1.0 - value.y).max(0.01);
+                                value.width = value.width.clamp(0.01, max_width);
+                                value.height = value.height.clamp(0.01, max_height);
+                                ui.add(
+                                    egui::Slider::new(&mut value.width, 0.01..=max_width)
+                                        .text("width"),
+                                );
+                                ui.add(
+                                    egui::Slider::new(&mut value.height, 0.01..=max_height)
+                                        .text("height"),
+                                );
+                                ui.add(
+                                    egui::Slider::new(&mut value.feather, 0.0..=0.5)
+                                        .text("feather"),
+                                );
+                                ui.checkbox(&mut value.invert, "invert");
+                            }
+                            if mask != original_mask {
+                                self.execute(Command::SetMask {
+                                    clip_id: selected.clone(),
+                                    mask,
                                 });
                             }
 

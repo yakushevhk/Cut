@@ -1,6 +1,6 @@
 use rustcut::model::{
-    AssetRef, AssetType, Clip, Crop, Easing, Keyframe, KeyframeTrack, Project, Track, TrackKind,
-    Transform, Transition, TransitionKind,
+    AssetRef, AssetType, Clip, Crop, Easing, Keyframe, KeyframeTrack, Mask, MaskKind, Project,
+    Track, TrackKind, Transform, Transition, TransitionKind,
 };
 use rustcut::{Command, CommandEngine};
 
@@ -19,6 +19,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
         source_in: 0.0,
         speed: 1.0,
         crop: Crop::default(),
+        mask: None,
         transition_out: None,
         blend_mode: rustcut::model::BlendMode::Normal,
         transform: Transform::default(),
@@ -212,6 +213,25 @@ fn validates_keyframe_ranges() {
     assert!(project.validate().is_err());
     project.tracks[0].clips[0] = invalid;
     assert!(project.validate().is_ok());
+}
+
+#[test]
+fn validates_mask_bounds() {
+    let mut project = project();
+    project.tracks[0].clips[0].mask = Some(Mask {
+        kind: MaskKind::Ellipse,
+        x: 0.25,
+        y: 0.25,
+        width: 0.5,
+        height: 0.5,
+        feather: 0.1,
+        invert: false,
+    });
+    assert!(project.validate().is_ok());
+    if let Some(mask) = &mut project.tracks[0].clips[0].mask {
+        mask.width = 0.8;
+    }
+    assert!(project.validate().is_err());
 }
 
 #[test]
