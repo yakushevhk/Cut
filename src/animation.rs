@@ -219,10 +219,14 @@ pub fn clip_volume_expression(clip: &crate::model::Clip) -> Option<String> {
 }
 
 pub fn master_volume_filter(project: &crate::model::Project) -> Option<String> {
-    let track = project
+    let Some(track) = project
         .master_keyframes
         .iter()
-        .find(|track| track.property == "master.volume" && !track.points.is_empty())?;
+        .find(|track| track.property == "master.volume" && !track.points.is_empty())
+    else {
+        return ((project.master_volume - 1.0).abs() > 0.000_001)
+            .then(|| format!("volume={}", format_number(project.master_volume)));
+    };
     let expression = ffmpeg_keyframe_track_expression(track, project.master_volume, 0.0, "t");
     Some(format!("volume='{}':eval=frame", expression))
 }

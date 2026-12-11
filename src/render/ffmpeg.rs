@@ -1710,9 +1710,8 @@ fn collect_audio_clips(project: &Project) -> Vec<Clip> {
                         keyframes.property == "track.volume" && !keyframes.points.is_empty()
                     }) {
                         clip.keyframes.push(automation.clone());
-                        clip.volume *= project.master_volume;
                     } else {
-                        clip.volume *= track.volume * project.master_volume;
+                        clip.volume *= track.volume;
                     }
                     clip
                 }),
