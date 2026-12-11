@@ -110,6 +110,8 @@ struct RustcutApp {
     thumbnail_tasks: HashMap<String, Receiver<Result<ColorImage, String>>>,
     proxy_tasks: HashMap<String, Receiver<Result<PathBuf, String>>>,
     motion_track_tasks: HashMap<String, MotionTrackReceiver>,
+    motion_pick_enabled: bool,
+    motion_center: Option<(f64, f64)>,
     media_info_cache: HashMap<String, MediaInfo>,
     media_info_errors: HashMap<String, String>,
     navigation_stack: Vec<PathBuf>,
@@ -180,6 +182,8 @@ impl Default for RustcutApp {
             thumbnail_tasks: HashMap::new(),
             proxy_tasks: HashMap::new(),
             motion_track_tasks: HashMap::new(),
+            motion_pick_enabled: false,
+            motion_center: None,
             media_info_cache: HashMap::new(),
             media_info_errors: HashMap::new(),
             navigation_stack: Vec::new(),
@@ -1033,9 +1037,12 @@ impl RustcutApp {
         let canvas_width = project.canvas.width;
         let canvas_height = project.canvas.height;
         let frame_rate = project.frame_rate;
+        let self_motion_center = self.motion_center;
         std::thread::spawn(move || {
-            let result = track_center_motion(&clip, frame_rate, canvas_width, canvas_height)
-                .map(|tracks| (clip_id, tracks));
+            let center = self_motion_center;
+            let result =
+                track_center_motion(&clip, frame_rate, canvas_width, canvas_height, center)
+                    .map(|tracks| (clip_id, tracks));
             let _ = sender.send(result);
         });
         self.motion_track_tasks.insert(selected, receiver);
@@ -5126,6 +5133,7 @@ impl eframe::App for RustcutApp {
                         ui.selectable_value(&mut self.preview_scale, 1.0, "full");
                     });
                 ui.checkbox(&mut self.show_safe_guides, "safe guides");
+                ui.checkbox(&mut self.motion_pick_enabled, "pick track point");
             });
             let project = self.project().cloned();
             if let Some(project) = project {
@@ -5169,8 +5177,48 @@ impl eframe::App for RustcutApp {
                     let image_aspect = texture.aspect_ratio();
                     let width = available.x.min(available.y * image_aspect);
                     let size = Vec2::new(width, width / image_aspect);
+                    let mut clicked_motion_center = None;
                     ui.centered_and_justified(|ui| {
                         let response = ui.image((texture.id(), size));
+                        if self.motion_pick_enabled && response.clicked() {
+                            if let Some(pointer) = response.interact_pointer_pos() {
+                                clicked_motion_center = Some((
+                                    f64::from(
+                                        (pointer.x - response.rect.left()) / response.rect.width(),
+                                    )
+                                    .clamp(0.0, 1.0),
+                                    f64::from(
+                                        (pointer.y - response.rect.top()) / response.rect.height(),
+                                    )
+                                    .clamp(0.0, 1.0),
+                                ));
+                            }
+                        }
+                        if let Some((center_x, center_y)) = self.motion_center {
+                            let center = Pos2::new(
+                                response.rect.left() + center_x as f32 * response.rect.width(),
+                                response.rect.top() + center_y as f32 * response.rect.height(),
+                            );
+                            ui.painter().circle_stroke(
+                                center,
+                                8.0,
+                                Stroke::new(2.0_f32, Color32::LIGHT_GREEN),
+                            );
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(center.x - 14.0, center.y),
+                                    Pos2::new(center.x + 14.0, center.y),
+                                ],
+                                Stroke::new(1.0_f32, Color32::LIGHT_GREEN),
+                            );
+                            ui.painter().line_segment(
+                                [
+                                    Pos2::new(center.x, center.y - 14.0),
+                                    Pos2::new(center.x, center.y + 14.0),
+                                ],
+                                Stroke::new(1.0_f32, Color32::LIGHT_GREEN),
+                            );
+                        }
                         if self.show_safe_guides {
                             let painter = ui.painter();
                             let rect = response.rect;
@@ -5198,6 +5246,15 @@ impl eframe::App for RustcutApp {
                             );
                         }
                     });
+                    if let Some(center) = clicked_motion_center {
+                        self.motion_center = Some(center);
+                        self.motion_pick_enabled = false;
+                        self.status = format!(
+                            "motion tracking point {:.0}% / {:.0}%",
+                            center.0 * 100.0,
+                            center.1 * 100.0
+                        );
+                    }
                 } else {
                     ui.label("no decodable source frame at playhead");
                 }
@@ -6434,6 +6491,7 @@ fn track_center_motion(
     frame_rate: f64,
     canvas_width: u32,
     canvas_height: u32,
+    center: Option<(f64, f64)>,
 ) -> Result<Vec<KeyframeTrack>, String> {
     if (clip.speed - 1.0).abs() > 0.000_001 {
         return Err("motion tracking currently requires speed 1x".into());
@@ -6484,8 +6542,12 @@ fn track_center_motion(
     }
     let frames = &output.stdout[..frame_count * frame_size];
     let template_size = (24usize).min(width / 4).min(height / 4).max(8);
-    let center_x = width as f64 / 2.0;
-    let center_y = height as f64 / 2.0;
+    let center_x = center
+        .map(|(x, _)| x.clamp(0.05, 0.95) * width as f64)
+        .unwrap_or(width as f64 / 2.0);
+    let center_y = center
+        .map(|(_, y)| y.clamp(0.05, 0.95) * height as f64)
+        .unwrap_or(height as f64 / 2.0);
     let start_x = (center_x.round() as usize).saturating_sub(template_size / 2);
     let start_y = (center_y.round() as usize).saturating_sub(template_size / 2);
     let template_mean = {
@@ -6839,7 +6901,7 @@ mod tests {
             keyframes: Vec::new(),
             group_id: None,
         };
-        let tracks = track_center_motion(&clip, 12.0, 320, 180).unwrap();
+        let tracks = track_center_motion(&clip, 12.0, 320, 180, None).unwrap();
         assert_eq!(tracks.len(), 2);
         assert!(tracks[0].points.len() >= 8);
         assert!(tracks[1].points.len() >= 8);
