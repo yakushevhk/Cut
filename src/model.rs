@@ -64,6 +64,10 @@ pub struct Canvas {
     pub background: String,
 }
 
+fn default_track_height() -> f64 {
+    42.0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Track {
     pub id: String,
@@ -71,6 +75,8 @@ pub struct Track {
     pub kind: TrackKind,
     pub muted: bool,
     pub locked: bool,
+    #[serde(default = "default_track_height")]
+    pub height: f64,
     pub clips: Vec<Clip>,
 }
 

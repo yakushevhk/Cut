@@ -42,6 +42,7 @@ fn project() -> Project {
         kind: TrackKind::Video,
         muted: false,
         locked: false,
+        height: 42.0,
         clips: vec![clip("a", 0.0, 2.0), clip("b", 3.0, 2.0)],
     });
     project.validate().unwrap();
@@ -179,6 +180,7 @@ fn can_add_track_transactionally() {
                 kind: TrackKind::Text,
                 muted: false,
                 locked: false,
+                height: 42.0,
                 clips: vec![],
             },
             index: None,
@@ -200,6 +202,7 @@ fn move_track_reorders_z_stack_transactionally() {
                 kind: TrackKind::Video,
                 muted: false,
                 locked: false,
+                height: 42.0,
                 clips: vec![],
             },
             index: None,
@@ -280,6 +283,7 @@ fn persistent_preview_stream_decodes_real_frames() {
         kind: TrackKind::Video,
         muted: false,
         locked: false,
+        height: 42.0,
         clips: vec![streaming_clip],
     });
     project.validate().unwrap();
@@ -338,6 +342,7 @@ fn persistent_preview_stream_supports_multiple_clips_and_gaps() {
         kind: TrackKind::Video,
         muted: false,
         locked: false,
+        height: 42.0,
         clips: vec![first, second],
     });
     project.validate().unwrap();
@@ -392,6 +397,7 @@ fn persistent_preview_stream_supports_text_overlays() {
         kind: TrackKind::Video,
         muted: false,
         locked: false,
+        height: 42.0,
         clips: vec![video],
     });
     let mut text = clip("caption", 0.0, 1.0);
@@ -404,6 +410,7 @@ fn persistent_preview_stream_supports_text_overlays() {
         kind: TrackKind::Text,
         muted: false,
         locked: false,
+        height: 42.0,
         clips: vec![text],
     });
     project.validate().unwrap();
@@ -461,6 +468,7 @@ fn persistent_preview_stream_supports_video_overlay_layers() {
         kind: TrackKind::Video,
         muted: false,
         locked: false,
+        height: 42.0,
         clips: vec![video],
     });
     let mut overlay = clip("overlay", 0.0, 1.0);
@@ -474,6 +482,7 @@ fn persistent_preview_stream_supports_video_overlay_layers() {
         kind: TrackKind::Video,
         muted: false,
         locked: false,
+        height: 42.0,
         clips: vec![overlay],
     });
     project.validate().unwrap();
@@ -541,6 +550,7 @@ fn persistent_preview_stream_supports_xfade_transitions() {
         kind: TrackKind::Video,
         muted: false,
         locked: false,
+        height: 42.0,
         clips: vec![first, second],
     });
     project.validate().unwrap();

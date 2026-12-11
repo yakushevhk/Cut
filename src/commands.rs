@@ -40,6 +40,10 @@ pub enum Command {
         track_id: String,
         name: String,
     },
+    SetTrackHeight {
+        track_id: String,
+        height: f64,
+    },
     SetTrackMuted {
         track_id: String,
         muted: bool,
@@ -313,6 +317,17 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 .track_mut(&track_id)
                 .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
             track.name = name;
+        }
+        Command::SetTrackHeight { track_id, height } => {
+            if !height.is_finite() || !(28.0..=160.0).contains(&height) {
+                return Err(CommandError::Invalid(
+                    "track height must be between 28 and 160 px".into(),
+                ));
+            }
+            let track = project
+                .track_mut(&track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            track.height = height;
         }
         Command::SetTrackMuted { track_id, muted } => {
             let track = project

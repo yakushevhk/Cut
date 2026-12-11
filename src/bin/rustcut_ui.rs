@@ -379,6 +379,7 @@ impl RustcutApp {
                     kind: track.kind,
                     muted: false,
                     locked: false,
+                    height: 42.0,
                     clips: Vec::new(),
                 });
             }
@@ -617,6 +618,7 @@ impl RustcutApp {
                 kind,
                 muted: false,
                 locked: false,
+                height: 42.0,
                 clips: Vec::new(),
             },
             index: None,
@@ -644,6 +646,7 @@ impl RustcutApp {
                     kind: TrackKind::Text,
                     muted: false,
                     locked: false,
+                    height: 42.0,
                     clips: Vec::new(),
                 },
                 index: None,
@@ -713,6 +716,7 @@ impl RustcutApp {
                     kind: TrackKind::Adjustment,
                     muted: false,
                     locked: false,
+                    height: 42.0,
                     clips: Vec::new(),
                 },
                 index: None,
@@ -836,6 +840,7 @@ impl RustcutApp {
                     kind: desired_kind,
                     muted: false,
                     locked: false,
+                    height: 42.0,
                     clips: Vec::new(),
                 },
                 index: None,
@@ -1706,6 +1711,16 @@ impl eframe::App for RustcutApp {
                                 self.execute(Command::CloseGap {
                                     track_id: track.id.clone(),
                                     at: self.playhead,
+                                });
+                            }
+                            let mut track_height = track.height;
+                            if ui
+                                .add(egui::Slider::new(&mut track_height, 28.0..=160.0).text("track height"))
+                                .changed()
+                            {
+                                self.execute(Command::SetTrackHeight {
+                                    track_id: track.id.clone(),
+                                    height: track_height,
                                 });
                             }
                             ui.label(format!(
@@ -3216,7 +3231,12 @@ fn draw_timeline(
     export_range: Option<(f64, f64)>,
 ) -> Vec<Command> {
     let available = ui.available_size();
-    let timeline_height = 45.0 + project.tracks.len() as f32 * 50.0;
+    let timeline_height = 45.0
+        + project
+            .tracks
+            .iter()
+            .map(|track| track.height.max(28.0) as f32 + 8.0)
+            .sum::<f32>();
     let desired = Vec2::new(available.x, timeline_height.max(150.0));
     let (rect, _timeline_frame_response) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
@@ -3247,7 +3267,6 @@ fn draw_timeline(
     let x_for_time =
         |time: f64| content_left + ((time - view_start) / visible_duration) as f32 * content_width;
     let pixels_per_second = content_width / visible_duration as f32;
-    let row_height = 42.0f32;
     let lane_gap = 8.0f32;
 
     let ruler_rect = Rect::from_min_size(
@@ -3365,8 +3384,11 @@ fn draw_timeline(
         .map(|track| track.id.clone())
         .collect::<Vec<_>>();
 
+    let mut lane_top = rect.top() + 30.0;
     for (track_index, track) in project.tracks.iter().enumerate() {
-        let top = rect.top() + 30.0 + track_index as f32 * (row_height + lane_gap);
+        let row_height = track.height.clamp(28.0, 160.0) as f32;
+        let top = lane_top;
+        lane_top += row_height + lane_gap;
         let lane = Rect::from_min_size(
             Pos2::new(content_left, top),
             Vec2::new(content_width, row_height),
