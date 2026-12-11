@@ -53,6 +53,7 @@ pub struct LayerTransform {
     pub y: f64,
     pub scale_x: f64,
     pub scale_y: f64,
+    pub rotation_degrees: f64,
     pub anchor_x: f64,
     pub anchor_y: f64,
 }
@@ -64,6 +65,7 @@ impl Default for LayerTransform {
             y: 0.0,
             scale_x: 1.0,
             scale_y: 1.0,
+            rotation_degrees: 0.0,
             anchor_x: 0.5,
             anchor_y: 0.5,
         }
@@ -114,19 +116,31 @@ pub fn composite(
             if y < 0 || y >= canvas_height as i64 {
                 continue;
             }
-            let src_y = ((dy as f64 + 0.5) / layer.transform.scale_y).floor() as u32;
-            if src_y >= layer.frame.height {
-                continue;
-            }
+            let anchor_x = scaled_width as f64 * layer.transform.anchor_x;
+            let anchor_y = scaled_height as f64 * layer.transform.anchor_y;
+            let angle = layer.transform.rotation_degrees.to_radians();
+            let cos = angle.cos();
+            let sin = angle.sin();
             for dx in 0..scaled_width {
                 let x = origin_x + dx;
                 if x < 0 || x >= canvas_width as i64 {
                     continue;
                 }
-                let src_x = ((dx as f64 + 0.5) / layer.transform.scale_x).floor() as u32;
-                if src_x >= layer.frame.width {
+                let local_x = dx as f64 + 0.5 - anchor_x;
+                let local_y = dy as f64 + 0.5 - anchor_y;
+                let unrotated_x = local_x * cos + local_y * sin + anchor_x;
+                let unrotated_y = -local_x * sin + local_y * cos + anchor_y;
+                let src_x = (unrotated_x / layer.transform.scale_x).floor() as i64;
+                let src_y = (unrotated_y / layer.transform.scale_y).floor() as i64;
+                if src_x < 0
+                    || src_y < 0
+                    || src_x >= layer.frame.width as i64
+                    || src_y >= layer.frame.height as i64
+                {
                     continue;
                 }
+                let src_x = src_x as u32;
+                let src_y = src_y as u32;
                 if let Some(mut src) = layer.frame.pixel(src_x, src_y) {
                     if let Some(mask) = &layer.mask {
                         let u = (src_x as f64 + 0.5) / layer.frame.width as f64;
