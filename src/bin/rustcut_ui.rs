@@ -752,6 +752,12 @@ impl RustcutApp {
 
 impl eframe::App for RustcutApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let dropped = ctx.input(|input| input.raw.dropped_files.clone());
+        for file in dropped {
+            if let Some(path) = file.path {
+                self.insert_media_asset(path.to_string_lossy().into_owned());
+            }
+        }
         let mut preview_finished = None;
         if let Some(receiver) = &self.preview_task {
             match receiver.try_recv() {
