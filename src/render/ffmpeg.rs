@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, mpsc};
 use thiserror::Error;
 
@@ -37,6 +37,54 @@ pub struct ExportReport {
     pub rendered_clips: usize,
     pub gap_segments: usize,
     pub duration_seconds: f64,
+}
+
+#[derive(Debug)]
+pub struct ExportProgress {
+    total_units: AtomicUsize,
+    completed_units: AtomicUsize,
+    stage: Mutex<String>,
+}
+
+impl Default for ExportProgress {
+    fn default() -> Self {
+        Self {
+            total_units: AtomicUsize::new(1),
+            completed_units: AtomicUsize::new(0),
+            stage: Mutex::new("preparing".into()),
+        }
+    }
+}
+
+impl ExportProgress {
+    pub fn fraction(&self) -> f32 {
+        let total = self.total_units.load(Ordering::Relaxed).max(1) as f32;
+        (self.completed_units.load(Ordering::Relaxed) as f32 / total).clamp(0.0, 1.0)
+    }
+
+    pub fn stage(&self) -> String {
+        self.stage
+            .lock()
+            .map(|stage| stage.clone())
+            .unwrap_or_default()
+    }
+
+    fn set_total(&self, total: usize) {
+        self.total_units.store(total.max(1), Ordering::Relaxed);
+    }
+
+    fn advance(&self, stage: impl Into<String>) {
+        self.completed_units.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut current) = self.stage.lock() {
+            *current = stage.into();
+        }
+    }
+
+    fn set_stage(&self, stage: impl Into<String>) {
+        if let Ok(mut current) = self.stage.lock() {
+            *current = stage.into();
+        }
+    }
 }
 
 struct TimelineSegment {
@@ -80,7 +128,7 @@ pub fn export_project_with_config(
     output: impl AsRef<Path>,
     config: &ExportConfig,
 ) -> Result<ExportReport, ExportError> {
-    export_project_with_depth(project, output, config, 0, None)
+    export_project_with_depth(project, output, config, 0, None, None)
 }
 
 pub fn export_project_with_config_cancelled(
@@ -88,8 +136,9 @@ pub fn export_project_with_config_cancelled(
     output: impl AsRef<Path>,
     config: &ExportConfig,
     cancelled: Arc<AtomicBool>,
+    progress: Arc<ExportProgress>,
 ) -> Result<ExportReport, ExportError> {
-    export_project_with_depth(project, output, config, 0, Some(cancelled))
+    export_project_with_depth(project, output, config, 0, Some(cancelled), Some(progress))
 }
 
 fn export_cancelled(cancelled: Option<&Arc<AtomicBool>>) -> bool {
@@ -102,6 +151,7 @@ fn export_project_with_depth(
     config: &ExportConfig,
     depth: usize,
     cancelled: Option<Arc<AtomicBool>>,
+    progress: Option<Arc<ExportProgress>>,
 ) -> Result<ExportReport, ExportError> {
     if export_cancelled(cancelled.as_ref()) {
         return Err(ExportError::Cancelled);
@@ -154,6 +204,7 @@ fn export_project_with_depth(
         &output,
         config,
         cancelled,
+        progress,
     );
     let _ = fs::remove_dir_all(&work);
     result
@@ -236,7 +287,12 @@ fn export_inner(
     output: &Path,
     config: &ExportConfig,
     cancelled: Option<Arc<AtomicBool>>,
+    progress: Option<Arc<ExportProgress>>,
 ) -> Result<ExportReport, ExportError> {
+    if let Some(progress) = &progress {
+        progress.set_total(clips.len() + 1);
+        progress.set_stage("rendering timeline");
+    }
     let mut segments = Vec::new();
     let mut rendered_clips = 0usize;
     let mut gap_segments = 0usize;
@@ -299,6 +355,13 @@ fn export_inner(
         });
         rendered_clips += 1;
         cursor = cursor.max(clip.end());
+        if let Some(progress) = &progress {
+            progress.advance(format!(
+                "rendered clip {} of {}",
+                clip_index + 1,
+                clips.len()
+            ));
+        }
     }
 
     if let Some(parent) = output.parent() {
@@ -312,8 +375,14 @@ fn export_inner(
     } else {
         output.to_path_buf()
     };
+    if let Some(progress) = &progress {
+        progress.set_stage("joining primary timeline");
+    }
     render_primary_timeline(&segments, work, &base_output, config)?;
     if needs_composite_pass {
+        if let Some(progress) = &progress {
+            progress.set_stage("compositing overlays and audio");
+        }
         apply_composite_pass(
             project,
             &base_output,
@@ -322,6 +391,10 @@ fn export_inner(
             &audio_clips,
             config,
         )?;
+    }
+
+    if let Some(progress) = &progress {
+        progress.advance("finished");
     }
 
     Ok(ExportReport {
@@ -370,6 +443,7 @@ fn prepare_compound_clips(
                 config,
                 depth + 1,
                 cancelled.clone(),
+                None,
             )?;
             let clip = &mut project.tracks[track_index].clips[clip_index];
             clip.asset.path = nested_output.to_string_lossy().into_owned();

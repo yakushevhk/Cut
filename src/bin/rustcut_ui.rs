@@ -12,8 +12,8 @@ use rustcut::model::{
     Transition, TransitionKind,
 };
 use rustcut::render::{
-    ExportConfig, ExportReport, PreviewStream, export_project_with_config_cancelled,
-    render_preview_ppm, start_primary_preview_stream,
+    ExportConfig, ExportProgress, ExportReport, PreviewStream,
+    export_project_with_config_cancelled, render_preview_ppm, start_primary_preview_stream,
 };
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
@@ -65,6 +65,7 @@ struct RustcutApp {
     export_audio_bitrate: String,
     export_task: Option<Receiver<Result<ExportReport, String>>>,
     export_cancelled: Option<Arc<AtomicBool>>,
+    export_progress: Option<Arc<ExportProgress>>,
     import_path: String,
     playing: bool,
     preview_task: Option<Receiver<(f64, Option<ColorImage>)>>,
@@ -108,6 +109,7 @@ impl Default for RustcutApp {
             export_audio_bitrate: "160k".into(),
             export_task: None,
             export_cancelled: None,
+            export_progress: None,
             import_path: String::new(),
             playing: false,
             preview_task: None,
@@ -218,18 +220,22 @@ impl RustcutApp {
             let (sender, receiver) = mpsc::channel();
             let cancelled = Arc::new(AtomicBool::new(false));
             let thread_cancelled = cancelled.clone();
+            let progress = Arc::new(ExportProgress::default());
+            let thread_progress = progress.clone();
             std::thread::spawn(move || {
                 let result = export_project_with_config_cancelled(
                     &project,
                     &output,
                     &config,
                     thread_cancelled,
+                    thread_progress,
                 )
                 .map_err(|error| error.to_string());
                 let _ = sender.send(result);
             });
             self.export_task = Some(receiver);
             self.export_cancelled = Some(cancelled);
+            self.export_progress = Some(progress);
             self.status = "exporting in background...".into();
         }
     }
@@ -947,6 +953,7 @@ impl eframe::App for RustcutApp {
         if let Some(result) = export_finished {
             self.export_task = None;
             self.export_cancelled = None;
+            self.export_progress = None;
             self.status = match result {
                 Ok(report) => format!(
                     "exported {} clips in {:.3}s",
@@ -1148,6 +1155,13 @@ impl eframe::App for RustcutApp {
                         cancelled.store(true, Ordering::Relaxed);
                         self.status = "cancelling export...".into();
                     }
+                }
+                if let Some(progress) = &self.export_progress {
+                    ui.add(
+                        egui::ProgressBar::new(progress.fraction())
+                            .desired_width(90.0)
+                            .text(progress.stage()),
+                    );
                 }
             });
             ui.horizontal(|ui| {
