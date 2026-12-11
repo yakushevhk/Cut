@@ -264,6 +264,8 @@ impl Default for Crop {
 pub struct Clip {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub color: Option<String>,
     pub asset: AssetRef,
     #[serde(default)]
     pub text_content: Option<String>,

@@ -97,6 +97,10 @@ pub enum Command {
         clip_id: String,
         pan: f64,
     },
+    SetClipColor {
+        clip_id: String,
+        color: Option<String>,
+    },
     SetSpeed {
         clip_id: String,
         speed: f64,
@@ -584,6 +588,9 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetPan { clip_id, pan } => {
             mutate_clip(project, &clip_id, |clip| clip.pan = pan)?;
+        }
+        Command::SetClipColor { clip_id, color } => {
+            mutate_clip(project, &clip_id, |clip| clip.color = color)?;
         }
         Command::SetSpeed { clip_id, speed } => {
             mutate_clip(project, &clip_id, |clip| clip.speed = speed)?;

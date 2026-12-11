@@ -404,6 +404,7 @@ impl RustcutApp {
         let clip = Clip {
             id: id.clone(),
             name: "New text".into(),
+            color: None,
             asset: AssetRef {
                 path: String::new(),
                 proxy_path: None,
@@ -468,6 +469,7 @@ impl RustcutApp {
         let clip = Clip {
             id: id.clone(),
             name: "Adjustment".into(),
+            color: None,
             asset: AssetRef {
                 path: String::new(),
                 proxy_path: None,
@@ -593,6 +595,7 @@ impl RustcutApp {
                 .and_then(|value| value.to_str())
                 .unwrap_or("imported media")
                 .into(),
+            color: None,
             asset: AssetRef {
                 path,
                 proxy_path: None,
@@ -1302,6 +1305,23 @@ impl eframe::App for RustcutApp {
                                 clip.timeline_start,
                                 clip.end()
                             ));
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("color");
+                                if ui.small_button("none").clicked() {
+                                    self.execute(Command::SetClipColor {
+                                        clip_id: selected.clone(),
+                                        color: None,
+                                    });
+                                }
+                                for color in ["blue", "green", "yellow", "orange", "red", "purple"] {
+                                    if ui.small_button(color).clicked() {
+                                        self.execute(Command::SetClipColor {
+                                            clip_id: selected.clone(),
+                                            color: Some(color.into()),
+                                        });
+                                    }
+                                }
+                            });
                             let mut transform = clip.transform.clone();
                             let original_transform = transform.clone();
                             ui.horizontal(|ui| {
@@ -2461,6 +2481,17 @@ fn upsert_keyframe(keyframes: &mut Vec<KeyframeTrack>, property: &str, time: f64
     }
 }
 
+fn clip_color(color: Option<&str>) -> Color32 {
+    match color {
+        Some("green") => Color32::from_rgb(54, 130, 82),
+        Some("yellow") => Color32::from_rgb(150, 130, 45),
+        Some("orange") => Color32::from_rgb(165, 95, 45),
+        Some("red") => Color32::from_rgb(155, 65, 65),
+        Some("purple") => Color32::from_rgb(115, 80, 155),
+        _ => Color32::from_rgb(55, 90, 145),
+    }
+}
+
 fn transition_kind_label(kind: TransitionKind) -> &'static str {
     match kind {
         TransitionKind::FadeBlack => "fade black",
@@ -3018,7 +3049,7 @@ fn draw_clip(
     let fill = if selected {
         Color32::from_rgb(70, 130, 210)
     } else {
-        Color32::from_rgb(55, 90, 145)
+        clip_color(clip.color.as_deref())
     };
     painter.rect_filled(clip_rect, 3.0, fill);
     let strip_rect = clip_rect.shrink2(Vec2::new(2.0, 2.0));
