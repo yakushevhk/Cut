@@ -1780,6 +1780,12 @@ fn draw_timeline(
         tick += tick_step;
     }
 
+    let track_ids = project
+        .tracks
+        .iter()
+        .map(|track| track.id.clone())
+        .collect::<Vec<_>>();
+
     for (track_index, track) in project.tracks.iter().enumerate() {
         let top = rect.top() + 30.0 + track_index as f32 * (row_height + lane_gap);
         let lane = Rect::from_min_size(
@@ -1919,6 +1925,7 @@ fn draw_timeline(
                 selected_clip,
                 waveforms.get(&clip.asset.path),
                 &snap_points,
+                &track_ids,
             ) {
                 commands.push(command);
             }
@@ -1949,6 +1956,7 @@ fn draw_clip(
     selected_clip: &mut Option<String>,
     waveform: Option<&Vec<f64>>,
     snap_points: &[f64],
+    track_ids: &[String],
 ) -> Option<Command> {
     let left = x_for_time(clip.timeline_start);
     let right = x_for_time(clip.end());
@@ -1966,7 +1974,7 @@ fn draw_clip(
         ui.id().with(("clip", &clip.id)),
         egui::Sense::click_and_drag(),
     );
-    let (body_drag_delta, body_total_drag) =
+    let (body_drag_delta, body_total_drag, body_drag_y, body_total_drag_y) =
         accumulated_drag(ui, &response, "clip-drag-origin", &clip.id);
 
     let left_handle_rect = Rect::from_min_max(
@@ -1987,12 +1995,12 @@ fn draw_clip(
         ui.id().with(("clip-right-handle", &clip.id)),
         egui::Sense::click_and_drag(),
     );
-    let (left_handle_delta, left_total_drag) =
+    let (left_handle_delta, left_total_drag, _, _) =
         accumulated_drag(ui, &left_response, "clip-left-origin", &clip.id);
-    let (right_handle_delta, right_total_drag) =
+    let (right_handle_delta, right_total_drag, _, _) =
         accumulated_drag(ui, &right_response, "clip-right-origin", &clip.id);
 
-    let mut clip_rect = base_rect.translate(Vec2::new(body_drag_delta, 0.0));
+    let mut clip_rect = base_rect.translate(Vec2::new(body_drag_delta, body_drag_y));
     if left_response.dragged() {
         clip_rect = Rect::from_min_max(
             Pos2::new(
@@ -2106,9 +2114,18 @@ fn draw_clip(
             new_start = snapped_start.max(0.0);
         }
         if (new_start - clip.timeline_start).abs() > 0.000_001 {
+            let lane_step = row_height + 8.0;
+            let current_index = track_ids
+                .iter()
+                .position(|candidate| candidate == track_id)
+                .unwrap_or(0) as f32;
+            let target_index = (current_index + body_total_drag_y / lane_step)
+                .round()
+                .clamp(0.0, track_ids.len().saturating_sub(1) as f32)
+                as usize;
             return Some(Command::MoveClip {
                 clip_id: clip.id.clone(),
-                target_track_id: track_id.to_owned(),
+                target_track_id: track_ids[target_index].clone(),
                 new_start,
             });
         }
@@ -2163,7 +2180,7 @@ fn accumulated_drag(
     response: &egui::Response,
     key: &str,
     clip_id: &str,
-) -> (f32, f32) {
+) -> (f32, f32, f32, f32) {
     let drag_state_id = ui.id().with((key, clip_id));
     if response.drag_started() {
         if let Some(position) = response.interact_pointer_pos() {
@@ -2180,14 +2197,19 @@ fn accumulated_drag(
     });
     let total_drag_delta = drag_origin
         .zip(pointer_position)
-        .map(|(origin, position)| position.x - origin.x)
-        .unwrap_or(0.0);
+        .map(|(origin, position)| position - origin)
+        .unwrap_or(Vec2::ZERO);
     let active_delta = if response.dragged() {
         total_drag_delta
     } else {
-        0.0
+        Vec2::ZERO
     };
-    (active_delta, total_drag_delta)
+    (
+        active_delta.x,
+        total_drag_delta.x,
+        active_delta.y,
+        total_drag_delta.y,
+    )
 }
 
 fn load_preview_frame(project: &Project, playhead: f64) -> Option<ColorImage> {
