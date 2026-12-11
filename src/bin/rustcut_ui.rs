@@ -231,6 +231,71 @@ impl RustcutApp {
         }
     }
 
+    fn compound_selected_clip(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((track, clip)) = project.find_clip(&selected) else {
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("compound project", &["json"])
+            .set_file_name(format!("{selected}.compound.json"))
+            .save_file()
+        else {
+            return;
+        };
+        let mut nested_project = Project::new(
+            format!("{selected}-compound"),
+            format!("{} compound", clip.name),
+            project.canvas.width,
+            project.canvas.height,
+            project.frame_rate,
+        );
+        nested_project.canvas.background = project.canvas.background.clone();
+        let mut nested_clip = clip.clone();
+        nested_clip.timeline_start = 0.0;
+        nested_project.tracks.push(Track {
+            id: format!("{selected}-nested-track"),
+            name: track.name.clone(),
+            kind: track.kind,
+            muted: false,
+            locked: false,
+            clips: vec![nested_clip],
+        });
+        if let Err(error) = nested_project.save_json(&path) {
+            self.status = format!("compound save failed: {error}");
+            return;
+        }
+        let mut outer = clip.clone();
+        outer.asset.path = path.to_string_lossy().into_owned();
+        outer.asset.proxy_path = None;
+        outer.asset.media_type = AssetType::Compound;
+        outer.source_in = 0.0;
+        outer.speed = 1.0;
+        outer.reverse = false;
+        outer.transform = Transform::default();
+        outer.effects.clear();
+        outer.keyframes.clear();
+        outer.mask = None;
+        outer.name = format!("{} compound", clip.name);
+        self.execute(Command::Batch {
+            commands: vec![
+                Command::RemoveClip {
+                    clip_id: selected.clone(),
+                },
+                Command::AddClip {
+                    track_id: track.id.clone(),
+                    clip: outer,
+                },
+            ],
+        });
+        self.status = "clip converted to nested compound".into();
+    }
+
     fn copy_selected(&mut self) {
         let Some(selected) = &self.selected_clip else {
             return;
@@ -2012,6 +2077,9 @@ impl eframe::App for RustcutApp {
                                         left_id: format!("{selected}-left"),
                                         right_id: format!("{selected}-right"),
                                     });
+                                }
+                                if ui.button("Compound").clicked() {
+                                    self.compound_selected_clip();
                                 }
                                 if ui.button("Duplicate").clicked() {
                                     self.execute(Command::DuplicateClip {
