@@ -405,6 +405,7 @@ pub enum EffectKind {
     Bass,
     Treble,
     LoudnessNormalize,
+    NoiseReduction,
     FadeIn,
     FadeOut,
     ChromaKey,

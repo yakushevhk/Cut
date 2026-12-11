@@ -65,6 +65,10 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                 let gain = number_param(&effect.params, "gain", 0.0).clamp(-24.0, 24.0);
                 filters.push(format!("treble=g={}", format_number(gain)));
             }
+            EffectKind::NoiseReduction => {
+                let amount = number_param(&effect.params, "amount", 12.0).clamp(1.0, 97.0);
+                filters.push(format!("afftdn=nr={}", format_number(amount)));
+            }
             EffectKind::LoudnessNormalize => {
                 filters.push("loudnorm=I=-16:TP=-1.5:LRA=11".into());
             }

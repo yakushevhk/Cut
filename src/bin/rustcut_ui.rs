@@ -2842,6 +2842,18 @@ impl eframe::App for RustcutApp {
                                             }
                                         }
                                     }
+                                    EffectKind::NoiseReduction => {
+                                        let mut amount = effect_amount(effect, "amount", 12.0);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut amount, 1.0..=60.0)
+                                                    .text("reduction dB"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"amount": amount});
+                                        }
+                                    }
                                     EffectKind::Echo => {
                                         let mut delay = effect_amount(effect, "delay", 120.0);
                                         let mut decay = effect_amount(effect, "decay", 0.35);
@@ -2939,6 +2951,7 @@ impl eframe::App for RustcutApp {
                                     ("+bass", EffectKind::Bass),
                                     ("+treble", EffectKind::Treble),
                                     ("+loudnorm", EffectKind::LoudnessNormalize),
+                                    ("+denoise", EffectKind::NoiseReduction),
                                     ("+chroma", EffectKind::ChromaKey),
                                     ("+fade in", EffectKind::FadeIn),
                                     ("+fade out", EffectKind::FadeOut),
@@ -3780,6 +3793,7 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::Bass => "bass",
         EffectKind::Treble => "treble",
         EffectKind::LoudnessNormalize => "loudness normalize",
+        EffectKind::NoiseReduction => "noise reduction",
         EffectKind::FadeIn => "fade in",
         EffectKind::FadeOut => "fade out",
         EffectKind::ChromaKey => "chroma key",
@@ -3808,6 +3822,7 @@ fn make_effect(kind: EffectKind) -> Effect {
             json!({"threshold": 0.3, "ratio": 4.0, "attack": 20.0, "release": 250.0})
         }
         EffectKind::Bass | EffectKind::Treble => json!({"gain": 0.0}),
+        EffectKind::NoiseReduction => json!({"amount": 12.0}),
         EffectKind::ChromaKey => json!({"color": "green", "similarity": 0.3, "blend": 0.1}),
         _ => json!({}),
     };
