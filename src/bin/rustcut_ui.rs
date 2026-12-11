@@ -2500,6 +2500,32 @@ impl eframe::App for RustcutApp {
                                 }
                             }
                         }
+                        if let Some(peaks) = self.waveforms.get(&path) {
+                            let desired = Vec2::new(110.0, 28.0);
+                            let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+                            let painter = ui.painter_at(rect);
+                            painter.rect_filled(rect, 2.0, Color32::from_rgb(26, 29, 35));
+                            if peaks.len() > 1 {
+                                let maximum = peaks.iter().copied().fold(0.001_f64, f64::max);
+                                let points = peaks
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(index, peak)| {
+                                        Pos2::new(
+                                            rect.left()
+                                                + rect.width() * index as f32
+                                                    / (peaks.len() - 1) as f32,
+                                            rect.center().y
+                                                - (*peak / maximum) as f32 * rect.height() * 0.42,
+                                        )
+                                    })
+                                    .collect::<Vec<_>>();
+                                painter.add(egui::Shape::line(
+                                    points,
+                                    Stroke::new(1.0_f32, Color32::from_rgb(90, 190, 255)),
+                                ));
+                            }
+                        }
                         if let Some(ref info) = info {
                             let mut details = format!("{:.2}s", info.duration);
                             if let (Some(width), Some(height)) = (info.width, info.height) {
