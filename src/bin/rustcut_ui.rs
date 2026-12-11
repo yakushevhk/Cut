@@ -2759,6 +2759,8 @@ impl eframe::App for RustcutApp {
                             &mut self.timeline_zoom,
                             &mut self.timeline_view_start,
                             self.snapping_enabled,
+                            self.export_range_enabled
+                                .then_some((self.export_range_start, self.export_range_end)),
                         );
                     });
                     for command in commands {
@@ -3211,6 +3213,7 @@ fn draw_timeline(
     timeline_zoom: &mut f64,
     timeline_view_start: &mut f64,
     snapping_enabled: bool,
+    export_range: Option<(f64, f64)>,
 ) -> Vec<Command> {
     let available = ui.available_size();
     let timeline_height = 45.0 + project.tracks.len() as f32 * 50.0;
@@ -3332,6 +3335,28 @@ fn draw_timeline(
             egui::FontId::proportional(10.0),
             Color32::from_rgb(255, 190, 80),
         );
+    }
+
+    if let Some((range_start, range_end)) = export_range {
+        let start_x = x_for_time(range_start.max(view_start));
+        let end_x = x_for_time(range_end.min(view_start + visible_duration));
+        if end_x > start_x {
+            let range_rect = Rect::from_min_max(
+                Pos2::new(start_x, ruler_rect.bottom()),
+                Pos2::new(end_x, rect.bottom() - 8.0),
+            );
+            painter.rect_filled(
+                range_rect,
+                0.0,
+                Color32::from_rgba_unmultiplied(70, 130, 210, 22),
+            );
+            painter.rect_stroke(
+                range_rect,
+                0.0,
+                Stroke::new(1.0_f32, Color32::from_rgb(70, 130, 210)),
+                egui::StrokeKind::Inside,
+            );
+        }
     }
 
     let track_ids = project
