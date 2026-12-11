@@ -114,6 +114,7 @@ struct RustcutApp {
     proxy_tasks: HashMap<String, Receiver<Result<PathBuf, String>>>,
     motion_track_tasks: HashMap<String, MotionTrackReceiver>,
     caption_task: Option<Receiver<Result<Vec<Caption>, String>>>,
+    tts_task: Option<Receiver<Result<String, String>>>,
     motion_pick_enabled: bool,
     motion_center: Option<(f64, f64)>,
     media_info_cache: HashMap<String, MediaInfo>,
@@ -188,6 +189,7 @@ impl Default for RustcutApp {
             proxy_tasks: HashMap::new(),
             motion_track_tasks: HashMap::new(),
             caption_task: None,
+            tts_task: None,
             motion_pick_enabled: false,
             motion_center: None,
             media_info_cache: HashMap::new(),
@@ -1574,6 +1576,43 @@ impl RustcutApp {
         self.status = "auto captions transcribing project audio...".into();
     }
 
+    fn start_text_to_speech(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            self.status = "select a text clip for speech synthesis".into();
+            return;
+        };
+        let Some(clip) = self
+            .project()
+            .and_then(|project| project.find_clip(&selected))
+            .map(|(_, clip)| clip.clone())
+        else {
+            return;
+        };
+        if clip.asset.media_type != AssetType::Text {
+            self.status = "select a text clip for speech synthesis".into();
+            return;
+        }
+        let Some(text) = clip
+            .text_content
+            .clone()
+            .filter(|text| !text.trim().is_empty())
+        else {
+            self.status = "text clip is empty".into();
+            return;
+        };
+        if self.tts_task.is_some() {
+            self.status = "speech synthesis already running".into();
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = synthesize_text_to_speech(&text);
+            let _ = sender.send(result);
+        });
+        self.tts_task = Some(receiver);
+        self.status = "synthesizing speech locally...".into();
+    }
+
     fn import_captions(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("SubRip captions", &["srt"])
@@ -2579,6 +2618,42 @@ impl eframe::App for RustcutApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
         }
 
+        let mut tts_finished = None;
+        let mut tts_disconnected = false;
+        if let Some(receiver) = &self.tts_task {
+            match receiver.try_recv() {
+                Ok(result) => tts_finished = Some(result),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => tts_disconnected = true,
+            }
+        }
+        if tts_finished.is_some() || tts_disconnected {
+            self.tts_task = None;
+        }
+        if let Some(result) = tts_finished {
+            match result {
+                Ok(path) => {
+                    if let Some(start) = self
+                        .selected_clip
+                        .as_deref()
+                        .and_then(|selected| {
+                            self.project()
+                                .and_then(|project| project.find_clip(selected))
+                        })
+                        .map(|(_, clip)| clip.timeline_start)
+                    {
+                        self.playhead = start;
+                    }
+                    self.insert_media_asset(path);
+                    self.status = "speech audio inserted".into();
+                }
+                Err(error) => self.status = format!("speech synthesis failed: {error}"),
+            }
+        }
+        if self.tts_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+
         let mut waveform_finished = Vec::new();
         let mut waveform_disconnected = Vec::new();
         for (path, receiver) in &self.waveform_tasks {
@@ -3567,6 +3642,9 @@ impl eframe::App for RustcutApp {
                                     }
                                     if ui.small_button("cut silence").clicked() {
                                         self.cut_selected_silences();
+                                    }
+                                    if ui.small_button("speech").clicked() {
+                                        self.start_text_to_speech();
                                     }
                                 });
                             }
@@ -5665,6 +5743,71 @@ fn draw_vectorscope(ui: &mut egui::Ui, image: &ColorImage) {
                 );
             }
         }
+    }
+}
+
+fn synthesize_text_to_speech(text: &str) -> Result<String, String> {
+    let cache_dir = cache_directory("speech");
+    let _ = std::fs::create_dir_all(&cache_dir);
+    let digest = text.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    });
+    let output = cache_dir.join(format!("speech-{digest:016x}.wav"));
+    if output.exists() {
+        return Ok(output.to_string_lossy().into_owned());
+    }
+    if let Ok(piper) = std::env::var("RUSTCUT_PIPER_BIN") {
+        let model = std::env::var("RUSTCUT_PIPER_MODEL")
+            .map_err(|_| "RUSTCUT_PIPER_MODEL must point to a Piper voice model".to_string())?;
+        let mut child = ProcessCommand::new(piper)
+            .arg("-m")
+            .arg(model)
+            .arg("-f")
+            .arg(&output)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("piper execution failed: {error}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            use std::io::Write;
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let result = child
+            .wait_with_output()
+            .map_err(|error| format!("piper execution failed: {error}"))?;
+        if result.status.success() && output.exists() {
+            return Ok(output.to_string_lossy().into_owned());
+        }
+        return Err(String::from_utf8_lossy(&result.stderr).trim().to_owned());
+    }
+    let executable = ["espeak-ng", "espeak"].into_iter().find(|candidate| {
+        ProcessCommand::new("which")
+            .arg(candidate)
+            .output()
+            .is_ok_and(|output| output.status.success())
+    });
+    let Some(executable) = executable else {
+        return Err(
+            "no local speech engine found; install espeak-ng or configure RUSTCUT_PIPER_BIN/RUSTCUT_PIPER_MODEL"
+                .into(),
+        );
+    };
+    let mut command = ProcessCommand::new(executable);
+    command.arg("-w").arg(&output);
+    if let Ok(voice) = std::env::var("RUSTCUT_TTS_VOICE") {
+        if !voice.trim().is_empty() {
+            command.arg("-v").arg(voice);
+        }
+    }
+    command.arg(text);
+    let result = command
+        .output()
+        .map_err(|error| format!("speech engine execution failed: {error}"))?;
+    if result.status.success() && output.exists() {
+        Ok(output.to_string_lossy().into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&result.stderr).trim().to_owned())
     }
 }
 
