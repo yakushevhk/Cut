@@ -1199,16 +1199,66 @@ pub fn render_preview_ppm(
             format_number(opacity),
             overlay_label
         ));
-        parts.push(format!(
-            "[{}][{}]overlay=x=(W-w)/2+{}+(0.5-{})*w:y=(H-h)/2+{}+(0.5-{})*h:shortest=1[{}]",
-            current,
-            overlay_label,
-            format_number(x),
-            format_number(clip.transform.anchor_x),
-            format_number(y),
-            format_number(clip.transform.anchor_y),
-            output_label
-        ));
+        if clip.blend_mode == BlendMode::Normal {
+            parts.push(format!(
+                "[{}][{}]overlay=x=(W-w)/2+{}+(0.5-{})*w:y=(H-h)/2+{}+(0.5-{})*h:shortest=1[{}]",
+                current,
+                overlay_label,
+                format_number(x),
+                format_number(clip.transform.anchor_x),
+                format_number(y),
+                format_number(clip.transform.anchor_y),
+                output_label
+            ));
+        } else {
+            let blend_base = format!("pbb{index}");
+            let canvas_base = format!("pbc{index}");
+            let final_base = format!("pbf{index}");
+            let canvas = format!("pcanvas{index}");
+            let positioned = format!("ppos{index}");
+            let positioned_a = format!("pposa{index}");
+            let positioned_b = format!("pposb{index}");
+            let alpha = format!("palpha{index}");
+            let blended = format!("pblend{index}");
+            let blend_rgb = format!("pblendrgb{index}");
+            let masked = format!("pmasked{index}");
+            parts.push(format!(
+                "[{}]split=3[{}][{}][{}]",
+                current, blend_base, canvas_base, final_base
+            ));
+            parts.push(format!(
+                "[{}]format=rgba,colorchannelmixer=aa=0[{}]",
+                canvas_base, canvas
+            ));
+            parts.push(format!(
+                "[{}][{}]overlay=x=(W-w)/2+{}+(0.5-{})*w:y=(H-h)/2+{}+(0.5-{})*h:shortest=1[{}]",
+                canvas,
+                overlay_label,
+                format_number(x),
+                format_number(clip.transform.anchor_x),
+                format_number(y),
+                format_number(clip.transform.anchor_y),
+                positioned
+            ));
+            parts.push(format!(
+                "[{}]format=rgba,split=2[{}][{}]",
+                positioned, positioned_a, positioned_b
+            ));
+            parts.push(format!(
+                "[{}][{}]blend=all_mode={}:all_opacity=1[{}]",
+                blend_base,
+                positioned_a,
+                ffmpeg_blend_mode(clip.blend_mode),
+                blended
+            ));
+            parts.push(format!("[{}]extractplanes=a[{}]", positioned_b, alpha));
+            parts.push(format!("[{}]format=rgb24[{}]", blended, blend_rgb));
+            parts.push(format!("[{}][{}]alphamerge[{}]", blend_rgb, alpha, masked));
+            parts.push(format!(
+                "[{}][{}]overlay=0:0:shortest=1[{}]",
+                final_base, masked, output_label
+            ));
+        }
         current = output_label;
     }
 
