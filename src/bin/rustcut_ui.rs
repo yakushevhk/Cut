@@ -16,6 +16,7 @@ use rustcut::render::{
 };
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
 use std::sync::mpsc::{self, Receiver};
@@ -71,6 +72,7 @@ struct RustcutApp {
     waveform_tasks: HashMap<String, Receiver<Result<Vec<f64>, String>>>,
     thumbnail_textures: HashMap<String, egui::TextureHandle>,
     thumbnail_tasks: HashMap<String, Receiver<Result<ColorImage, String>>>,
+    proxy_tasks: HashMap<String, Receiver<Result<PathBuf, String>>>,
     media_info_cache: HashMap<String, MediaInfo>,
     media_info_errors: HashMap<String, String>,
     autosave_revision: Option<u64>,
@@ -109,6 +111,7 @@ impl Default for RustcutApp {
             waveform_tasks: HashMap::new(),
             thumbnail_textures: HashMap::new(),
             thumbnail_tasks: HashMap::new(),
+            proxy_tasks: HashMap::new(),
             media_info_cache: HashMap::new(),
             media_info_errors: HashMap::new(),
             autosave_revision: None,
@@ -331,6 +334,7 @@ impl RustcutApp {
             name: "New text".into(),
             asset: AssetRef {
                 path: String::new(),
+                proxy_path: None,
                 media_type: AssetType::Text,
             },
             text_content: Some("New text".into()),
@@ -394,6 +398,7 @@ impl RustcutApp {
             name: "Adjustment".into(),
             asset: AssetRef {
                 path: String::new(),
+                proxy_path: None,
                 media_type: AssetType::Generated,
             },
             text_content: None,
@@ -501,7 +506,11 @@ impl RustcutApp {
                 .and_then(|value| value.to_str())
                 .unwrap_or("imported media")
                 .into(),
-            asset: AssetRef { path, media_type },
+            asset: AssetRef {
+                path,
+                proxy_path: None,
+                media_type,
+            },
             text_content: None,
             text_style: None,
             timeline_start: start,
@@ -523,6 +532,57 @@ impl RustcutApp {
         commands.push(Command::AddClip { track_id, clip });
         self.execute(Command::Batch { commands });
         self.selected_clip = Some(id);
+    }
+
+    fn start_proxy_generation(&mut self, path: String) {
+        let cache_dir = PathBuf::from("out/.cache/proxies");
+        if let Err(error) = std::fs::create_dir_all(&cache_dir) {
+            self.status = format!("proxy cache creation failed: {error}");
+            return;
+        }
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        path.hash(&mut hasher);
+        let output = cache_dir.join(format!("proxy-{:x}.mp4", hasher.finish()));
+        let input = path.clone();
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = ProcessCommand::new("ffmpeg")
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-i",
+                    &input,
+                    "-vf",
+                    "scale='min(640,iw)':-2",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "30",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "96k",
+                    "-movflags",
+                    "+faststart",
+                ])
+                .arg(&output)
+                .output()
+                .map_err(|error| error.to_string())
+                .and_then(|result| {
+                    if result.status.success() {
+                        Ok(output)
+                    } else {
+                        Err(String::from_utf8_lossy(&result.stderr).trim().to_owned())
+                    }
+                });
+            let _ = sender.send(result);
+        });
+        self.proxy_tasks.insert(path, receiver);
+        self.status = "generating preview proxy...".into();
     }
 
     fn start_audio_file(&mut self, path: PathBuf) {
@@ -698,6 +758,35 @@ impl eframe::App for RustcutApp {
         }
         if !self.waveform_tasks.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+
+        let mut proxy_finished = Vec::new();
+        let mut proxy_disconnected = Vec::new();
+        for (path, receiver) in &self.proxy_tasks {
+            match receiver.try_recv() {
+                Ok(result) => proxy_finished.push((path.clone(), result)),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => proxy_disconnected.push(path.clone()),
+            }
+        }
+        for (path, result) in proxy_finished {
+            self.proxy_tasks.remove(&path);
+            match result {
+                Ok(proxy_path) => {
+                    self.execute(Command::SetAssetProxy {
+                        source_path: path,
+                        proxy_path: Some(proxy_path.to_string_lossy().into_owned()),
+                    });
+                    self.status = "proxy generated for preview playback".into();
+                }
+                Err(error) => self.status = format!("proxy generation failed: {error}"),
+            }
+        }
+        for path in proxy_disconnected {
+            self.proxy_tasks.remove(&path);
+        }
+        if !self.proxy_tasks.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
 
         let mut thumbnail_finished = Vec::new();
@@ -1014,6 +1103,28 @@ impl eframe::App for RustcutApp {
                             ui.label(details);
                         } else if let Some(error) = error {
                             ui.label(format!("probe failed: {error}"));
+                        }
+                        let has_proxy = self.project().is_some_and(|project| {
+                            project
+                                .tracks
+                                .iter()
+                                .flat_map(|track| track.clips.iter())
+                                .any(|clip| {
+                                    clip.asset.path == path && clip.asset.proxy_path.is_some()
+                                })
+                        });
+                        if matches!(media_type, AssetType::Video) && !has_proxy {
+                            let generating = self.proxy_tasks.contains_key(&path);
+                            if ui
+                                .small_button(if generating { "proxy..." } else { "proxy" })
+                                .clicked()
+                                && !generating
+                            {
+                                self.start_proxy_generation(path.clone());
+                            }
+                        }
+                        if has_proxy {
+                            ui.label("proxy ready");
                         }
                         if ui.small_button("insert at playhead").clicked() {
                             self.insert_media_asset(path.clone());
@@ -1849,7 +1960,11 @@ impl eframe::App for RustcutApp {
                         {
                             continue;
                         }
-                        let path = clip.asset.path.clone();
+                        let path = clip
+                            .asset
+                            .proxy_path
+                            .clone()
+                            .unwrap_or_else(|| clip.asset.path.clone());
                         let time = clip.source_in + clip.source_duration() * 0.5;
                         let (sender, receiver) = mpsc::channel();
                         std::thread::spawn(move || {

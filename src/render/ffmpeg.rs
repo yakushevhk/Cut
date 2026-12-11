@@ -420,6 +420,15 @@ fn clip_handle_timing(clip: &Clip, pre_extension: f64, post_extension: f64) -> C
     }
 }
 
+fn preview_input_path(clip: &Clip) -> String {
+    clip.asset
+        .proxy_path
+        .as_deref()
+        .filter(|path| Path::new(path).exists())
+        .unwrap_or(&clip.asset.path)
+        .to_owned()
+}
+
 fn padded_video_filter(
     project: &Project,
     clip: &Clip,
@@ -570,7 +579,7 @@ pub fn start_primary_preview_stream(
                             "-t".into(),
                             format_time(timing.source_duration),
                             "-i".into(),
-                            clip.asset.path.clone(),
+                            preview_input_path(clip),
                         ]);
                     }
                     _ => {
@@ -580,7 +589,7 @@ pub fn start_primary_preview_stream(
                             "-t".into(),
                             format_time(timing.source_duration),
                             "-i".into(),
-                            clip.asset.path.clone(),
+                            preview_input_path(clip),
                         ]);
                     }
                 }
@@ -615,7 +624,7 @@ pub fn start_primary_preview_stream(
                     "-t".into(),
                     format_time(clip.duration),
                     "-i".into(),
-                    clip.asset.path.clone(),
+                    preview_input_path(clip),
                 ]);
             }
             _ => {
@@ -625,7 +634,7 @@ pub fn start_primary_preview_stream(
                     "-t".into(),
                     format_time(clip.source_duration()),
                     "-i".into(),
-                    clip.asset.path.clone(),
+                    preview_input_path(clip),
                 ]);
             }
         }
@@ -809,7 +818,7 @@ pub fn render_preview_ppm(
                     "-t".into(),
                     "0.2".into(),
                     "-i".into(),
-                    clip.asset.path.clone(),
+                    preview_input_path(clip),
                 ]);
             }
             _ => {
@@ -821,7 +830,7 @@ pub fn render_preview_ppm(
                     "-t".into(),
                     "0.2".into(),
                     "-i".into(),
-                    clip.asset.path.clone(),
+                    preview_input_path(clip),
                 ]);
             }
         }

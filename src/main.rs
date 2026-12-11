@@ -277,6 +277,7 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
             .into(),
         asset: AssetRef {
             path: path.to_string_lossy().into_owned(),
+            proxy_path: None,
             media_type,
         },
         text_content: None,
@@ -476,6 +477,7 @@ fn make_clip(
         name: name.into(),
         asset: AssetRef {
             path: source.to_string_lossy().into_owned(),
+            proxy_path: None,
             media_type: AssetType::Video,
         },
         text_content: None,

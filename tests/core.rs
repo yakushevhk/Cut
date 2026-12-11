@@ -10,6 +10,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
         name: id.into(),
         asset: AssetRef {
             path: "input.mp4".into(),
+            proxy_path: None,
             media_type: AssetType::Video,
         },
         text_content: None,

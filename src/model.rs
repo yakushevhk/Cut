@@ -295,6 +295,8 @@ pub struct Clip {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AssetRef {
     pub path: String,
+    #[serde(default)]
+    pub proxy_path: Option<String>,
     #[serde(rename = "type")]
     pub media_type: AssetType,
 }

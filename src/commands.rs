@@ -22,6 +22,10 @@ pub enum Command {
     SetFrameRate {
         frame_rate: f64,
     },
+    SetAssetProxy {
+        source_path: String,
+        proxy_path: Option<String>,
+    },
     AddMarker {
         marker: Marker,
     },
@@ -223,6 +227,19 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetFrameRate { frame_rate } => {
             project.frame_rate = frame_rate;
+        }
+        Command::SetAssetProxy {
+            source_path,
+            proxy_path,
+        } => {
+            for clip in project
+                .tracks
+                .iter_mut()
+                .flat_map(|track| track.clips.iter_mut())
+                .filter(|clip| clip.asset.path == source_path)
+            {
+                clip.asset.proxy_path = proxy_path.clone();
+            }
         }
         Command::AddMarker { marker } => {
             project.markers.push(marker);

@@ -26,7 +26,7 @@ Implemented:
 - scalar keyframe interpolation with linear/cubic easing/hold
 - CPU reference RGBA compositor primitive with center-relative transforms, source-over alpha blending, and normal/add/multiply/screen/overlay blend-mode semantics
 - render-graph node/dependency/cache-invalidation foundation plus deterministic logical project graph construction
-- ffprobe-backed media inspection, asynchronous waveform extraction/caching, media asset bin with metadata/reinsertion, and one-command media import
+- ffprobe-backed media inspection plus user-triggered preview proxy generation, asynchronous waveform extraction/caching, media asset bin with metadata/reinsertion, and one-command media import
 - non-destructive JSON project editing through CLI operations for split/move/trim/opacity/volume/remove/ripple-delete/slip
 - configurable FFmpeg export backend (codec/preset/CRF/audio codec/bitrate/pixel format)
   - trims and concatenates clips
