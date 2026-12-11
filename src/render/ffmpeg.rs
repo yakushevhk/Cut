@@ -93,7 +93,7 @@ struct TimelineSegment {
     transition_out: Option<Transition>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ExportConfig {
     pub video_codec: String,
     pub preset: String,
@@ -101,6 +101,8 @@ pub struct ExportConfig {
     pub audio_codec: String,
     pub audio_bitrate: String,
     pub pixel_format: String,
+    pub export_start: Option<f64>,
+    pub export_end: Option<f64>,
 }
 
 impl Default for ExportConfig {
@@ -112,6 +114,8 @@ impl Default for ExportConfig {
             audio_codec: "aac".into(),
             audio_bitrate: "160k".into(),
             pixel_format: "yuv420p".into(),
+            export_start: None,
+            export_end: None,
         }
     }
 }
@@ -393,6 +397,15 @@ fn export_inner(
         )?;
     }
 
+    let mut report_duration = effective_primary_duration(&segments);
+    if let Some(range_duration) = export_range_duration(config, report_duration) {
+        if let Some(progress) = &progress {
+            progress.set_stage("trimming export range");
+        }
+        trim_export_range(output, work, config)?;
+        report_duration = range_duration;
+    }
+
     if let Some(progress) = &progress {
         progress.advance("finished");
     }
@@ -401,8 +414,55 @@ fn export_inner(
         output: output.to_path_buf(),
         rendered_clips,
         gap_segments,
-        duration_seconds: effective_primary_duration(&segments),
+        duration_seconds: report_duration,
     })
+}
+
+fn export_range_duration(config: &ExportConfig, duration: f64) -> Option<f64> {
+    let start = config.export_start.unwrap_or(0.0).max(0.0);
+    let end = config.export_end.unwrap_or(duration).min(duration);
+    (end > start && (start > 0.000_001 || end < duration - 0.000_001)).then_some(end - start)
+}
+
+fn trim_export_range(output: &Path, work: &Path, config: &ExportConfig) -> Result<(), ExportError> {
+    let untrimmed = work.join("untrimmed-export.mp4");
+    if untrimmed.exists() {
+        fs::remove_file(&untrimmed)?;
+    }
+    fs::rename(output, &untrimmed)?;
+    let start = config.export_start.unwrap_or(0.0).max(0.0);
+    let mut args = vec![
+        "-hide_banner".into(),
+        "-y".into(),
+        "-ss".into(),
+        format_number(start),
+        "-i".into(),
+        untrimmed.to_string_lossy().into_owned(),
+    ];
+    if let Some(end) = config.export_end {
+        let duration = (end - start).max(0.0);
+        args.extend(["-t".into(), format_number(duration)]);
+    }
+    args.extend([
+        "-map".into(),
+        "0".into(),
+        "-c:v".into(),
+        config.video_codec.clone(),
+        "-preset".into(),
+        config.preset.clone(),
+        "-crf".into(),
+        config.crf.to_string(),
+        "-pix_fmt".into(),
+        config.pixel_format.clone(),
+        "-c:a".into(),
+        config.audio_codec.clone(),
+        "-b:a".into(),
+        config.audio_bitrate.clone(),
+        "-movflags".into(),
+        "+faststart".into(),
+        output.to_string_lossy().into_owned(),
+    ]);
+    run_ffmpeg(&args, "export range trim")
 }
 
 fn prepare_compound_clips(

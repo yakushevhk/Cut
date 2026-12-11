@@ -64,6 +64,9 @@ struct RustcutApp {
     export_preset: String,
     export_crf: u8,
     export_audio_bitrate: String,
+    export_range_enabled: bool,
+    export_range_start: f64,
+    export_range_end: f64,
     export_task: Option<Receiver<Result<ExportReport, String>>>,
     export_cancelled: Option<Arc<AtomicBool>>,
     export_progress: Option<Arc<ExportProgress>>,
@@ -113,6 +116,9 @@ impl Default for RustcutApp {
             export_preset: "veryfast".into(),
             export_crf: 20,
             export_audio_bitrate: "160k".into(),
+            export_range_enabled: false,
+            export_range_start: 0.0,
+            export_range_end: 5.0,
             export_task: None,
             export_cancelled: None,
             export_progress: None,
@@ -247,6 +253,8 @@ impl RustcutApp {
                 preset: self.export_preset.clone(),
                 crf: self.export_crf,
                 audio_bitrate: self.export_audio_bitrate.clone(),
+                export_start: self.export_range_enabled.then_some(self.export_range_start),
+                export_end: self.export_range_enabled.then_some(self.export_range_end),
                 ..ExportConfig::default()
             };
             let (sender, receiver) = mpsc::channel();
@@ -1405,6 +1413,11 @@ impl eframe::App for RustcutApp {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.export_audio_bitrate).desired_width(45.0),
                 );
+                ui.checkbox(&mut self.export_range_enabled, "range");
+                if self.export_range_enabled {
+                    ui.add(egui::DragValue::new(&mut self.export_range_start).speed(0.1));
+                    ui.add(egui::DragValue::new(&mut self.export_range_end).speed(0.1));
+                }
                 let export_button = ui.add_enabled(
                     self.export_task.is_none(),
                     egui::Button::new(if self.export_task.is_some() {
