@@ -1073,19 +1073,9 @@ pub fn render_preview_ppm(
             .find(|clip| clip.enabled && clip.timeline_start <= time && time < clip.end())
             .cloned()
     });
-    let active_overlays: Vec<Clip> = collect_overlay_clips(project)
+    let active_layers: Vec<VisualLayer> = collect_visual_layers(project)
         .into_iter()
-        .filter(|clip| clip.timeline_start <= time && time < clip.end())
-        .collect();
-    let active_text: Vec<Clip> = collect_text_clips(project)
-        .into_iter()
-        .filter(|clip| clip.timeline_start <= time && time < clip.end())
-        .collect();
-    let active_adjustments: Vec<Clip> = collect_visual_layers(project)
-        .into_iter()
-        .filter(|layer| layer.kind == VisualLayerKind::Adjustment)
-        .map(|layer| layer.clip.clone())
-        .filter(|clip| clip.timeline_start <= time && time < clip.end())
+        .filter(|layer| layer.clip.timeline_start <= time && time < layer.clip.end())
         .collect();
 
     let mut args = vec![
@@ -1108,8 +1098,11 @@ pub fn render_preview_ppm(
     if let Some(clip) = active_primary {
         media_inputs.push((clip, true));
     }
-    for clip in active_overlays {
-        media_inputs.push((clip, false));
+    for layer in active_layers
+        .iter()
+        .filter(|layer| layer.kind == VisualLayerKind::Media)
+    {
+        media_inputs.push((layer.clip.clone(), false));
     }
     for (clip, _) in &media_inputs {
         match clip.asset.media_type {
@@ -1163,196 +1156,34 @@ pub fn render_preview_ppm(
         parts.push("[0:v]format=rgba[base]".to_string());
     }
 
-    for (index, (clip, is_primary)) in media_inputs.iter().enumerate() {
-        if *is_primary {
-            continue;
+    for (visual_index, layer) in active_layers.into_iter().enumerate() {
+        let clip = layer.clip;
+        match layer.kind {
+            VisualLayerKind::Media => {
+                let Some((media_index, _)) = media_inputs
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (candidate, is_primary))| !*is_primary && candidate.id == clip.id)
+                else {
+                    continue;
+                };
+                push_preview_media_layer(
+                    project,
+                    time,
+                    &mut parts,
+                    &mut current,
+                    media_index + 1,
+                    visual_index,
+                    clip,
+                );
+            }
+            VisualLayerKind::Text => {
+                push_preview_text_layer(time, &mut parts, &mut current, visual_index, clip);
+            }
+            VisualLayerKind::Adjustment => {
+                push_preview_adjustment_layer(&mut parts, &mut current, visual_index, clip);
+            }
         }
-        let input_index = index + 1;
-        let overlay_label = format!("pov{index}");
-        let output_label = format!("pvout{index}");
-        let local_time = time - clip.timeline_start;
-        let scale_x = animated_property(
-            clip,
-            "transform.scale_x",
-            local_time,
-            clip.transform.scale_x,
-        )
-        .max(0.001);
-        let scale_y = animated_property(
-            clip,
-            "transform.scale_y",
-            local_time,
-            clip.transform.scale_y,
-        )
-        .max(0.001);
-        let opacity = animated_property(clip, "opacity", local_time, clip.opacity).clamp(0.0, 1.0);
-        let x = animated_property(clip, "transform.x", local_time, clip.transform.x);
-        let y = animated_property(clip, "transform.y", local_time, clip.transform.y);
-        let rotation_degrees = animated_property(
-            clip,
-            "transform.rotation_degrees",
-            local_time,
-            clip.transform.rotation_degrees,
-        );
-        let rotation = if rotation_degrees.abs() > 0.000_001 {
-            format!(
-                "rotate={}:c=none,",
-                format_number(rotation_degrees.to_radians())
-            )
-        } else {
-            String::new()
-        };
-        let mut overlay_prefilters = Vec::new();
-        if let Some(crop) = crop_filter(clip) {
-            overlay_prefilters.push(crop);
-        }
-        if let Some(mask) = mask_filter(clip, false) {
-            overlay_prefilters.push(mask);
-        }
-        overlay_prefilters.extend(effect_filters(clip));
-        if clip.transform.flip_horizontal {
-            overlay_prefilters.push("hflip".into());
-        }
-        if clip.transform.flip_vertical {
-            overlay_prefilters.push("vflip".into());
-        }
-        let prefilter = if overlay_prefilters.is_empty() {
-            rotation.clone()
-        } else {
-            format!("{},{}", overlay_prefilters.join(","), rotation)
-        };
-        parts.push(format!(
-            "[{input_index}:v]{}scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS-STARTPTS,format=rgba,colorchannelmixer=aa={}[{}]",
-            prefilter,
-            format_number(scale_x),
-            format_number(scale_y),
-            format_number(project.frame_rate),
-            format_number(opacity),
-            overlay_label
-        ));
-        if clip.blend_mode == BlendMode::Normal {
-            parts.push(format!(
-                "[{}][{}]overlay=x=(W-w)/2+{}+(0.5-{})*w:y=(H-h)/2+{}+(0.5-{})*h:shortest=1[{}]",
-                current,
-                overlay_label,
-                format_number(x),
-                format_number(clip.transform.anchor_x),
-                format_number(y),
-                format_number(clip.transform.anchor_y),
-                output_label
-            ));
-        } else {
-            let blend_base = format!("pbb{index}");
-            let canvas_base = format!("pbc{index}");
-            let final_base = format!("pbf{index}");
-            let canvas = format!("pcanvas{index}");
-            let positioned = format!("ppos{index}");
-            let positioned_a = format!("pposa{index}");
-            let positioned_b = format!("pposb{index}");
-            let alpha = format!("palpha{index}");
-            let blended = format!("pblend{index}");
-            let blend_rgb = format!("pblendrgb{index}");
-            let masked = format!("pmasked{index}");
-            parts.push(format!(
-                "[{}]split=3[{}][{}][{}]",
-                current, blend_base, canvas_base, final_base
-            ));
-            parts.push(format!(
-                "[{}]format=rgba,colorchannelmixer=aa=0[{}]",
-                canvas_base, canvas
-            ));
-            parts.push(format!(
-                "[{}][{}]overlay=x=(W-w)/2+{}+(0.5-{})*w:y=(H-h)/2+{}+(0.5-{})*h:shortest=1[{}]",
-                canvas,
-                overlay_label,
-                format_number(x),
-                format_number(clip.transform.anchor_x),
-                format_number(y),
-                format_number(clip.transform.anchor_y),
-                positioned
-            ));
-            parts.push(format!(
-                "[{}]format=rgba,split=2[{}][{}]",
-                positioned, positioned_a, positioned_b
-            ));
-            parts.push(format!(
-                "[{}][{}]blend=all_mode={}:all_opacity=1[{}]",
-                blend_base,
-                positioned_a,
-                ffmpeg_blend_mode(clip.blend_mode),
-                blended
-            ));
-            parts.push(format!("[{}]extractplanes=a[{}]", positioned_b, alpha));
-            parts.push(format!("[{}]format=rgb24[{}]", blended, blend_rgb));
-            parts.push(format!("[{}][{}]alphamerge[{}]", blend_rgb, alpha, masked));
-            parts.push(format!(
-                "[{}][{}]overlay=0:0:shortest=1[{}]",
-                final_base, masked, output_label
-            ));
-        }
-        current = output_label;
-    }
-
-    for (index, clip) in active_text.iter().enumerate() {
-        let output_label = format!("pvtext{index}");
-        let style = clip.text_style.clone().unwrap_or_default();
-        let local_time = time - clip.timeline_start;
-        let scale_x = animated_property(
-            clip,
-            "transform.scale_x",
-            local_time,
-            clip.transform.scale_x,
-        )
-        .max(0.1);
-        let x = animated_property(clip, "transform.x", local_time, clip.transform.x);
-        let y = animated_property(clip, "transform.y", local_time, clip.transform.y);
-        let font_size = (style.font_size * scale_x).clamp(8.0, 400.0);
-        let content = clip
-            .text_content
-            .as_deref()
-            .unwrap_or(clip.asset.path.as_str());
-        let escaped = escape_drawtext(content);
-        let font_file = style
-            .font_file
-            .as_deref()
-            .unwrap_or("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
-        let font_file = escape_drawtext(font_file);
-        let color = sanitize_color(&style.color, "white");
-        let border_color = sanitize_color(&style.border_color, "black@0.75");
-        let shadow_color = sanitize_color(&style.shadow_color, "black@0.6");
-        let background_color = sanitize_color(&style.background_color, "black@0");
-        parts.push(format!(
-            "[{}]drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:x={}+{}:y=(h-text_h)/2+{}[{}]",
-            current,
-            font_file,
-            escaped,
-            format_number(font_size),
-            color,
-            format_number(style.border_width),
-            border_color,
-            format_number(style.shadow_x),
-            format_number(style.shadow_y),
-            shadow_color,
-            if style.box_padding > 0.0 { 1 } else { 0 },
-            background_color,
-            format_number(style.box_padding),
-            format_number(style.line_spacing),
-            text_align_x_base(style.align),
-            format_number(x),
-            format_number(y),
-            output_label
-        ));
-        current = output_label;
-    }
-
-    for (index, clip) in active_adjustments.iter().enumerate() {
-        let filters = adjustment_effect_filters(clip);
-        if filters.is_empty() {
-            continue;
-        }
-        let output_label = format!("pvadjust{index}");
-        parts.push(format!("[{current}]{}[{output_label}]", filters.join(",")));
-        current = output_label;
     }
 
     let final_filter = if (config.preview_scale - 1.0).abs() > 0.000_001 {
@@ -1390,6 +1221,213 @@ pub fn render_preview_ppm(
         });
     }
     Ok(output.stdout)
+}
+
+fn push_preview_media_layer(
+    project: &Project,
+    time: f64,
+    parts: &mut Vec<String>,
+    current: &mut String,
+    input_index: usize,
+    index: usize,
+    clip: &Clip,
+) {
+    let overlay_label = format!("pov{index}");
+    let output_label = format!("pvout{index}");
+    let local_time = time - clip.timeline_start;
+    let scale_x = animated_property(
+        clip,
+        "transform.scale_x",
+        local_time,
+        clip.transform.scale_x,
+    )
+    .max(0.001);
+    let scale_y = animated_property(
+        clip,
+        "transform.scale_y",
+        local_time,
+        clip.transform.scale_y,
+    )
+    .max(0.001);
+    let opacity = animated_property(clip, "opacity", local_time, clip.opacity).clamp(0.0, 1.0);
+    let x = animated_property(clip, "transform.x", local_time, clip.transform.x);
+    let y = animated_property(clip, "transform.y", local_time, clip.transform.y);
+    let rotation_degrees = animated_property(
+        clip,
+        "transform.rotation_degrees",
+        local_time,
+        clip.transform.rotation_degrees,
+    );
+    let rotation = if rotation_degrees.abs() > 0.000_001 {
+        format!(
+            "rotate={}:c=none,",
+            format_number(rotation_degrees.to_radians())
+        )
+    } else {
+        String::new()
+    };
+    let mut overlay_prefilters = Vec::new();
+    if let Some(crop) = crop_filter(clip) {
+        overlay_prefilters.push(crop);
+    }
+    if let Some(mask) = mask_filter(clip, false) {
+        overlay_prefilters.push(mask);
+    }
+    overlay_prefilters.extend(effect_filters(clip));
+    if clip.transform.flip_horizontal {
+        overlay_prefilters.push("hflip".into());
+    }
+    if clip.transform.flip_vertical {
+        overlay_prefilters.push("vflip".into());
+    }
+    let prefilter = if overlay_prefilters.is_empty() {
+        rotation.clone()
+    } else {
+        format!("{},{}", overlay_prefilters.join(","), rotation)
+    };
+    parts.push(format!(
+            "[{input_index}:v]{}scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS-STARTPTS,format=rgba,colorchannelmixer=aa={}[{}]",
+            prefilter,
+            format_number(scale_x),
+            format_number(scale_y),
+            format_number(project.frame_rate),
+            format_number(opacity),
+            overlay_label
+        ));
+    if clip.blend_mode == BlendMode::Normal {
+        parts.push(format!(
+            "[{}][{}]overlay=x=(W-w)/2+{}+(0.5-{})*w:y=(H-h)/2+{}+(0.5-{})*h:shortest=1[{}]",
+            current,
+            overlay_label,
+            format_number(x),
+            format_number(clip.transform.anchor_x),
+            format_number(y),
+            format_number(clip.transform.anchor_y),
+            output_label
+        ));
+    } else {
+        let blend_base = format!("pbb{index}");
+        let canvas_base = format!("pbc{index}");
+        let final_base = format!("pbf{index}");
+        let canvas = format!("pcanvas{index}");
+        let positioned = format!("ppos{index}");
+        let positioned_a = format!("pposa{index}");
+        let positioned_b = format!("pposb{index}");
+        let alpha = format!("palpha{index}");
+        let blended = format!("pblend{index}");
+        let blend_rgb = format!("pblendrgb{index}");
+        let masked = format!("pmasked{index}");
+        parts.push(format!(
+            "[{}]split=3[{}][{}][{}]",
+            current, blend_base, canvas_base, final_base
+        ));
+        parts.push(format!(
+            "[{}]format=rgba,colorchannelmixer=aa=0[{}]",
+            canvas_base, canvas
+        ));
+        parts.push(format!(
+            "[{}][{}]overlay=x=(W-w)/2+{}+(0.5-{})*w:y=(H-h)/2+{}+(0.5-{})*h:shortest=1[{}]",
+            canvas,
+            overlay_label,
+            format_number(x),
+            format_number(clip.transform.anchor_x),
+            format_number(y),
+            format_number(clip.transform.anchor_y),
+            positioned
+        ));
+        parts.push(format!(
+            "[{}]format=rgba,split=2[{}][{}]",
+            positioned, positioned_a, positioned_b
+        ));
+        parts.push(format!(
+            "[{}][{}]blend=all_mode={}:all_opacity=1[{}]",
+            blend_base,
+            positioned_a,
+            ffmpeg_blend_mode(clip.blend_mode),
+            blended
+        ));
+        parts.push(format!("[{}]extractplanes=a[{}]", positioned_b, alpha));
+        parts.push(format!("[{}]format=rgb24[{}]", blended, blend_rgb));
+        parts.push(format!("[{}][{}]alphamerge[{}]", blend_rgb, alpha, masked));
+        parts.push(format!(
+            "[{}][{}]overlay=0:0:shortest=1[{}]",
+            final_base, masked, output_label
+        ));
+    }
+    *current = output_label;
+}
+
+fn push_preview_text_layer(
+    time: f64,
+    parts: &mut Vec<String>,
+    current: &mut String,
+    index: usize,
+    clip: &Clip,
+) {
+    let output_label = format!("pvtext{index}");
+    let style = clip.text_style.clone().unwrap_or_default();
+    let local_time = time - clip.timeline_start;
+    let scale_x = animated_property(
+        clip,
+        "transform.scale_x",
+        local_time,
+        clip.transform.scale_x,
+    )
+    .max(0.1);
+    let x = animated_property(clip, "transform.x", local_time, clip.transform.x);
+    let y = animated_property(clip, "transform.y", local_time, clip.transform.y);
+    let font_size = (style.font_size * scale_x).clamp(8.0, 400.0);
+    let content = clip
+        .text_content
+        .as_deref()
+        .unwrap_or(clip.asset.path.as_str());
+    let escaped = escape_drawtext(content);
+    let font_file = style
+        .font_file
+        .as_deref()
+        .unwrap_or("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+    let font_file = escape_drawtext(font_file);
+    let color = sanitize_color(&style.color, "white");
+    let border_color = sanitize_color(&style.border_color, "black@0.75");
+    let shadow_color = sanitize_color(&style.shadow_color, "black@0.6");
+    let background_color = sanitize_color(&style.background_color, "black@0");
+    parts.push(format!(
+            "[{}]drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:x={}+{}:y=(h-text_h)/2+{}[{}]",
+            current,
+            font_file,
+            escaped,
+            format_number(font_size),
+            color,
+            format_number(style.border_width),
+            border_color,
+            format_number(style.shadow_x),
+            format_number(style.shadow_y),
+            shadow_color,
+            if style.box_padding > 0.0 { 1 } else { 0 },
+            background_color,
+            format_number(style.box_padding),
+            format_number(style.line_spacing),
+            text_align_x_base(style.align),
+            format_number(x),
+            format_number(y),
+            output_label
+        ));
+    *current = output_label;
+}
+
+fn push_preview_adjustment_layer(
+    parts: &mut Vec<String>,
+    current: &mut String,
+    index: usize,
+    clip: &Clip,
+) {
+    let filters = adjustment_effect_filters(clip);
+    if filters.is_empty() {
+        return;
+    }
+    let output_label = format!("pvadjust{index}");
+    parts.push(format!("[{current}]{}[{output_label}]", filters.join(",")));
+    *current = output_label;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1449,54 +1487,6 @@ fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
         }
     }
     layers
-}
-
-fn collect_overlay_clips(project: &Project) -> Vec<Clip> {
-    let primary_id = project.primary_video_track().map(|track| track.id.as_str());
-    let mut clips = Vec::new();
-    for track in &project.tracks {
-        if track.muted || Some(track.id.as_str()) == primary_id {
-            continue;
-        }
-        if !matches!(
-            track.kind,
-            crate::model::TrackKind::Video | crate::model::TrackKind::Sticker
-        ) {
-            continue;
-        }
-        clips.extend(
-            track
-                .ordered_clips()
-                .into_iter()
-                .filter(|clip| clip.enabled)
-                .cloned(),
-        );
-    }
-    clips
-}
-
-fn collect_text_clips(project: &Project) -> Vec<Clip> {
-    let mut clips = Vec::new();
-    for track in &project.tracks {
-        if track.muted || track.kind != crate::model::TrackKind::Text {
-            continue;
-        }
-        clips.extend(
-            track
-                .ordered_clips()
-                .into_iter()
-                .filter(|clip| {
-                    clip.enabled && clip.asset.media_type == crate::model::AssetType::Text
-                })
-                .cloned(),
-        );
-    }
-    clips.sort_by(|a, b| {
-        a.timeline_start
-            .partial_cmp(&b.timeline_start)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    clips
 }
 
 fn collect_audio_clips(project: &Project) -> Vec<Clip> {
