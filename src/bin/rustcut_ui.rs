@@ -3653,6 +3653,17 @@ impl eframe::App for RustcutApp {
                                             effect.params = json!({"strength": strength});
                                         }
                                     }
+                                    EffectKind::Reverb => {
+                                        for (key, label) in [("room", "room"), ("wet", "wet mix")] {
+                                            let mut value = effect_amount(effect, key, 0.3);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, 0.0..=1.0).text(label))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
                                     EffectKind::PitchShift => {
                                         let mut semitones = effect_amount(effect, "semitones", 0.0);
                                         if ui
@@ -3779,6 +3790,7 @@ impl eframe::App for RustcutApp {
                                     ("+loudnorm", EffectKind::LoudnessNormalize),
                                     ("+denoise", EffectKind::NoiseReduction),
                                     ("+pitch", EffectKind::PitchShift),
+                                    ("+reverb", EffectKind::Reverb),
                                     ("+video denoise", EffectKind::VideoDenoise),
                                     ("+curves", EffectKind::Curves),
                                     ("+color balance", EffectKind::ColorBalance),
@@ -4958,6 +4970,7 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::LoudnessNormalize => "loudness normalize",
         EffectKind::NoiseReduction => "noise reduction",
         EffectKind::PitchShift => "pitch shift",
+        EffectKind::Reverb => "reverb",
         EffectKind::VideoDenoise => "video denoise",
         EffectKind::Curves => "curves",
         EffectKind::ColorBalance => "color balance",
@@ -4993,6 +5006,7 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::Bass | EffectKind::Treble => json!({"gain": 0.0}),
         EffectKind::NoiseReduction => json!({"amount": 12.0}),
         EffectKind::PitchShift => json!({"semitones": 0.0}),
+        EffectKind::Reverb => json!({"room": 0.45, "wet": 0.3}),
         EffectKind::VideoDenoise => json!({"strength": 4.0}),
         EffectKind::Curves => json!({"shadows": 0.0, "midtones": 0.0, "highlights": 0.0}),
         EffectKind::ColorBalance => {

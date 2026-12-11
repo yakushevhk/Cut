@@ -77,6 +77,25 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                     format_number(ratio)
                 ));
             }
+            EffectKind::Reverb => {
+                let room = number_param(&effect.params, "room", 0.45).clamp(0.0, 1.0);
+                let wet = number_param(&effect.params, "wet", 0.3).clamp(0.0, 1.0);
+                let first = 35.0 + room * 90.0;
+                let second = first * 1.7;
+                let third = first * 2.6;
+                let decay = (0.18 + room * 0.45).min(0.9);
+                filters.push(format!(
+                    "aecho={}:{}:{}|{}|{}:{}|{}|{}",
+                    format_number(1.0 - wet * 0.45),
+                    format_number(wet.max(0.05)),
+                    format_number(first),
+                    format_number(second),
+                    format_number(third),
+                    format_number(decay),
+                    format_number(decay * 0.65),
+                    format_number(decay * 0.42)
+                ));
+            }
             EffectKind::LoudnessNormalize => {
                 filters.push("loudnorm=I=-16:TP=-1.5:LRA=11".into());
             }

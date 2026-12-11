@@ -452,6 +452,7 @@ pub enum EffectKind {
     LoudnessNormalize,
     NoiseReduction,
     PitchShift,
+    Reverb,
     VideoDenoise,
     Curves,
     ColorBalance,
