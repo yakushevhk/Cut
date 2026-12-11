@@ -28,7 +28,7 @@ Implemented:
   - renders timed text overlays with editable content/font size/color/border/line spacing
   - mixes additional audio clips with delay/volume/tempo normalization
 - CLI demo that generates source media and exports a real MP4
-- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/text styling, split/ripple-delete, undo/redo, play/pause transport, asynchronous source-frame preview, and non-blocking background export trigger
+- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/text styling, split/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview, and non-blocking background export trigger
 
 Not implemented yet:
 
@@ -54,7 +54,7 @@ cargo clippy --all-targets -- -D warnings
 cargo run --bin rustcut_ui -- out/demo.project.json
 ```
 
-The UI preview is currently an approximate asynchronous source-frame preview. The Export button uses the full FFmpeg render pipeline.
+The UI preview is currently an approximate asynchronous composited video/text/overlay preview. The Export button uses the full FFmpeg render pipeline.
 
 ## Run the demo
 
@@ -75,6 +75,7 @@ cargo run -- import input.mp4 project.json "Project name"
 cargo run -- inspect input.mp4
 cargo run -- waveform input.mp4 256
 cargo run -- edit project.json split clip-1 4.0 --out edited.json
+cargo run -- preview project.json 4.0 frame.ppm
 cargo run -- validate project.json
 cargo run -- export project.json output.mp4
 ```

@@ -10,6 +10,8 @@ pub enum ExportError {
     Validation(#[from] ValidationError),
     #[error("no primary unmuted video track")]
     NoVideoTrack,
+    #[error("invalid render input: {0}")]
+    InvalidInput(String),
     #[error("ffmpeg executable not found or failed to start: {0}")]
     Spawn(std::io::Error),
     #[error("ffmpeg failed for {context}: {stderr}")]
@@ -180,6 +182,199 @@ fn export_inner(
         gap_segments,
         duration_seconds: cursor,
     })
+}
+
+/// Renders one approximately composited RGB frame as a binary PPM image.
+///
+/// This is a lightweight preview path: it samples source media near the target
+/// time and applies static transforms/effects/text, but does not evaluate
+/// animated keyframes or perform audio rendering.
+pub fn render_preview_ppm(
+    project: &Project,
+    time: f64,
+    config: &ExportConfig,
+) -> Result<Vec<u8>, ExportError> {
+    project.validate()?;
+    if !time.is_finite() || time < 0.0 {
+        return Err(ExportError::InvalidInput(
+            "preview time must be finite and non-negative".into(),
+        ));
+    }
+
+    let active_primary = project.primary_video_track().and_then(|track| {
+        track
+            .clips
+            .iter()
+            .find(|clip| clip.timeline_start <= time && time < clip.end())
+            .cloned()
+    });
+    let active_overlays: Vec<Clip> = collect_overlay_clips(project)
+        .into_iter()
+        .filter(|clip| clip.timeline_start <= time && time < clip.end())
+        .collect();
+    let active_text: Vec<Clip> = collect_text_clips(project)
+        .into_iter()
+        .filter(|clip| clip.timeline_start <= time && time < clip.end())
+        .collect();
+
+    let mut args = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-f".into(),
+        "lavfi".into(),
+        "-t".into(),
+        "0.2".into(),
+        "-i".into(),
+        format!(
+            "color=c=black:s={}x{}:r={}",
+            project.canvas.width,
+            project.canvas.height,
+            format_number(project.frame_rate)
+        ),
+    ];
+    let mut media_inputs = Vec::new();
+    if let Some(clip) = active_primary {
+        media_inputs.push((clip, true));
+    }
+    for clip in active_overlays {
+        media_inputs.push((clip, false));
+    }
+    for (clip, _) in &media_inputs {
+        match clip.asset.media_type {
+            crate::model::AssetType::Image => {
+                args.extend([
+                    "-loop".into(),
+                    "1".into(),
+                    "-t".into(),
+                    "0.2".into(),
+                    "-i".into(),
+                    clip.asset.path.clone(),
+                ]);
+            }
+            _ => {
+                let local_time = (time - clip.timeline_start).max(0.0);
+                let source_time = clip.source_in + local_time * clip.speed;
+                args.extend([
+                    "-ss".into(),
+                    format_time(source_time),
+                    "-t".into(),
+                    "0.2".into(),
+                    "-i".into(),
+                    clip.asset.path.clone(),
+                ]);
+            }
+        }
+    }
+
+    let mut parts = Vec::new();
+    let mut current = "base".to_string();
+    if let Some((index, (_, _))) = media_inputs
+        .iter()
+        .enumerate()
+        .find(|(_, (_, is_primary))| *is_primary)
+    {
+        let input_index = index + 1;
+        let clip = &media_inputs[index].0;
+        let chain = video_filter_chain(project, clip, config);
+        parts.push(format!("[{input_index}:v]{chain},format=rgba[base]"));
+    } else {
+        parts.push("[0:v]format=rgba[base]".to_string());
+    }
+
+    for (index, (clip, is_primary)) in media_inputs.iter().enumerate() {
+        if *is_primary {
+            continue;
+        }
+        let input_index = index + 1;
+        let overlay_label = format!("pov{index}");
+        let output_label = format!("pvout{index}");
+        let rotation = if clip.transform.rotation_degrees.abs() > 0.000_001 {
+            format!(
+                "rotate={}:c=none,",
+                format_number(clip.transform.rotation_degrees.to_radians())
+            )
+        } else {
+            String::new()
+        };
+        parts.push(format!(
+            "[{input_index}:v]{}scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS-STARTPTS,format=rgba,colorchannelmixer=aa={}[{}]",
+            rotation,
+            format_number(clip.transform.scale_x.max(0.001)),
+            format_number(clip.transform.scale_y.max(0.001)),
+            format_number(project.frame_rate),
+            format_number(clip.opacity.clamp(0.0, 1.0)),
+            overlay_label
+        ));
+        parts.push(format!(
+            "[{}][{}]overlay=x=(W-w)/2+{}:y=(H-h)/2+{}:shortest=1[{}]",
+            current,
+            overlay_label,
+            format_number(clip.transform.x),
+            format_number(clip.transform.y),
+            output_label
+        ));
+        current = output_label;
+    }
+
+    for (index, clip) in active_text.iter().enumerate() {
+        let output_label = format!("pvtext{index}");
+        let style = clip.text_style.clone().unwrap_or_default();
+        let font_size = (style.font_size * clip.transform.scale_x.max(0.1)).clamp(8.0, 400.0);
+        let content = clip
+            .text_content
+            .as_deref()
+            .unwrap_or(clip.asset.path.as_str());
+        let escaped = escape_drawtext(content);
+        let font_file = style
+            .font_file
+            .as_deref()
+            .unwrap_or("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+        let font_file = escape_drawtext(font_file);
+        let color = sanitize_color(&style.color, "white");
+        let border_color = sanitize_color(&style.border_color, "black@0.75");
+        parts.push(format!(
+            "[{}]drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:line_spacing={}:x=(w-text_w)/2+{}:y=(h-text_h)/2+{}[{}]",
+            current,
+            font_file,
+            escaped,
+            format_number(font_size),
+            color,
+            format_number(style.border_width),
+            border_color,
+            format_number(style.line_spacing),
+            format_number(clip.transform.x),
+            format_number(clip.transform.y),
+            output_label
+        ));
+        current = output_label;
+    }
+
+    parts.push(format!("[{current}]format=rgb24[pvfinal]"));
+    args.extend([
+        "-filter_complex".into(),
+        parts.join(";"),
+        "-map".into(),
+        "[pvfinal]".into(),
+        "-frames:v".into(),
+        "1".into(),
+        "-f".into(),
+        "image2pipe".into(),
+        "-vcodec".into(),
+        "ppm".into(),
+        "pipe:1".into(),
+    ]);
+    let output = Command::new("ffmpeg")
+        .args(&args)
+        .output()
+        .map_err(ExportError::Spawn)?;
+    if !output.status.success() {
+        return Err(ExportError::Ffmpeg {
+            context: "composited preview".into(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        });
+    }
+    Ok(output.stdout)
 }
 
 fn collect_overlay_clips(project: &Project) -> Vec<Clip> {

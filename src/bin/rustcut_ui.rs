@@ -4,7 +4,7 @@ use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
 use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::probe_media;
 use rustcut::model::{AssetRef, AssetType, Clip, Project, Track, TrackKind, Transform};
-use rustcut::render::{ExportReport, export_project};
+use rustcut::render::{ExportConfig, ExportReport, export_project, render_preview_ppm};
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
 use std::sync::mpsc::{self, Receiver};
@@ -254,8 +254,10 @@ impl eframe::App for RustcutApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let mut preview_finished = None;
         if let Some(receiver) = &self.preview_task {
-            if let Ok(result) = receiver.try_recv() {
-                preview_finished = Some(result);
+            match receiver.try_recv() {
+                Ok(result) => preview_finished = Some(result),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => self.preview_task = None,
             }
         }
         if let Some((time, image)) = preview_finished {
@@ -265,6 +267,9 @@ impl eframe::App for RustcutApp {
                     Some(ctx.load_texture("rustcut-preview", image, egui::TextureOptions::LINEAR));
                 self.preview_time = time;
             }
+        }
+        if self.preview_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         let mut export_finished = None;
         if let Some(receiver) = &self.export_task {
@@ -563,7 +568,7 @@ impl eframe::App for RustcutApp {
                     let time = self.playhead;
                     let (sender, receiver) = mpsc::channel();
                     std::thread::spawn(move || {
-                        let _ = sender.send((time, load_source_preview(&project, time)));
+                        let _ = sender.send((time, load_preview_frame(&project, time)));
                     });
                     self.preview_task = Some(receiver);
                 }
@@ -578,7 +583,7 @@ impl eframe::App for RustcutApp {
                 } else {
                     ui.label("no decodable source frame at playhead");
                 }
-                ui.label("preview is currently source-frame only; export uses the full FFmpeg render pipeline");
+                ui.label("preview is composited asynchronously; export additionally renders timing, fades, speed, and audio");
             } else {
                 ui.label("open a project to preview");
             }
@@ -884,6 +889,13 @@ fn accumulated_drag(
         0.0
     };
     (active_delta, total_drag_delta)
+}
+
+fn load_preview_frame(project: &Project, playhead: f64) -> Option<ColorImage> {
+    render_preview_ppm(project, playhead, &ExportConfig::default())
+        .ok()
+        .and_then(|ppm| parse_ppm(&ppm))
+        .or_else(|| load_source_preview(project, playhead))
 }
 
 fn load_source_preview(project: &Project, playhead: f64) -> Option<ColorImage> {

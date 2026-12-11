@@ -4,7 +4,7 @@ use rustcut::model::{
     AssetRef, AssetType, Clip, Effect, EffectKind, KeyframeTrack, Project, Track, TrackKind,
     Transform,
 };
-use rustcut::render::export_project;
+use rustcut::render::{ExportConfig, export_project, render_preview_ppm};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -87,6 +87,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             engine.project().save_json(&destination)?;
             println!("edited project: {destination}");
         }
+        Some("preview") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut preview PROJECT.json TIME OUTPUT.ppm")?;
+            let time = args
+                .next()
+                .and_then(|value| value.parse::<f64>().ok())
+                .ok_or("usage: rustcut preview PROJECT.json TIME OUTPUT.ppm")?;
+            let output = args
+                .next()
+                .ok_or("usage: rustcut preview PROJECT.json TIME OUTPUT.ppm")?;
+            let project = Project::load_json(project_path)?;
+            let ppm = render_preview_ppm(&project, time, &ExportConfig::default())?;
+            std::fs::write(&output, ppm)?;
+            println!("preview: {output}");
+        }
         Some("export") => {
             let project_path = args
                 .next()
@@ -125,7 +141,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             eprintln!(
-                "rustcut — clean-room Rust video editor vertical slice\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut export PROJECT.json OUTPUT.mp4\n  rustcut demo [OUTPUT.mp4]"
+                "rustcut — clean-room Rust video editor vertical slice\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut preview PROJECT.json TIME OUTPUT.ppm\n  rustcut export PROJECT.json OUTPUT.mp4\n  rustcut demo [OUTPUT.mp4]"
             );
             std::process::exit(2);
         }
