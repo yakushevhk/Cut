@@ -1050,6 +1050,12 @@ pub fn render_preview_ppm(
         .into_iter()
         .filter(|clip| clip.timeline_start <= time && time < clip.end())
         .collect();
+    let active_adjustments: Vec<Clip> = collect_visual_layers(project)
+        .into_iter()
+        .filter(|layer| layer.kind == VisualLayerKind::Adjustment)
+        .map(|layer| layer.clip.clone())
+        .filter(|clip| clip.timeline_start <= time && time < clip.end())
+        .collect();
 
     let mut args = vec![
         "-hide_banner".into(),
@@ -1255,6 +1261,16 @@ pub fn render_preview_ppm(
             format_number(y),
             output_label
         ));
+        current = output_label;
+    }
+
+    for (index, clip) in active_adjustments.iter().enumerate() {
+        let filters = adjustment_effect_filters(clip);
+        if filters.is_empty() {
+            continue;
+        }
+        let output_label = format!("pvadjust{index}");
+        parts.push(format!("[{current}]{}[{output_label}]", filters.join(",")));
         current = output_label;
     }
 
