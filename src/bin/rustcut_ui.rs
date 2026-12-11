@@ -4356,6 +4356,10 @@ fn draw_rgb_histogram(ui: &mut egui::Ui, image: &ColorImage) {
     draw_series(&luma, Color32::from_rgba_unmultiplied(240, 240, 240, 180));
 }
 
+fn quantize_to_frame(time: f64, frame_rate: f64) -> f64 {
+    (time * frame_rate.max(1.0)).round() / frame_rate.max(1.0)
+}
+
 fn format_timecode(seconds: f64, frame_rate: f64) -> String {
     let fps = frame_rate.max(1.0);
     let total_frames = (seconds.max(0.0) * fps).round() as u64;
@@ -5309,6 +5313,7 @@ fn draw_clip(
         {
             new_start = snapped_start.max(0.0);
         }
+        new_start = quantize_to_frame(new_start, project.frame_rate);
         if (new_start - clip.timeline_start).abs() > 0.000_001 {
             let lane_step = row_height + 8.0;
             let current_index = track_ids
@@ -5360,6 +5365,7 @@ fn draw_clip(
         {
             new_start = (*point).clamp(0.0, clip.end() - 0.001);
         }
+        new_start = quantize_to_frame(new_start, project.frame_rate);
         if (new_start - clip.timeline_start).abs() > 0.000_001 {
             return Some(Command::TrimClip {
                 clip_id: clip.id.clone(),
@@ -5379,6 +5385,7 @@ fn draw_clip(
         {
             new_end = (*point).max(clip.timeline_start + 0.001);
         }
+        new_end = quantize_to_frame(new_end, project.frame_rate);
         if (new_end - clip.end()).abs() > 0.000_001 {
             return Some(Command::TrimClip {
                 clip_id: clip.id.clone(),
