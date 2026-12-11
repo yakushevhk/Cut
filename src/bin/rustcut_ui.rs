@@ -1530,7 +1530,7 @@ impl eframe::App for RustcutApp {
                                             effect.params = json!({"amount": amount});
                                         }
                                     }
-                                    EffectKind::Contrast | EffectKind::Saturation => {
+                                    EffectKind::Contrast | EffectKind::Saturation | EffectKind::Gamma => {
                                         let mut amount = effect_amount(effect, "amount", 1.0);
                                         if ui
                                             .add(
@@ -1540,6 +1540,25 @@ impl eframe::App for RustcutApp {
                                             .changed()
                                         {
                                             effect.params = json!({"amount": amount});
+                                        }
+                                    }
+                                    EffectKind::Temperature => {
+                                        let mut kelvin = effect_amount(effect, "kelvin", 6500.0);
+                                        let mut mix = effect_amount(effect, "mix", 1.0);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut kelvin, 1000.0..=12000.0)
+                                                    .text("kelvin"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params["kelvin"] = json!(kelvin);
+                                        }
+                                        if ui
+                                            .add(egui::Slider::new(&mut mix, 0.0..=1.0).text("mix"))
+                                            .changed()
+                                        {
+                                            effect.params["mix"] = json!(mix);
                                         }
                                     }
                                     EffectKind::Blur => {
@@ -1734,6 +1753,8 @@ impl eframe::App for RustcutApp {
                                     ("+bright", EffectKind::Brightness),
                                     ("+contrast", EffectKind::Contrast),
                                     ("+sat", EffectKind::Saturation),
+                                    ("+gamma", EffectKind::Gamma),
+                                    ("+temp", EffectKind::Temperature),
                                     ("+blur", EffectKind::Blur),
                                     ("+sharp", EffectKind::Sharpen),
                                     ("+gray", EffectKind::Grayscale),
@@ -2383,6 +2404,8 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::Brightness => "brightness",
         EffectKind::Contrast => "contrast",
         EffectKind::Saturation => "saturation",
+        EffectKind::Gamma => "gamma",
+        EffectKind::Temperature => "temperature",
         EffectKind::Blur => "blur",
         EffectKind::Sharpen => "sharpen",
         EffectKind::Grayscale => "grayscale",
@@ -2408,7 +2431,10 @@ fn effect_label(kind: &EffectKind) -> &'static str {
 fn make_effect(kind: EffectKind) -> Effect {
     let params = match kind {
         EffectKind::Brightness => json!({"amount": 0.0}),
-        EffectKind::Contrast | EffectKind::Saturation => json!({"amount": 1.0}),
+        EffectKind::Contrast | EffectKind::Saturation | EffectKind::Gamma => {
+            json!({"amount": 1.0})
+        }
+        EffectKind::Temperature => json!({"kelvin": 6500.0, "mix": 1.0}),
         EffectKind::Blur => json!({"sigma": 2.0}),
         EffectKind::Sharpen => json!({"amount": 1.0}),
         EffectKind::HueRotate => json!({"degrees": 90.0}),

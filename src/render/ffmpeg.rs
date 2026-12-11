@@ -1872,6 +1872,19 @@ fn adjustment_effect_filters(clip: &Clip) -> Vec<String> {
                 let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
                 filters.push(format!("eq=saturation={}", format_number(amount)));
             }
+            EffectKind::Gamma => {
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.1, 10.0);
+                filters.push(format!("eq=gamma={}", format_number(amount)));
+            }
+            EffectKind::Temperature => {
+                let kelvin = number_param(&effect.params, "kelvin", 6500.0).clamp(1000.0, 40000.0);
+                let mix = number_param(&effect.params, "mix", 1.0).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "colortemperature=temperature={}:mix={}",
+                    format_number(kelvin),
+                    format_number(mix)
+                ));
+            }
             EffectKind::Blur => {
                 let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
                 filters.push(format!("gblur=sigma={}", format_number(sigma)));
@@ -1932,6 +1945,19 @@ fn effect_filters(clip: &Clip) -> Vec<String> {
             EffectKind::Saturation => {
                 let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
                 filters.push(format!("eq=saturation={}", format_number(amount)));
+            }
+            EffectKind::Gamma => {
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.1, 10.0);
+                filters.push(format!("eq=gamma={}", format_number(amount)));
+            }
+            EffectKind::Temperature => {
+                let kelvin = number_param(&effect.params, "kelvin", 6500.0).clamp(1000.0, 40000.0);
+                let mix = number_param(&effect.params, "mix", 1.0).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "colortemperature=temperature={}:mix={}",
+                    format_number(kelvin),
+                    format_number(mix)
+                ));
             }
             EffectKind::Blur => {
                 let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);

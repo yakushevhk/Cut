@@ -351,6 +351,8 @@ pub enum EffectKind {
     Brightness,
     Contrast,
     Saturation,
+    Gamma,
+    Temperature,
     Blur,
     Sharpen,
     Grayscale,
