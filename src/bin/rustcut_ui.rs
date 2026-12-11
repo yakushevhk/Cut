@@ -76,6 +76,7 @@ struct RustcutApp {
     export_cancelled: Option<Arc<AtomicBool>>,
     export_progress: Option<Arc<ExportProgress>>,
     import_path: String,
+    media_filter: String,
     playing: bool,
     loop_playback: bool,
     preview_task: Option<Receiver<(f64, Option<ColorImage>)>>,
@@ -131,6 +132,7 @@ impl Default for RustcutApp {
             export_cancelled: None,
             export_progress: None,
             import_path: String::new(),
+            media_filter: String::new(),
             playing: false,
             loop_playback: false,
             preview_task: None,
@@ -1799,11 +1801,22 @@ impl eframe::App for RustcutApp {
             }
         }
 
+        let media_filter_lower = self.media_filter.to_lowercase();
+        if !media_filter_lower.is_empty() {
+            media_entries
+                .retain(|(path, _, _, _)| path.to_lowercase().contains(&media_filter_lower));
+        }
+
         egui::SidePanel::left("media_browser")
             .default_width(165.0)
             .resizable(true)
             .show(ctx, |ui| {
                 ui.heading("Media");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.media_filter)
+                        .hint_text("filter media")
+                        .desired_width(145.0),
+                );
                 ui.horizontal(|ui| {
                     if ui.small_button("import captions").clicked() {
                         self.import_captions();
