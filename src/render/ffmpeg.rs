@@ -178,11 +178,15 @@ fn export_project_with_depth(
         .map(|clip| {
             let mut clip = clip.clone();
             let solo_active = project.tracks.iter().any(|track| track.solo);
-            clip.volume *= if solo_active && !track.solo {
-                0.0
+            let audible = !track.muted && (!solo_active || track.solo);
+            if let Some(automation) = track.volume_keyframes.iter().find(|keyframes| {
+                keyframes.property == "track.volume" && !keyframes.points.is_empty()
+            }) {
+                clip.keyframes.push(automation.clone());
+                clip.volume *= if audible { 1.0 } else { 0.0 };
             } else {
-                track.volume * project.master_volume
-            };
+                clip.volume *= if audible { track.volume } else { 0.0 };
+            }
             clip
         })
         .collect();
@@ -231,7 +235,9 @@ fn export_project_with_depth(
         progress,
     );
     let result = if result.is_ok() && depth == 0 {
-        embed_marker_chapters(project, &output, config).and(result)
+        embed_marker_chapters(project, &output, config)
+            .and_then(|_| apply_master_volume_export(project, &output, config))
+            .and(result)
     } else {
         result
     };
@@ -483,6 +489,52 @@ fn export_inner(
         gap_segments,
         duration_seconds: report_duration,
     })
+}
+
+fn apply_master_volume_export(
+    project: &Project,
+    output: &Path,
+    config: &ExportConfig,
+) -> Result<(), ExportError> {
+    let Some(filter) = master_volume_filter(project) else {
+        return Ok(());
+    };
+    let extension = output
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("mp4");
+    let mut temporary_name = output
+        .file_name()
+        .unwrap_or_else(|| std::ffi::OsStr::new("export"))
+        .to_os_string();
+    temporary_name.push(format!(".master-{}.{}", std::process::id(), extension));
+    let temporary = output.with_file_name(temporary_name);
+    let args = vec![
+        "-hide_banner".into(),
+        "-y".into(),
+        "-i".into(),
+        output.to_string_lossy().into_owned(),
+        "-map".into(),
+        "0".into(),
+        "-c:v".into(),
+        "copy".into(),
+        "-af".into(),
+        filter,
+        "-c:a".into(),
+        config.audio_codec.clone(),
+        "-b:a".into(),
+        config.audio_bitrate.clone(),
+        "-map_chapters".into(),
+        "0".into(),
+        temporary.to_string_lossy().into_owned(),
+    ];
+    let result = run_ffmpeg(&args, "master volume automation");
+    if result.is_ok() && temporary.exists() {
+        fs::rename(&temporary, output)?;
+    } else {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 fn embed_marker_chapters(
@@ -2054,9 +2106,6 @@ fn apply_composite_pass(
     let audio_map = if audible_inputs.is_empty() {
         "0:a?".to_string()
     } else {
-        let master = master_volume_filter(project)
-            .map(|filter| format!(",{filter}"))
-            .unwrap_or_default();
         let mut normal_labels = vec!["[0:a]".to_string()];
         let mut ducking_labels = Vec::new();
         let mut ducking_amount = 0.0_f64;
@@ -2102,10 +2151,9 @@ fn apply_composite_pass(
             final_labels
         };
         parts.push(format!(
-            "{}amix=inputs={}:duration=first:dropout_transition=0,alimiter=limit=0.95{}[aout]",
+            "{}amix=inputs={}:duration=first:dropout_transition=0,alimiter=limit=0.95[aout]",
             final_labels.concat(),
-            final_labels.len(),
-            master
+            final_labels.len()
         ));
         "[aout]".to_string()
     };
