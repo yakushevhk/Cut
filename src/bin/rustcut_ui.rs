@@ -2762,7 +2762,10 @@ impl eframe::App for RustcutApp {
                     {
                         self.execute(Command::SetFrameRate { frame_rate });
                     }
-                    ui.label(format!("duration {:.3}s", project.duration()));
+                    ui.label(format!(
+                        "duration {}",
+                        format_timecode(project.duration(), project.frame_rate)
+                    ));
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
                         ui.label("markers");
@@ -3971,7 +3974,10 @@ impl eframe::App for RustcutApp {
                             });
                         });
                     ui.horizontal(|ui| {
-                        ui.label(format!("playhead {:.2}s", self.playhead));
+                        ui.label(format!(
+                            "playhead {}",
+                            format_timecode(self.playhead, project.frame_rate)
+                        ));
                         if ui
                             .button(if self.playing {
                                 if self.playback_rate == 1.0 {
@@ -4348,6 +4354,17 @@ fn draw_rgb_histogram(ui: &mut egui::Ui, image: &ColorImage) {
     draw_series(&green, Color32::from_rgb(70, 220, 90));
     draw_series(&blue, Color32::from_rgb(70, 130, 240));
     draw_series(&luma, Color32::from_rgba_unmultiplied(240, 240, 240, 180));
+}
+
+fn format_timecode(seconds: f64, frame_rate: f64) -> String {
+    let fps = frame_rate.max(1.0);
+    let total_frames = (seconds.max(0.0) * fps).round() as u64;
+    let frames = total_frames % fps.round().max(1.0) as u64;
+    let total_seconds = total_frames / fps.round().max(1.0) as u64;
+    let hours = total_seconds / 3600;
+    let minutes = (total_seconds / 60) % 60;
+    let secs = total_seconds % 60;
+    format!("{hours:02}:{minutes:02}:{secs:02}:{frames:02}")
 }
 
 fn clip_property_value(clip: &Clip, property: &str) -> f64 {
@@ -4844,7 +4861,7 @@ fn draw_timeline(
         painter.text(
             Pos2::new(x + 3.0, ruler_rect.top() + 2.0),
             egui::Align2::LEFT_TOP,
-            format!("{tick:.1}s"),
+            format_timecode(tick, project.frame_rate),
             egui::FontId::proportional(10.0),
             Color32::from_gray(180),
         );
