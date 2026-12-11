@@ -1553,7 +1553,7 @@ impl eframe::App for RustcutApp {
                             if clip.asset.media_type == AssetType::Compound {
                                 ui.horizontal_wrapped(|ui| {
                                     if ui.small_button("edit compound").clicked() {
-                                        self.open_compound_clip(&clip);
+                                        self.open_compound_clip(clip);
                                     }
                                     ui.label("nested project");
                                 });
