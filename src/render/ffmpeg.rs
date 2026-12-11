@@ -550,31 +550,47 @@ fn apply_composite_pass(
         let input_index = index + 1;
         let overlay_label = format!("ov{index}");
         let output_label = format!("vout{index}");
-        let scale_x = clip.transform.scale_x.max(0.001);
-        let scale_y = clip.transform.scale_y.max(0.001);
-        let opacity = clip.opacity.clamp(0.0, 1.0);
         let start = clip.timeline_start;
         let end = clip.end();
-        let rotation = if clip.transform.rotation_degrees.abs() > 0.000_001 {
-            format!(
-                "rotate={}:c=none,",
-                format_number(clip.transform.rotation_degrees.to_radians())
+        let scale_x_expression = format!(
+            "max({},0.001)",
+            keyframed_time_expression(clip, "transform.scale_x", clip.transform.scale_x, start,)
+        );
+        let scale_y_expression = format!(
+            "max({},0.001)",
+            keyframed_time_expression(clip, "transform.scale_y", clip.transform.scale_y, start,)
+        );
+        let rotation_expression = format!(
+            "({})*3.141592653589793/180",
+            keyframed_time_expression(
+                clip,
+                "transform.rotation_degrees",
+                clip.transform.rotation_degrees,
+                0.0,
             )
-        } else {
+        );
+        let opacity_expression = format!(
+            "min(max({},0),1)",
+            keyframed_time_expression_with_var(clip, "opacity", clip.opacity, 0.0, "T")
+        );
+        let mut effect_prefix = effect_filters(clip);
+        if let Some(crop) = crop_filter(clip) {
+            effect_prefix.insert(0, crop);
+        }
+        let crop_prefix = if effect_prefix.is_empty() {
             String::new()
+        } else {
+            format!("{},", effect_prefix.join(","))
         };
-        let prefilter = crop_filter(clip)
-            .map(|crop| format!("{crop},"))
-            .unwrap_or_default()
-            + &rotation;
         parts.push(format!(
-            "[{input_index}:v]{}scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS+{}/TB,format=rgba,colorchannelmixer=aa={}[{}]",
-            prefilter,
-            format_number(scale_x),
-            format_number(scale_y),
+            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'[{}]",
+            crop_prefix,
             format_number(project.frame_rate),
             format_number(start),
-            format_number(opacity),
+            scale_x_expression,
+            scale_y_expression,
+            rotation_expression,
+            opacity_expression,
             overlay_label
         ));
         let x_expression = keyframed_time_expression(clip, "transform.x", clip.transform.x, start);
@@ -607,8 +623,12 @@ fn apply_composite_pass(
         let font_file = escape_drawtext(font_file);
         let color = sanitize_color(&style.color, "white");
         let border_color = sanitize_color(&style.border_color, "black@0.75");
+        let x_expression =
+            keyframed_time_expression(clip, "transform.x", clip.transform.x, clip.timeline_start);
+        let y_expression =
+            keyframed_time_expression(clip, "transform.y", clip.transform.y, clip.timeline_start);
         parts.push(format!(
-            "[{}]drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:line_spacing={}:x=(w-text_w)/2+{}:y=(h-text_h)/2+{}:enable='between(t,{},{})'[{}]",
+            "[{}]drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:line_spacing={}:x='(w-text_w)/2+{}':y='(h-text_h)/2+{}':enable='between(t,{},{})'[{}]",
             current,
             font_file,
             escaped,
@@ -617,8 +637,8 @@ fn apply_composite_pass(
             format_number(style.border_width),
             border_color,
             format_number(style.line_spacing),
-            format_number(clip.transform.x),
-            format_number(clip.transform.y),
+            x_expression,
+            y_expression,
             format_number(clip.timeline_start),
             format_number(clip.end()),
             output_label
@@ -813,6 +833,16 @@ fn render_gap(
 }
 
 fn keyframed_time_expression(clip: &Clip, property: &str, base: f64, clip_start: f64) -> String {
+    keyframed_time_expression_with_var(clip, property, base, clip_start, "t")
+}
+
+fn keyframed_time_expression_with_var(
+    clip: &Clip,
+    property: &str,
+    base: f64,
+    clip_start: f64,
+    time_var: &str,
+) -> String {
     let Some(track) = clip
         .keyframes
         .iter()
@@ -843,7 +873,8 @@ fn keyframed_time_expression(clip: &Clip, property: &str, base: f64, clip_start:
         let end_time = clip_start + right.time;
         let duration = (right.time - left.time).max(0.000_001);
         let u = format!(
-            "(t-{})/{}",
+            "({}-{})/{}",
+            time_var,
             format_number(start_time),
             format_number(duration)
         );
@@ -868,14 +899,16 @@ fn keyframed_time_expression(clip: &Clip, property: &str, base: f64, clip_start:
             )
         };
         expression = format!(
-            "if(lt(t,{}),{},{})",
+            "if(lt({},{}),{},{})",
+            time_var,
             format_number(end_time),
             segment,
             expression
         );
     }
     format!(
-        "if(lt(t,{}),{},{})",
+        "if(lt({},{}),{},{})",
+        time_var,
         format_number(clip_start + first.time),
         format_number(first.value),
         expression
@@ -918,6 +951,67 @@ fn crop_filter(clip: &Clip) -> Option<String> {
     })
 }
 
+fn effect_filters(clip: &Clip) -> Vec<String> {
+    let mut filters = Vec::new();
+    for effect in clip.effects.iter().filter(|effect| effect.enabled) {
+        match effect.kind {
+            EffectKind::Brightness => {
+                let amount = number_param(&effect.params, "amount", 0.0).clamp(-1.0, 1.0);
+                filters.push(format!("eq=brightness={}", format_number(amount)));
+            }
+            EffectKind::Contrast => {
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
+                filters.push(format!("eq=contrast={}", format_number(amount)));
+            }
+            EffectKind::Saturation => {
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
+                filters.push(format!("eq=saturation={}", format_number(amount)));
+            }
+            EffectKind::Blur => {
+                let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
+                filters.push(format!("gblur=sigma={}", format_number(sigma)));
+            }
+            EffectKind::Sharpen => {
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 3.0);
+                filters.push(format!("unsharp=5:5:{}:5:5:0", format_number(amount)));
+            }
+            EffectKind::FadeIn => {
+                let duration =
+                    number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
+                filters.push(format!("fade=t=in:st=0:d={}", format_number(duration)));
+            }
+            EffectKind::ChromaKey => {
+                let color = effect
+                    .params
+                    .get("color")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("green");
+                let color = sanitize_color(color, "green");
+                let similarity = number_param(&effect.params, "similarity", 0.3).clamp(0.01, 1.0);
+                let blend = number_param(&effect.params, "blend", 0.1).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "colorkey={}:{}:{}",
+                    color,
+                    format_number(similarity),
+                    format_number(blend)
+                ));
+            }
+            EffectKind::FadeOut => {
+                let duration =
+                    number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
+                let start = (clip.duration - duration).max(0.0);
+                filters.push(format!(
+                    "fade=t=out:st={}:d={}",
+                    format_number(start),
+                    format_number(duration)
+                ));
+            }
+            _ => {}
+        }
+    }
+    filters
+}
+
 fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> String {
     let mut filters = Vec::new();
     if let Some(crop) = crop_filter(clip) {
@@ -953,46 +1047,7 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
             transition_color(transition)
         ));
     }
-    for effect in clip.effects.iter().filter(|effect| effect.enabled) {
-        match effect.kind {
-            EffectKind::Brightness => {
-                let amount = number_param(&effect.params, "amount", 0.0).clamp(-1.0, 1.0);
-                filters.push(format!("eq=brightness={}", format_number(amount)));
-            }
-            EffectKind::Contrast => {
-                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
-                filters.push(format!("eq=contrast={}", format_number(amount)));
-            }
-            EffectKind::Saturation => {
-                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
-                filters.push(format!("eq=saturation={}", format_number(amount)));
-            }
-            EffectKind::Blur => {
-                let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
-                filters.push(format!("gblur=sigma={}", format_number(sigma)));
-            }
-            EffectKind::Sharpen => {
-                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 3.0);
-                filters.push(format!("unsharp=5:5:{}:5:5:0", format_number(amount)));
-            }
-            EffectKind::FadeIn => {
-                let duration =
-                    number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
-                filters.push(format!("fade=t=in:st=0:d={}", format_number(duration)));
-            }
-            EffectKind::FadeOut => {
-                let duration =
-                    number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
-                let start = (clip.duration - duration).max(0.0);
-                filters.push(format!(
-                    "fade=t=out:st={}:d={}",
-                    format_number(start),
-                    format_number(duration)
-                ));
-            }
-            _ => {}
-        }
-    }
+    filters.extend(effect_filters(clip));
     filters.push(format!("format={}", config.pixel_format));
     filters.join(",")
 }

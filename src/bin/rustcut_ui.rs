@@ -848,6 +848,47 @@ impl eframe::App for RustcutApp {
                                             effect.params = json!({"amount": amount});
                                         }
                                     }
+                                    EffectKind::ChromaKey => {
+                                        let mut color = effect_string(effect, "color", "green");
+                                        if ui
+                                            .add(
+                                                egui::TextEdit::singleline(&mut color)
+                                                    .desired_width(90.0),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({
+                                                "color": color,
+                                                "similarity": effect_amount(effect, "similarity", 0.3),
+                                                "blend": effect_amount(effect, "blend", 0.1),
+                                            });
+                                        }
+                                        let mut similarity = effect_amount(effect, "similarity", 0.3);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut similarity, 0.01..=1.0)
+                                                    .text("similarity"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({
+                                                "color": effect_string(effect, "color", "green"),
+                                                "similarity": similarity,
+                                                "blend": effect_amount(effect, "blend", 0.1),
+                                            });
+                                        }
+                                        let mut blend = effect_amount(effect, "blend", 0.1);
+                                        if ui
+                                            .add(egui::Slider::new(&mut blend, 0.0..=1.0).text("blend"))
+                                            .changed()
+                                        {
+                                            effect.params = json!({
+                                                "color": effect_string(effect, "color", "green"),
+                                                "similarity": effect_amount(effect, "similarity", 0.3),
+                                                "blend": blend,
+                                            });
+                                        }
+                                    }
                                     EffectKind::FadeIn | EffectKind::FadeOut => {
                                         let mut duration = effect_amount(effect, "duration", 0.5);
                                         if ui
@@ -876,6 +917,7 @@ impl eframe::App for RustcutApp {
                                     ("+sat", EffectKind::Saturation),
                                     ("+blur", EffectKind::Blur),
                                     ("+sharp", EffectKind::Sharpen),
+                                    ("+chroma", EffectKind::ChromaKey),
                                     ("+fade in", EffectKind::FadeIn),
                                     ("+fade out", EffectKind::FadeOut),
                                 ] {
@@ -1220,6 +1262,15 @@ fn easing_label(easing: Easing) -> &'static str {
     }
 }
 
+fn effect_string(effect: &Effect, key: &str, default: &str) -> String {
+    effect
+        .params
+        .get(key)
+        .and_then(|value| value.as_str())
+        .unwrap_or(default)
+        .to_owned()
+}
+
 fn effect_amount(effect: &Effect, key: &str, default: f64) -> f64 {
     effect
         .params
@@ -1254,6 +1305,7 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::Contrast | EffectKind::Saturation => json!({"amount": 1.0}),
         EffectKind::Blur => json!({"sigma": 2.0}),
         EffectKind::Sharpen => json!({"amount": 1.0}),
+        EffectKind::ChromaKey => json!({"color": "green", "similarity": 0.3, "blend": 0.1}),
         _ => json!({}),
     };
     Effect {

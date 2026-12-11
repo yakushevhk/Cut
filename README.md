@@ -32,9 +32,9 @@ Implemented:
   - trims and concatenates clips
   - fills timeline gaps
   - normalizes canvas, fps, pixel format, audio rate/channels
-  - applies clip speed, volume, brightness/contrast/saturation/blur/sharpen/fades
-  - renders simple video/image overlays with position/scale/opacity
-  - renders timed text overlays with editable content/font size/color/border/line spacing
+  - applies clip speed, volume, brightness/contrast/saturation/blur/sharpen/chroma-key/fades
+  - renders video/image overlays with crop/effects plus keyframed position/scale/rotation/opacity
+  - renders timed text overlays with editable content/font size/color/border/line spacing and keyframed position
   - mixes additional audio clips with delay/volume/tempo normalization
 - CLI demo that generates source media and exports a real MP4
 - initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/effect/transform/crop/keyframe/transition controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview, timeline waveform visualization, cached mixed project-audio playback through rodio, and non-blocking background export trigger
@@ -43,7 +43,7 @@ Not implemented yet:
 
 - full z-order compositor for arbitrary overlapping layers
 - arbitrary transform order, masks/blend modes
-- complete animated keyframe rendering in export (overlay x/y is implemented; scale/rotation/opacity remain static)
+- complete animated keyframe rendering for every layer type (video/image overlay transform and opacity plus text position are implemented; text scale/opacity and primary-clip transform animation remain limited)
 - true crossfade/xfade transitions (fade-to-black/white boundary transitions are implemented)
 - true low-latency realtime composited preview (current preview is composited but still FFmpeg-per-frame)
 - hardware encoding
