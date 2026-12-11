@@ -3,8 +3,11 @@
 use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
 use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::probe_media;
-use rustcut::model::{AssetRef, AssetType, Clip, Project, Track, TrackKind, Transform};
+use rustcut::model::{
+    AssetRef, AssetType, Clip, Effect, EffectKind, Project, Track, TrackKind, Transform,
+};
 use rustcut::render::{ExportConfig, ExportReport, export_project, render_preview_ppm};
+use serde_json::json;
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
 use std::sync::mpsc::{self, Receiver};
@@ -446,6 +449,108 @@ impl eframe::App for RustcutApp {
                                     volume,
                                 });
                             }
+                            ui.separator();
+                            ui.label("effects");
+                            let mut effects = clip.effects.clone();
+                            let original_effects = effects.clone();
+                            let mut remove_effect = None;
+                            for (effect_index, effect) in effects.iter_mut().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut effect.enabled, effect_label(&effect.kind));
+                                    if ui.small_button("remove").clicked() {
+                                        remove_effect = Some(effect_index);
+                                    }
+                                });
+                                match effect.kind {
+                                    EffectKind::Brightness => {
+                                        let mut amount = effect_amount(effect, "amount", 0.0);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut amount, -1.0..=1.0)
+                                                    .text("amount"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"amount": amount});
+                                        }
+                                    }
+                                    EffectKind::Contrast | EffectKind::Saturation => {
+                                        let mut amount = effect_amount(effect, "amount", 1.0);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut amount, 0.0..=3.0)
+                                                    .text("amount"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"amount": amount});
+                                        }
+                                    }
+                                    EffectKind::Blur => {
+                                        let mut sigma = effect_amount(effect, "sigma", 2.0);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut sigma, 0.1..=30.0)
+                                                    .text("sigma"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"sigma": sigma});
+                                        }
+                                    }
+                                    EffectKind::Sharpen => {
+                                        let mut amount = effect_amount(effect, "amount", 1.0);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut amount, 0.0..=3.0)
+                                                    .text("amount"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"amount": amount});
+                                        }
+                                    }
+                                    EffectKind::FadeIn | EffectKind::FadeOut => {
+                                        let mut duration = effect_amount(effect, "duration", 0.5);
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(
+                                                    &mut duration,
+                                                    0.01..=clip.duration.max(0.01),
+                                                )
+                                                .text("duration"),
+                                            )
+                                            .changed()
+                                        {
+                                            effect.params = json!({"duration": duration});
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            if let Some(index) = remove_effect {
+                                effects.remove(index);
+                            }
+                            ui.horizontal(|ui| {
+                                for (label, kind) in [
+                                    ("+bright", EffectKind::Brightness),
+                                    ("+contrast", EffectKind::Contrast),
+                                    ("+sat", EffectKind::Saturation),
+                                    ("+blur", EffectKind::Blur),
+                                    ("+sharp", EffectKind::Sharpen),
+                                ] {
+                                    if ui.small_button(label).clicked() {
+                                        effects.push(make_effect(kind));
+                                    }
+                                }
+                            });
+                            if effects != original_effects {
+                                self.execute(Command::SetEffects {
+                                    clip_id: selected.clone(),
+                                    effects,
+                                });
+                            }
+
                             if clip.asset.media_type == AssetType::Text {
                                 ui.separator();
                                 ui.label("text");
@@ -588,6 +693,50 @@ impl eframe::App for RustcutApp {
                 ui.label("open a project to preview");
             }
         });
+    }
+}
+
+fn effect_amount(effect: &Effect, key: &str, default: f64) -> f64 {
+    effect
+        .params
+        .get(key)
+        .and_then(|value| {
+            value
+                .as_f64()
+                .or_else(|| value.as_i64().map(|v| v as f64))
+                .or_else(|| value.as_u64().map(|v| v as f64))
+        })
+        .unwrap_or(default)
+}
+
+fn effect_label(kind: &EffectKind) -> &'static str {
+    match kind {
+        EffectKind::Brightness => "brightness",
+        EffectKind::Contrast => "contrast",
+        EffectKind::Saturation => "saturation",
+        EffectKind::Blur => "blur",
+        EffectKind::Sharpen => "sharpen",
+        EffectKind::FadeIn => "fade in",
+        EffectKind::FadeOut => "fade out",
+        EffectKind::ChromaKey => "chroma key",
+        EffectKind::Lut => "lut",
+        EffectKind::Custom(_) => "custom",
+    }
+}
+
+fn make_effect(kind: EffectKind) -> Effect {
+    let params = match kind {
+        EffectKind::Brightness => json!({"amount": 0.0}),
+        EffectKind::Contrast | EffectKind::Saturation => json!({"amount": 1.0}),
+        EffectKind::Blur => json!({"sigma": 2.0}),
+        EffectKind::Sharpen => json!({"amount": 1.0}),
+        _ => json!({}),
+    };
+    Effect {
+        id: unique_id("effect"),
+        kind,
+        enabled: true,
+        params,
     }
 }
 

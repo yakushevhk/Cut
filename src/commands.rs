@@ -1,4 +1,4 @@
-use crate::model::{Clip, Project, TextStyle, Track, ValidationError};
+use crate::model::{Clip, Effect, Project, TextStyle, Track, ValidationError};
 use thiserror::Error;
 
 #[allow(clippy::large_enum_variant)]
@@ -56,6 +56,10 @@ pub enum Command {
     SetTextStyle {
         clip_id: String,
         style: TextStyle,
+    },
+    SetEffects {
+        clip_id: String,
+        effects: Vec<Effect>,
     },
 }
 
@@ -320,6 +324,9 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             mutate_clip(project, &clip_id, |clip| {
                 clip.text_style = Some(style.clone())
             })?;
+        }
+        Command::SetEffects { clip_id, effects } => {
+            mutate_clip(project, &clip_id, |clip| clip.effects = effects.clone())?;
         }
     }
     Ok(())
