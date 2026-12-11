@@ -22,6 +22,7 @@ Implemented:
   - applies clip speed, volume, brightness/contrast/saturation/blur/sharpen/fades
   - renders simple video/image overlays with position/scale/opacity
   - renders basic timed text overlays
+  - mixes additional audio clips with delay/volume/tempo normalization
 - CLI demo that generates source media and exports a real MP4
 
 Not implemented yet:
@@ -30,7 +31,6 @@ Not implemented yet:
 - rotation/crop/masks/blend modes
 - animated keyframe rendering
 - transitions
-- multi-track audio mixing beyond embedded video audio normalization
 - timeline UI/preview
 - hardware encoding
 - crash-recoverable chunked export

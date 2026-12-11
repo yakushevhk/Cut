@@ -192,6 +192,27 @@ fn demo_project(output: &Path) -> (Project, PathBuf) {
         locked: false,
         clips: vec![title],
     });
+
+    let mut music = make_clip(
+        "audio-bed",
+        "Audio bed",
+        &source,
+        0.0,
+        6.5,
+        0.0,
+        1.0,
+        Vec::new(),
+    );
+    music.asset.media_type = AssetType::Audio;
+    music.volume = 0.22;
+    project.tracks.push(Track {
+        id: "audio-main".into(),
+        name: "Audio".into(),
+        kind: TrackKind::Audio,
+        muted: false,
+        locked: false,
+        clips: vec![music],
+    });
     (project, source)
 }
 

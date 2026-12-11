@@ -71,9 +71,9 @@ rustcut-app (future)
 ### Phase 3 — audio engine
 
 - Per-clip sample extraction and caching.
-- Equal-power/crossfade transitions, gain envelopes, pan.
-- Multi-track mixing, loudness normalization, audio effects.
-- Sample-accurate synchronization.
+- Equal-power/crossfade transitions, gain envelopes, pan, fades.
+- Sample-accurate multi-track mixing, loudness normalization, audio effects.
+- Correct source-time/frame alignment for nested speed curves and reverse playback.
 
 ### Phase 4 — effects and templates
 
@@ -105,4 +105,4 @@ rustcut-app (future)
 
 ## Current correctness boundary
 
-The FFmpeg backend is not yet a full compositor. It evaluates the first unmuted video track as a sequential storyboard, fills gaps, and applies simple overlay clips in a second pass. It does not yet preserve exact z-order interactions between every overlapping primary/upper-layer source, animate keyframes, rotate overlays, render transitions/masks, or perform multi-track audio mixing. Basic timed text is rendered through FFmpeg drawtext with limited styling. The validation layer prevents structurally invalid projects but cannot guarantee every codec/container combination supported by a host FFmpeg build.
+The FFmpeg backend is not yet a full compositor. It evaluates the first unmuted video track as a sequential storyboard, fills gaps, and applies simple overlay clips in a second pass. It does not yet preserve exact z-order interactions between every overlapping primary/upper-layer source, animate keyframes, rotate overlays, render transitions/masks, or perform sample-accurate/fade-aware audio mixing. Basic additional audio clips are mixed with delay, volume and tempo normalization; basic timed text is rendered through FFmpeg drawtext with limited styling. The validation layer prevents structurally invalid projects but cannot guarantee every codec/container combination supported by a host FFmpeg build.

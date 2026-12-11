@@ -94,7 +94,9 @@ fn export_inner(
     }
     let overlay_clips = collect_overlay_clips(project);
     let text_clips = collect_text_clips(project);
-    let needs_composite_pass = !overlay_clips.is_empty() || !text_clips.is_empty();
+    let audio_clips = collect_audio_clips(project);
+    let needs_composite_pass =
+        !overlay_clips.is_empty() || !text_clips.is_empty() || !audio_clips.is_empty();
     let base_output = if needs_composite_pass {
         work.join("base-composite-input.mp4")
     } else {
@@ -125,7 +127,14 @@ fn export_inner(
         "primary timeline concatenation",
     )?;
     if needs_composite_pass {
-        apply_composite_pass(project, &base_output, output, &overlay_clips, &text_clips)?;
+        apply_composite_pass(
+            project,
+            &base_output,
+            output,
+            &overlay_clips,
+            &text_clips,
+            &audio_clips,
+        )?;
     }
 
     Ok(ExportReport {
@@ -181,12 +190,38 @@ fn collect_text_clips(project: &Project) -> Vec<Clip> {
     clips
 }
 
+fn collect_audio_clips(project: &Project) -> Vec<Clip> {
+    let mut clips = Vec::new();
+    for track in &project.tracks {
+        if track.muted || track.kind != crate::model::TrackKind::Audio {
+            continue;
+        }
+        clips.extend(
+            track
+                .ordered_clips()
+                .into_iter()
+                .filter(|clip| {
+                    clip.asset.media_type == crate::model::AssetType::Audio
+                        || clip.asset.media_type == crate::model::AssetType::Video
+                })
+                .cloned(),
+        );
+    }
+    clips.sort_by(|a, b| {
+        a.timeline_start
+            .partial_cmp(&b.timeline_start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    clips
+}
+
 fn apply_composite_pass(
     project: &Project,
     base_input: &Path,
     output: &Path,
     clips: &[Clip],
     text_clips: &[Clip],
+    audio_clips: &[Clip],
 ) -> Result<(), ExportError> {
     let mut args = vec![
         "-hide_banner".into(),
@@ -217,6 +252,24 @@ fn apply_composite_pass(
                 ]);
             }
         }
+    }
+
+    let mut next_audio_input = 1 + clips.len();
+    let mut audible_inputs = Vec::new();
+    for clip in audio_clips {
+        if !probe_has_audio(&clip.asset.path)? {
+            continue;
+        }
+        args.extend([
+            "-ss".into(),
+            format_time(clip.source_in),
+            "-t".into(),
+            format_time(clip.source_duration()),
+            "-i".into(),
+            clip.asset.path.clone(),
+        ]);
+        audible_inputs.push((next_audio_input, clip));
+        next_audio_input += 1;
     }
 
     let mut parts = Vec::new();
@@ -268,6 +321,30 @@ fn apply_composite_pass(
         ));
         current = output_label;
     }
+    let mut audio_inputs = vec!["[0:a]".to_string()];
+    for (input_index, clip) in &audible_inputs {
+        let label = format!("amixsrc{input_index}");
+        let delay_ms = (clip.timeline_start * 1000.0).round().max(0.0) as u64;
+        let mut chain = audio_filter_chain(clip);
+        if !chain.is_empty() {
+            chain.push(',');
+        }
+        parts.push(format!(
+            "[{}:a]{}adelay={}:all=1[{}]",
+            input_index, chain, delay_ms, label
+        ));
+        audio_inputs.push(format!("[{label}]"));
+    }
+    let audio_map = if audible_inputs.is_empty() {
+        "0:a?".to_string()
+    } else {
+        parts.push(format!(
+            "{}amix=inputs={}:duration=first:dropout_transition=0,alimiter=limit=0.95[aout]",
+            audio_inputs.join(""),
+            audio_inputs.len()
+        ));
+        "[aout]".to_string()
+    };
     let filter_complex = if parts.is_empty() {
         "[0:v]format=yuv420p[vfinal]".to_string()
     } else {
@@ -279,13 +356,17 @@ fn apply_composite_pass(
         "-map".into(),
         "[vfinal]".into(),
         "-map".into(),
-        "0:a?".into(),
+        audio_map,
         "-c:v".into(),
         "libx264".into(),
         "-preset".into(),
         "veryfast".into(),
         "-c:a".into(),
-        "copy".into(),
+        if audible_inputs.is_empty() {
+            "copy".into()
+        } else {
+            "aac".into()
+        },
         "-movflags".into(),
         "+faststart".into(),
         output.to_string_lossy().into_owned(),
