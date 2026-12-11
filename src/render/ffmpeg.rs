@@ -1527,6 +1527,12 @@ fn append_visual_composite_filters(
                 let position = usize::from(crop_filter(clip).is_some());
                 effect_prefix.insert(position, mask);
             }
+            if clip.transform.flip_horizontal {
+                effect_prefix.push("hflip".into());
+            }
+            if clip.transform.flip_vertical {
+                effect_prefix.push("vflip".into());
+            }
             let crop_prefix = if effect_prefix.is_empty() {
                 String::new()
             } else {
@@ -2343,6 +2349,12 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
             project.canvas.width, project.canvas.height, project.canvas.background
         ),
     ]);
+    if clip.transform.flip_horizontal {
+        filters.push("hflip".into());
+    }
+    if clip.transform.flip_vertical {
+        filters.push("vflip".into());
+    }
     if (clip.speed - 1.0).abs() > 0.000_001 {
         filters.push(format!("setpts=PTS/{}", format_number(clip.speed)));
     }

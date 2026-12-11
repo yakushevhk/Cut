@@ -352,6 +352,10 @@ pub struct Transform {
     pub rotation_degrees: f64,
     pub anchor_x: f64,
     pub anchor_y: f64,
+    #[serde(default)]
+    pub flip_horizontal: bool,
+    #[serde(default)]
+    pub flip_vertical: bool,
 }
 
 impl Default for Transform {
@@ -364,6 +368,8 @@ impl Default for Transform {
             rotation_degrees: 0.0,
             anchor_x: 0.5,
             anchor_y: 0.5,
+            flip_horizontal: false,
+            flip_vertical: false,
         }
     }
 }

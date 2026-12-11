@@ -1834,6 +1834,10 @@ impl eframe::App for RustcutApp {
                                 ui.add(egui::DragValue::new(&mut transform.anchor_x).speed(0.01));
                                 ui.add(egui::DragValue::new(&mut transform.anchor_y).speed(0.01));
                             });
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut transform.flip_horizontal, "flip h");
+                                ui.checkbox(&mut transform.flip_vertical, "flip v");
+                            });
                             ui.add(
                                 egui::Slider::new(&mut transform.rotation_degrees, -180.0..=180.0)
                                     .text("rotation"),
