@@ -261,6 +261,50 @@ impl RustcutApp {
         }
     }
 
+    fn export_current_frame(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("PNG image", &["png"])
+            .set_file_name("frame.png")
+            .save_file()
+        else {
+            return;
+        };
+        match render_preview_ppm(&project, self.playhead, &ExportConfig::default()) {
+            Ok(ppm) => {
+                let temporary = path.with_extension(format!(
+                    "snapshot-{}-{}.ppm",
+                    std::process::id(),
+                    (self.playhead * 1000.0).round() as u64
+                ));
+                let result = std::fs::write(&temporary, ppm)
+                    .map_err(|error| error.to_string())
+                    .and_then(|_| {
+                        let output = ProcessCommand::new("ffmpeg")
+                            .args(["-hide_banner", "-loglevel", "error", "-y"])
+                            .arg(&temporary)
+                            .arg(&path)
+                            .output()
+                            .map_err(|error| error.to_string())?;
+                        if output.status.success() {
+                            Ok(())
+                        } else {
+                            Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+                        }
+                    });
+                let _ = std::fs::remove_file(&temporary);
+                self.status = match result {
+                    Ok(()) => format!("frame exported to {}", path.display()),
+                    Err(error) => format!("frame export failed: {error}"),
+                };
+            }
+            Err(error) => self.status = format!("frame render failed: {error}"),
+        }
+    }
+
     fn start_export(&mut self) {
         if self.export_task.is_some() {
             return;
@@ -1840,6 +1884,9 @@ impl eframe::App for RustcutApp {
                 if self.export_range_enabled {
                     ui.add(egui::DragValue::new(&mut self.export_range_start).speed(0.1));
                     ui.add(egui::DragValue::new(&mut self.export_range_end).speed(0.1));
+                }
+                if ui.small_button("frame").clicked() {
+                    self.export_current_frame();
                 }
                 let export_button = ui.add_enabled(
                     self.export_task.is_none(),

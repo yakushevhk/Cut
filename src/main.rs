@@ -124,6 +124,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             std::fs::write(&output, ppm)?;
             println!("preview: {output}");
         }
+        Some("snapshot") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut snapshot PROJECT.json TIME OUTPUT.png")?;
+            let time = args
+                .next()
+                .and_then(|value| value.parse::<f64>().ok())
+                .ok_or("usage: rustcut snapshot PROJECT.json TIME OUTPUT.png")?;
+            let output = args
+                .next()
+                .ok_or("usage: rustcut snapshot PROJECT.json TIME OUTPUT.png")?;
+            let project = Project::load_json(project_path)?;
+            write_snapshot(&project, time, Path::new(&output))?;
+            println!("snapshot: {output}");
+        }
         Some("export") => {
             let project_path = args
                 .next()
@@ -263,6 +278,34 @@ fn parse_edit_operation(
             .into())
         }
     })
+}
+
+fn write_snapshot(
+    project: &Project,
+    time: f64,
+    output: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let ppm = render_preview_ppm(project, time, &ExportConfig::default())?;
+    let temporary = output.with_extension(format!(
+        "snapshot-{}-{}.ppm",
+        std::process::id(),
+        (time * 1000.0).round() as u64
+    ));
+    std::fs::write(&temporary, ppm)?;
+    let result = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .arg("-i")
+        .arg(&temporary)
+        .arg(output)
+        .output()?;
+    let _ = std::fs::remove_file(&temporary);
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr)
+            .trim()
+            .to_owned()
+            .into());
+    }
+    Ok(())
 }
 
 fn clip_count(project: &Project) -> usize {
