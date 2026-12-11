@@ -65,6 +65,7 @@ struct RustcutApp {
     auto_proxy: bool,
     status: String,
     preview_time: f64,
+    preview_scale: f64,
     preview_texture: Option<egui::TextureHandle>,
     export_path: String,
     export_video_codec: String,
@@ -127,6 +128,7 @@ impl Default for RustcutApp {
             auto_proxy: true,
             status: "open a project file or start with out/demo.project.json".into(),
             preview_time: -1.0,
+            preview_scale: 0.5,
             preview_texture: None,
             export_path: "out/export.mp4".into(),
             export_video_codec: "libx264".into(),
@@ -380,6 +382,7 @@ impl RustcutApp {
                 audio_bitrate: self.export_audio_bitrate.clone(),
                 export_start: self.export_range_enabled.then_some(self.export_range_start),
                 export_end: self.export_range_enabled.then_some(self.export_range_end),
+                preview_scale: 1.0,
             };
             let (sender, receiver) = mpsc::channel();
             let cancelled = Arc::new(AtomicBool::new(false));
@@ -3878,7 +3881,20 @@ impl eframe::App for RustcutApp {
         }
 
         egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("Preview");
+            ui.horizontal(|ui| {
+                ui.heading("Preview");
+                egui::ComboBox::from_label("quality")
+                    .selected_text(match self.preview_scale {
+                        value if value <= 0.3 => "quarter",
+                        value if value <= 0.6 => "half",
+                        _ => "full",
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.preview_scale, 0.25, "quarter");
+                        ui.selectable_value(&mut self.preview_scale, 0.5, "half");
+                        ui.selectable_value(&mut self.preview_scale, 1.0, "full");
+                    });
+            });
             let project = self.project().cloned();
             if let Some(project) = project {
                 if self.playing
@@ -3905,9 +3921,10 @@ impl eframe::App for RustcutApp {
                 {
                     let project = project.clone();
                     let time = self.playhead;
+                    let preview_scale = self.preview_scale;
                     let (sender, receiver) = mpsc::channel();
                     std::thread::spawn(move || {
-                        let _ = sender.send((time, load_preview_frame(&project, time)));
+                        let _ = sender.send((time, load_preview_frame(&project, time, preview_scale)));
                     });
                     self.preview_task = Some(receiver);
                 }
@@ -5100,8 +5117,12 @@ fn has_active_composite_layers(project: &Project, playhead: f64) -> bool {
         })
 }
 
-fn load_preview_frame(project: &Project, playhead: f64) -> Option<ColorImage> {
-    render_preview_ppm(project, playhead, &ExportConfig::default())
+fn load_preview_frame(project: &Project, playhead: f64, preview_scale: f64) -> Option<ColorImage> {
+    let config = ExportConfig {
+        preview_scale,
+        ..ExportConfig::default()
+    };
+    render_preview_ppm(project, playhead, &config)
         .ok()
         .and_then(|ppm| parse_ppm(&ppm))
         .or_else(|| load_source_preview(project, playhead))

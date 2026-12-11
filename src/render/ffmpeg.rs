@@ -103,6 +103,7 @@ pub struct ExportConfig {
     pub pixel_format: String,
     pub export_start: Option<f64>,
     pub export_end: Option<f64>,
+    pub preview_scale: f64,
 }
 
 impl Default for ExportConfig {
@@ -116,6 +117,7 @@ impl Default for ExportConfig {
             pixel_format: "yuv420p".into(),
             export_start: None,
             export_end: None,
+            preview_scale: 1.0,
         }
     }
 }
@@ -1353,7 +1355,17 @@ pub fn render_preview_ppm(
         current = output_label;
     }
 
-    parts.push(format!("[{current}]format=rgb24[pvfinal]"));
+    let final_filter = if (config.preview_scale - 1.0).abs() > 0.000_001 {
+        let scale = config.preview_scale.clamp(0.1, 1.0);
+        format!(
+            "format=rgb24,scale='max(2,trunc(iw*{})/2*2)':'max(2,trunc(ih*{})/2*2)'",
+            format_number(scale),
+            format_number(scale)
+        )
+    } else {
+        "format=rgb24".to_string()
+    };
+    parts.push(format!("[{current}]{final_filter}[pvfinal]"));
     args.extend([
         "-filter_complex".into(),
         parts.join(";"),
