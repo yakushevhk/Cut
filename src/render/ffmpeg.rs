@@ -2542,6 +2542,35 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<Stri
                 format!("min(max((({boundary})-({radius}))/{feather},0),1)")
             }
         }
+        MaskKind::Polygon => {
+            let points = if mask.points.len() >= 3 {
+                mask.points.clone()
+            } else {
+                vec![
+                    [mask.x, mask.y],
+                    [mask.x + mask.width, mask.y],
+                    [mask.x + mask.width / 2.0, mask.y + mask.height],
+                ]
+            };
+            let xu = "X/W";
+            let yv = "Y/H";
+            let crossings = points
+                .iter()
+                .enumerate()
+                .map(|(index, a)| {
+                    let b = points[(index + 1) % points.len()];
+                    let ax = format_number(a[0]);
+                    let ay = format_number(a[1]);
+                    let bx = format_number(b[0]);
+                    let by = format_number(b[1]);
+                    format!(
+                        "abs(gt({ay},{yv})-gt({by},{yv}))*lt({xu},({bx}-{ax})*({yv}-{ay})/({by}-{ay})+{ax})"
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("+");
+            format!("mod({crossings},2)")
+        }
         MaskKind::Ellipse => {
             let cx = format!("({mask_x}+({mask_width})/2)");
             let cy = format!("({mask_y}+({mask_height})/2)");

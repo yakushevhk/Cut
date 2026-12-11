@@ -208,6 +208,7 @@ pub enum MaskKind {
     Mirror,
     Rounded,
     Star,
+    Polygon,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -220,6 +221,8 @@ pub struct Mask {
     pub feather: f64,
     #[serde(default)]
     pub rotation_degrees: f64,
+    #[serde(default)]
+    pub points: Vec<[f64; 2]>,
     pub invert: bool,
 }
 
@@ -233,6 +236,7 @@ impl Default for Mask {
             height: 1.0,
             feather: 0.0,
             rotation_degrees: 0.0,
+            points: Vec::new(),
             invert: false,
         }
     }

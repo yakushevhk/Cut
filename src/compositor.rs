@@ -251,6 +251,27 @@ fn mask_coverage(mask: &Mask, u: f64, v: f64) -> f64 {
                 ((boundary - radius) / (mask.feather * 2.0).max(0.000_001)).clamp(0.0, 1.0)
             }
         }
+        MaskKind::Polygon => {
+            let points = if mask.points.len() >= 3 {
+                mask.points.clone()
+            } else {
+                vec![
+                    [mask.x, mask.y],
+                    [mask.x + mask.width, mask.y],
+                    [mask.x + mask.width / 2.0, mask.y + mask.height],
+                ]
+            };
+            let mut inside = false;
+            for index in 0..points.len() {
+                let a = points[index];
+                let b = points[(index + 1) % points.len()];
+                if (a[1] > v) != (b[1] > v) && u < (b[0] - a[0]) * (v - a[1]) / (b[1] - a[1]) + a[0]
+                {
+                    inside = !inside;
+                }
+            }
+            if inside { 1.0 } else { 0.0 }
+        }
         MaskKind::Ellipse => {
             let cx = mask.x + mask.width / 2.0;
             let cy = mask.y + mask.height / 2.0;
@@ -390,6 +411,7 @@ mod tests {
                 height: 0.5,
                 feather: 0.0,
                 rotation_degrees: 0.0,
+                points: Vec::new(),
                 invert: false,
             }),
         };

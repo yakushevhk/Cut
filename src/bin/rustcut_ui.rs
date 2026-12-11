@@ -3081,6 +3081,31 @@ impl eframe::App for RustcutApp {
                                         ..Mask::default()
                                     });
                                 }
+                                if ui.small_button("rounded").clicked() {
+                                    mask = Some(Mask {
+                                        kind: MaskKind::Rounded,
+                                        feather: 0.08,
+                                        ..Mask::default()
+                                    });
+                                }
+                                if ui.small_button("star").clicked() {
+                                    mask = Some(Mask {
+                                        kind: MaskKind::Star,
+                                        feather: 0.04,
+                                        ..Mask::default()
+                                    });
+                                }
+                                if ui.small_button("polygon").clicked() {
+                                    mask = Some(Mask {
+                                        kind: MaskKind::Polygon,
+                                        x: 0.2,
+                                        y: 0.2,
+                                        width: 0.6,
+                                        height: 0.6,
+                                        points: vec![[0.2, 0.2], [0.8, 0.3], [0.5, 0.8]],
+                                        ..Mask::default()
+                                    });
+                                }
                             });
                             if let Some(value) = &mut mask {
                                 ui.add(egui::Slider::new(&mut value.x, 0.0..=1.0).text("x"));
@@ -3101,7 +3126,42 @@ impl eframe::App for RustcutApp {
                                     egui::Slider::new(&mut value.feather, 0.0..=0.5)
                                         .text("feather"),
                                 );
+                                ui.add(
+                                    egui::Slider::new(&mut value.rotation_degrees, -180.0..=180.0)
+                                        .text("rotation"),
+                                );
                                 ui.checkbox(&mut value.invert, "invert");
+                                if value.kind == MaskKind::Polygon {
+                                    ui.label("polygon points");
+                                    let mut remove_point = None;
+                                    let point_count = value.points.len();
+                                    for (index, point) in value.points.iter_mut().enumerate() {
+                                        ui.horizontal(|ui| {
+                                            ui.label(format!("p{}", index + 1));
+                                            ui.add(
+                                                egui::DragValue::new(&mut point[0])
+                                                    .range(0.0..=1.0)
+                                                    .speed(0.005),
+                                            );
+                                            ui.add(
+                                                egui::DragValue::new(&mut point[1])
+                                                    .range(0.0..=1.0)
+                                                    .speed(0.005),
+                                            );
+                                            if point_count > 3
+                                                && ui.small_button("x").clicked()
+                                            {
+                                                remove_point = Some(index);
+                                            }
+                                        });
+                                    }
+                                    if let Some(index) = remove_point {
+                                        value.points.remove(index);
+                                    }
+                                    if value.points.len() < 12 && ui.small_button("add point").clicked() {
+                                        value.points.push([0.5, 0.5]);
+                                    }
+                                }
                             }
                             if mask != original_mask {
                                 self.execute(Command::SetMask {

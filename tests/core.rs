@@ -709,6 +709,7 @@ fn validates_mask_bounds() {
         height: 0.5,
         feather: 0.1,
         rotation_degrees: 0.0,
+        points: Vec::new(),
         invert: false,
     });
     assert!(project.validate().is_ok());
