@@ -254,48 +254,89 @@ impl RustcutApp {
     }
 
     fn compound_selected_clip(&mut self) {
-        let Some(selected) = self.selected_clip.clone() else {
+        let Some(primary_selected) = self.selected_clip.clone() else {
             return;
         };
         let Some(project) = self.project().cloned() else {
             return;
         };
-        let Some((track, clip)) = project.find_clip(&selected) else {
-            return;
+        let ids = if self.selected_clips.len() > 1 {
+            self.selected_clips.clone()
+        } else {
+            vec![primary_selected.clone()]
         };
+        let mut selected = Vec::new();
+        for id in ids {
+            if let Some((track, clip)) = project.find_clip(&id) {
+                selected.push((track.clone(), clip.clone()));
+            }
+        }
+        if selected.is_empty() {
+            return;
+        }
+        selected.sort_by(|left, right| left.1.timeline_start.total_cmp(&right.1.timeline_start));
+        let first_start = selected
+            .iter()
+            .map(|(_, clip)| clip.timeline_start)
+            .fold(f64::INFINITY, f64::min);
+        let last_end = selected
+            .iter()
+            .map(|(_, clip)| clip.end())
+            .fold(0.0, f64::max);
+        let span = (last_end - first_start).max(0.001);
         let Some(path) = rfd::FileDialog::new()
             .add_filter("compound project", &["json"])
-            .set_file_name(format!("{selected}.compound.json"))
+            .set_file_name(format!("{primary_selected}.compound.json"))
             .save_file()
         else {
             return;
         };
         let mut nested_project = Project::new(
-            format!("{selected}-compound"),
-            format!("{} compound", clip.name),
+            format!("{primary_selected}-compound"),
+            format!("{} compound", selected[0].1.name),
             project.canvas.width,
             project.canvas.height,
             project.frame_rate,
         );
         nested_project.canvas.background = project.canvas.background.clone();
-        let mut nested_clip = clip.clone();
-        nested_clip.timeline_start = 0.0;
-        nested_project.tracks.push(Track {
-            id: format!("{selected}-nested-track"),
-            name: track.name.clone(),
-            kind: track.kind,
-            muted: false,
-            locked: false,
-            clips: vec![nested_clip],
-        });
+        for (track, clip) in &selected {
+            let nested_track_id = format!("nested-{}", track.id);
+            if !nested_project
+                .tracks
+                .iter()
+                .any(|nested_track| nested_track.id == nested_track_id)
+            {
+                nested_project.tracks.push(Track {
+                    id: nested_track_id.clone(),
+                    name: track.name.clone(),
+                    kind: track.kind,
+                    muted: false,
+                    locked: false,
+                    clips: Vec::new(),
+                });
+            }
+            let mut nested_clip = clip.clone();
+            nested_clip.timeline_start -= first_start;
+            if let Some(nested_track) = nested_project
+                .tracks
+                .iter_mut()
+                .find(|nested_track| nested_track.id == nested_track_id)
+            {
+                nested_track.clips.push(nested_clip);
+            }
+        }
         if let Err(error) = nested_project.save_json(&path) {
             self.status = format!("compound save failed: {error}");
             return;
         }
-        let mut outer = clip.clone();
+        let (first_track, first_clip) = &selected[0];
+        let mut outer = first_clip.clone();
+        outer.id = unique_id("compound");
         outer.asset.path = path.to_string_lossy().into_owned();
         outer.asset.proxy_path = None;
         outer.asset.media_type = AssetType::Compound;
+        outer.timeline_start = first_start;
+        outer.duration = span;
         outer.source_in = 0.0;
         outer.speed = 1.0;
         outer.reverse = false;
@@ -303,19 +344,22 @@ impl RustcutApp {
         outer.effects.clear();
         outer.keyframes.clear();
         outer.mask = None;
-        outer.name = format!("{} compound", clip.name);
-        self.execute(Command::Batch {
-            commands: vec![
-                Command::RemoveClip {
-                    clip_id: selected.clone(),
-                },
-                Command::AddClip {
-                    track_id: track.id.clone(),
-                    clip: outer,
-                },
-            ],
+        outer.transition_out = None;
+        outer.name = format!("{} compound", first_clip.name);
+        let mut commands: Vec<Command> = selected
+            .iter()
+            .map(|(_, clip)| Command::RemoveClip {
+                clip_id: clip.id.clone(),
+            })
+            .collect();
+        commands.push(Command::AddClip {
+            track_id: first_track.id.clone(),
+            clip: outer.clone(),
         });
-        self.status = "clip converted to nested compound".into();
+        self.execute(Command::Batch { commands });
+        self.selected_clip = Some(outer.id.clone());
+        self.selected_clips = vec![outer.id];
+        self.status = format!("nested {} clip(s) into compound", selected.len());
     }
 
     fn copy_selected(&mut self) {
