@@ -55,6 +55,8 @@ struct RustcutApp {
     preview_time: f64,
     preview_texture: Option<egui::TextureHandle>,
     export_path: String,
+    export_video_codec: String,
+    export_pixel_format: String,
     export_preset: String,
     export_crf: u8,
     export_audio_bitrate: String,
@@ -94,6 +96,8 @@ impl Default for RustcutApp {
             preview_time: -1.0,
             preview_texture: None,
             export_path: "out/export.mp4".into(),
+            export_video_codec: "libx264".into(),
+            export_pixel_format: "yuv420p".into(),
             export_preset: "veryfast".into(),
             export_crf: 20,
             export_audio_bitrate: "160k".into(),
@@ -198,6 +202,8 @@ impl RustcutApp {
         if let Some(project) = self.project().cloned() {
             let output = self.export_path.clone();
             let config = ExportConfig {
+                video_codec: self.export_video_codec.clone(),
+                pixel_format: self.export_pixel_format.clone(),
                 preset: self.export_preset.clone(),
                 crf: self.export_crf,
                 audio_bitrate: self.export_audio_bitrate.clone(),
@@ -1011,6 +1017,12 @@ impl eframe::App for RustcutApp {
                         self.export_path = path.to_string_lossy().into_owned();
                     }
                 }
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.export_video_codec).desired_width(58.0),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.export_pixel_format).desired_width(58.0),
+                );
                 ui.add(egui::TextEdit::singleline(&mut self.export_preset).desired_width(58.0));
                 ui.add(egui::DragValue::new(&mut self.export_crf).range(0..=51));
                 ui.add(
