@@ -4,6 +4,7 @@ use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
 use rustcut::animation::sample_keyframes;
 use rustcut::audio::{audio_cache_path, project_revision, render_audio_mix};
 use rustcut::audio_playback::AudioPlayback;
+use rustcut::captions::parse_srt;
 use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::{MediaInfo, extract_waveform, measure_integrated_loudness, probe_media};
 use rustcut::model::{
@@ -644,6 +645,91 @@ impl RustcutApp {
             },
             index: None,
         });
+    }
+
+    fn import_captions(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("SubRip captions", &["srt"])
+            .pick_file()
+        else {
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let captions = match std::fs::read_to_string(&path) {
+            Ok(contents) => parse_srt(&contents),
+            Err(error) => {
+                self.status = format!("caption import failed: {error}");
+                return;
+            }
+        };
+        if captions.is_empty() {
+            self.status = "no captions found in file".into();
+            return;
+        }
+        let mut commands = Vec::new();
+        let track_id = if let Some(track) = project
+            .tracks
+            .iter()
+            .find(|track| track.kind == TrackKind::Text && !track.locked)
+        {
+            track.id.clone()
+        } else {
+            let track_id = unique_id("caption-track");
+            commands.push(Command::AddTrack {
+                track: Track {
+                    id: track_id.clone(),
+                    name: "Captions".into(),
+                    kind: TrackKind::Text,
+                    muted: false,
+                    locked: false,
+                    height: 42.0,
+                    clips: Vec::new(),
+                },
+                index: None,
+            });
+            track_id
+        };
+        for (index, caption) in captions.iter().enumerate() {
+            let id = unique_id(&format!("caption-{index}"));
+            commands.push(Command::AddClip {
+                track_id: track_id.clone(),
+                clip: Clip {
+                    id: id.clone(),
+                    name: format!("Caption {}", index + 1),
+                    color: Some("yellow".into()),
+                    asset: AssetRef {
+                        path: String::new(),
+                        proxy_path: None,
+                        media_type: AssetType::Text,
+                    },
+                    text_content: Some(caption.text.clone()),
+                    text_style: Some(Default::default()),
+                    timeline_start: caption.start,
+                    duration: caption.end - caption.start,
+                    source_in: 0.0,
+                    speed: 1.0,
+                    reverse: false,
+                    crop: Crop::default(),
+                    mask: None,
+                    transition_out: None,
+                    blend_mode: BlendMode::Normal,
+                    transform: Transform {
+                        y: 145.0,
+                        ..Transform::default()
+                    },
+                    opacity: 1.0,
+                    volume: 0.0,
+                    pan: 0.0,
+                    effects: Vec::new(),
+                    keyframes: Vec::new(),
+                },
+            });
+        }
+        self.execute(Command::Batch { commands });
+        self.status = format!("imported {} captions", captions.len());
     }
 
     fn add_text_clip(&mut self) {
@@ -1574,6 +1660,9 @@ impl eframe::App for RustcutApp {
             .resizable(true)
             .show(ctx, |ui| {
                 ui.heading("Media");
+                if ui.small_button("import captions").clicked() {
+                    self.import_captions();
+                }
                 if media_entries.is_empty() {
                     ui.label("import media to build the project asset bin");
                 }
