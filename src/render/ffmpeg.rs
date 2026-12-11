@@ -2575,16 +2575,41 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
     if let Some(mask) = mask_filter(clip, true, 0.0) {
         filters.push(mask);
     }
-    filters.extend([
-        format!(
-            "scale={}x{}:force_original_aspect_ratio=decrease",
-            project.canvas.width, project.canvas.height
-        ),
-        format!(
-            "pad={}:{}:(ow-iw)/2:(oh-ih)/2:color={}",
-            project.canvas.width, project.canvas.height, project.canvas.background
-        ),
-    ]);
+    match clip.fit_mode {
+        crate::model::FitMode::Fit => {
+            filters.extend([
+                format!(
+                    "scale={}x{}:force_original_aspect_ratio=decrease",
+                    project.canvas.width, project.canvas.height
+                ),
+                format!(
+                    "pad={}:{}:(ow-iw)/2:(oh-ih)/2:color={}",
+                    project.canvas.width, project.canvas.height, project.canvas.background
+                ),
+            ]);
+        }
+        crate::model::FitMode::Fill => {
+            filters.extend([
+                format!(
+                    "scale={}x{}:force_original_aspect_ratio=increase",
+                    project.canvas.width, project.canvas.height
+                ),
+                format!(
+                    "crop={}:{}:(iw-{})/2:(ih-{})/2",
+                    project.canvas.width,
+                    project.canvas.height,
+                    project.canvas.width,
+                    project.canvas.height
+                ),
+            ]);
+        }
+        crate::model::FitMode::Stretch => {
+            filters.push(format!(
+                "scale={}x{}",
+                project.canvas.width, project.canvas.height
+            ));
+        }
+    }
     if clip.transform.flip_horizontal {
         filters.push("hflip".into());
     }

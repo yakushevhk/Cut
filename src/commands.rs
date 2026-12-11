@@ -164,6 +164,10 @@ pub enum Command {
         clip_id: String,
         reverse: bool,
     },
+    SetFitMode {
+        clip_id: String,
+        fit_mode: crate::model::FitMode,
+    },
     SetTextContent {
         clip_id: String,
         text: String,
@@ -902,6 +906,7 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 source_in: 0.0,
                 speed: 1.0,
                 reverse: false,
+                fit_mode: crate::model::FitMode::Fit,
                 crop: crate::model::Crop::default(),
                 mask: None,
                 transition_out: None,
@@ -936,6 +941,9 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetReverse { clip_id, reverse } => {
             mutate_clip(project, &clip_id, |clip| clip.reverse = reverse)?;
+        }
+        Command::SetFitMode { clip_id, fit_mode } => {
+            mutate_clip(project, &clip_id, |clip| clip.fit_mode = fit_mode)?;
         }
         Command::SetClipEnabled { clip_id, enabled } => {
             mutate_clip(project, &clip_id, |clip| clip.enabled = enabled)?;

@@ -8,7 +8,7 @@ use rustcut::captions::{Caption, parse_srt, write_srt};
 use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::{MediaInfo, extract_waveform, measure_integrated_loudness, probe_media};
 use rustcut::model::{
-    AssetRef, AssetType, BlendMode, Clip, Crop, Easing, Effect, EffectKind, Keyframe,
+    AssetRef, AssetType, BlendMode, Clip, Crop, Easing, Effect, EffectKind, FitMode, Keyframe,
     KeyframeTrack, Marker, Mask, MaskKind, Project, TextAlign, Track, TrackKind, Transform,
     Transition, TransitionKind,
 };
@@ -1241,6 +1241,7 @@ impl RustcutApp {
                     source_in: 0.0,
                     speed: 1.0,
                     reverse: false,
+                    fit_mode: rustcut::model::FitMode::Fit,
                     crop: Crop::default(),
                     mask: None,
                     transition_out: None,
@@ -1318,6 +1319,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
             mask: None,
             transition_out: None,
@@ -1416,6 +1418,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
             mask: None,
             transition_out: None,
@@ -1490,6 +1493,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
             mask: None,
             transition_out: None,
@@ -1627,6 +1631,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
             mask: None,
             transition_out: None,
@@ -3084,6 +3089,24 @@ impl eframe::App for RustcutApp {
                                     }
                                 }
                             });
+                            let mut fit_mode = clip.fit_mode;
+                            egui::ComboBox::from_label("canvas fit")
+                                .selected_text(match fit_mode {
+                                    FitMode::Fit => "fit",
+                                    FitMode::Fill => "fill",
+                                    FitMode::Stretch => "stretch",
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut fit_mode, FitMode::Fit, "fit");
+                                    ui.selectable_value(&mut fit_mode, FitMode::Fill, "fill");
+                                    ui.selectable_value(&mut fit_mode, FitMode::Stretch, "stretch");
+                                });
+                            if fit_mode != clip.fit_mode {
+                                self.execute(Command::SetFitMode {
+                                    clip_id: selected.clone(),
+                                    fit_mode,
+                                });
+                            }
                             let mut reverse = clip.reverse;
                             if ui.checkbox(&mut reverse, "reverse").changed() {
                                 self.execute(Command::SetReverse {

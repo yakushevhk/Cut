@@ -311,6 +311,15 @@ impl Default for Crop {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FitMode {
+    #[default]
+    Fit,
+    Fill,
+    Stretch,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Clip {
     pub id: String,
@@ -330,6 +339,8 @@ pub struct Clip {
     pub speed: f64,
     #[serde(default)]
     pub reverse: bool,
+    #[serde(default)]
+    pub fit_mode: FitMode,
     #[serde(default)]
     pub crop: Crop,
     #[serde(default)]
