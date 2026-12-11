@@ -1,0 +1,197 @@
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RgbaFrame {
+    pub width: u32,
+    pub height: u32,
+    /// Packed non-premultiplied RGBA bytes, row-major.
+    pub pixels: Vec<u8>,
+}
+
+impl RgbaFrame {
+    pub fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            pixels: vec![0; width as usize * height as usize * 4],
+        }
+    }
+
+    pub fn solid(width: u32, height: u32, color: [u8; 4]) -> Self {
+        let mut frame = Self::new(width, height);
+        for px in frame.pixels.as_chunks_mut::<4>().0 {
+            px.copy_from_slice(&color);
+        }
+        frame
+    }
+
+    pub fn pixel(&self, x: u32, y: u32) -> Option<[u8; 4]> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let index = (y as usize * self.width as usize + x as usize) * 4;
+        Some([
+            self.pixels[index],
+            self.pixels[index + 1],
+            self.pixels[index + 2],
+            self.pixels[index + 3],
+        ])
+    }
+
+    pub fn set_pixel(&mut self, x: u32, y: u32, color: [u8; 4]) {
+        if x >= self.width || y >= self.height {
+            return;
+        }
+        let index = (y as usize * self.width as usize + x as usize) * 4;
+        self.pixels[index..index + 4].copy_from_slice(&color);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayerTransform {
+    pub x: f64,
+    pub y: f64,
+    pub scale_x: f64,
+    pub scale_y: f64,
+}
+
+impl Default for LayerTransform {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompositeLayer {
+    pub frame: RgbaFrame,
+    pub transform: LayerTransform,
+    pub opacity: f64,
+}
+
+/// CPU reference source-over compositor.
+///
+/// Transform x/y are offsets from the canvas center in output pixels. Scaling is
+/// nearest-neighbor in this reference implementation; GPU and high-quality CPU
+/// backends should implement filtered sampling and rotation/perspective.
+pub fn composite(
+    canvas_width: u32,
+    canvas_height: u32,
+    background: [u8; 4],
+    layers: &[CompositeLayer],
+) -> RgbaFrame {
+    let mut output = RgbaFrame::solid(canvas_width, canvas_height, background);
+    for layer in layers {
+        if layer.opacity <= 0.0 || layer.transform.scale_x <= 0.0 || layer.transform.scale_y <= 0.0
+        {
+            continue;
+        }
+        let scaled_width = (layer.frame.width as f64 * layer.transform.scale_x)
+            .round()
+            .max(1.0) as i64;
+        let scaled_height = (layer.frame.height as f64 * layer.transform.scale_y)
+            .round()
+            .max(1.0) as i64;
+        let origin_x = (canvas_width as f64 / 2.0 - scaled_width as f64 / 2.0 + layer.transform.x)
+            .round() as i64;
+        let origin_y = (canvas_height as f64 / 2.0 - scaled_height as f64 / 2.0 + layer.transform.y)
+            .round() as i64;
+        for dy in 0..scaled_height {
+            let y = origin_y + dy;
+            if y < 0 || y >= canvas_height as i64 {
+                continue;
+            }
+            let src_y = ((dy as f64 + 0.5) / layer.transform.scale_y).floor() as u32;
+            if src_y >= layer.frame.height {
+                continue;
+            }
+            for dx in 0..scaled_width {
+                let x = origin_x + dx;
+                if x < 0 || x >= canvas_width as i64 {
+                    continue;
+                }
+                let src_x = ((dx as f64 + 0.5) / layer.transform.scale_x).floor() as u32;
+                if src_x >= layer.frame.width {
+                    continue;
+                }
+                if let Some(src) = layer.frame.pixel(src_x, src_y) {
+                    let dst_index = (y as usize * output.width as usize + x as usize) * 4;
+                    let dst = [
+                        output.pixels[dst_index],
+                        output.pixels[dst_index + 1],
+                        output.pixels[dst_index + 2],
+                        output.pixels[dst_index + 3],
+                    ];
+                    let blended = source_over(src, dst, layer.opacity);
+                    output.pixels[dst_index..dst_index + 4].copy_from_slice(&blended);
+                }
+            }
+        }
+    }
+    output
+}
+
+fn source_over(src: [u8; 4], dst: [u8; 4], opacity: f64) -> [u8; 4] {
+    let src_alpha = (src[3] as f64 / 255.0) * opacity.clamp(0.0, 1.0);
+    let dst_alpha = dst[3] as f64 / 255.0;
+    let out_alpha = src_alpha + dst_alpha * (1.0 - src_alpha);
+    if out_alpha <= f64::EPSILON {
+        return [0, 0, 0, 0];
+    }
+    let mut out = [0u8; 4];
+    for channel in 0..3 {
+        let sc = src[channel] as f64;
+        let dc = dst[channel] as f64;
+        let value = (sc * src_alpha + dc * dst_alpha * (1.0 - src_alpha)) / out_alpha;
+        out[channel] = value.round().clamp(0.0, 255.0) as u8;
+    }
+    out[3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn centered_layer_composites_over_background() {
+        let layer = CompositeLayer {
+            frame: RgbaFrame::solid(10, 10, [255, 0, 0, 255]),
+            transform: LayerTransform::default(),
+            opacity: 1.0,
+        };
+        let out = composite(20, 20, [0, 0, 0, 255], &[layer]);
+        assert_eq!(out.pixel(10, 10), Some([255, 0, 0, 255]));
+        assert_eq!(out.pixel(0, 0), Some([0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn semi_transparent_layer_blends() {
+        let layer = CompositeLayer {
+            frame: RgbaFrame::solid(20, 20, [255, 255, 255, 255]),
+            transform: LayerTransform::default(),
+            opacity: 0.5,
+        };
+        let out = composite(20, 20, [0, 0, 0, 255], &[layer]);
+        assert_eq!(out.pixel(10, 10), Some([128, 128, 128, 255]));
+    }
+
+    #[test]
+    fn scaled_layer_changes_coverage() {
+        let transform = LayerTransform {
+            scale_x: 2.0,
+            scale_y: 2.0,
+            ..LayerTransform::default()
+        };
+        let layer = CompositeLayer {
+            frame: RgbaFrame::solid(5, 5, [0, 255, 0, 255]),
+            transform,
+            opacity: 1.0,
+        };
+        let out = composite(20, 20, [0, 0, 0, 255], &[layer]);
+        assert_eq!(out.pixel(14, 14), Some([0, 255, 0, 255]));
+        assert_eq!(out.pixel(4, 4), Some([0, 0, 0, 255]));
+    }
+}

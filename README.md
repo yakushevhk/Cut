@@ -15,6 +15,7 @@ Implemented:
 - overlap validation
 - transactional commands with undo/redo
 - scalar keyframe interpolation with linear/cubic easing/hold
+- CPU reference RGBA compositor primitive with center-relative transforms and source-over alpha blending
 - FFmpeg export backend
   - trims and concatenates clips
   - fills timeline gaps
