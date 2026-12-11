@@ -1,3 +1,4 @@
+use crate::animation::animated_property;
 use crate::model::{Clip, EffectKind, Project, ValidationError};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -289,10 +290,34 @@ pub fn render_preview_ppm(
         let input_index = index + 1;
         let overlay_label = format!("pov{index}");
         let output_label = format!("pvout{index}");
-        let rotation = if clip.transform.rotation_degrees.abs() > 0.000_001 {
+        let local_time = time - clip.timeline_start;
+        let scale_x = animated_property(
+            clip,
+            "transform.scale_x",
+            local_time,
+            clip.transform.scale_x,
+        )
+        .max(0.001);
+        let scale_y = animated_property(
+            clip,
+            "transform.scale_y",
+            local_time,
+            clip.transform.scale_y,
+        )
+        .max(0.001);
+        let opacity = animated_property(clip, "opacity", local_time, clip.opacity).clamp(0.0, 1.0);
+        let x = animated_property(clip, "transform.x", local_time, clip.transform.x);
+        let y = animated_property(clip, "transform.y", local_time, clip.transform.y);
+        let rotation_degrees = animated_property(
+            clip,
+            "transform.rotation_degrees",
+            local_time,
+            clip.transform.rotation_degrees,
+        );
+        let rotation = if rotation_degrees.abs() > 0.000_001 {
             format!(
                 "rotate={}:c=none,",
-                format_number(clip.transform.rotation_degrees.to_radians())
+                format_number(rotation_degrees.to_radians())
             )
         } else {
             String::new()
@@ -304,18 +329,18 @@ pub fn render_preview_ppm(
         parts.push(format!(
             "[{input_index}:v]{}scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS-STARTPTS,format=rgba,colorchannelmixer=aa={}[{}]",
             prefilter,
-            format_number(clip.transform.scale_x.max(0.001)),
-            format_number(clip.transform.scale_y.max(0.001)),
+            format_number(scale_x),
+            format_number(scale_y),
             format_number(project.frame_rate),
-            format_number(clip.opacity.clamp(0.0, 1.0)),
+            format_number(opacity),
             overlay_label
         ));
         parts.push(format!(
             "[{}][{}]overlay=x=(W-w)/2+{}:y=(H-h)/2+{}:shortest=1[{}]",
             current,
             overlay_label,
-            format_number(clip.transform.x),
-            format_number(clip.transform.y),
+            format_number(x),
+            format_number(y),
             output_label
         ));
         current = output_label;
@@ -324,7 +349,17 @@ pub fn render_preview_ppm(
     for (index, clip) in active_text.iter().enumerate() {
         let output_label = format!("pvtext{index}");
         let style = clip.text_style.clone().unwrap_or_default();
-        let font_size = (style.font_size * clip.transform.scale_x.max(0.1)).clamp(8.0, 400.0);
+        let local_time = time - clip.timeline_start;
+        let scale_x = animated_property(
+            clip,
+            "transform.scale_x",
+            local_time,
+            clip.transform.scale_x,
+        )
+        .max(0.1);
+        let x = animated_property(clip, "transform.x", local_time, clip.transform.x);
+        let y = animated_property(clip, "transform.y", local_time, clip.transform.y);
+        let font_size = (style.font_size * scale_x).clamp(8.0, 400.0);
         let content = clip
             .text_content
             .as_deref()
@@ -347,8 +382,8 @@ pub fn render_preview_ppm(
             format_number(style.border_width),
             border_color,
             format_number(style.line_spacing),
-            format_number(clip.transform.x),
-            format_number(clip.transform.y),
+            format_number(x),
+            format_number(y),
             output_label
         ));
         current = output_label;
@@ -542,12 +577,14 @@ fn apply_composite_pass(
             format_number(opacity),
             overlay_label
         ));
+        let x_expression = keyframed_time_expression(clip, "transform.x", clip.transform.x, start);
+        let y_expression = keyframed_time_expression(clip, "transform.y", clip.transform.y, start);
         parts.push(format!(
-            "[{}][{}]overlay=x=(W-w)/2+{}:y=(H-h)/2+{}:enable='between(t,{},{})'[{}]",
+            "[{}][{}]overlay=x='(W-w)/2+{}':y='(H-h)/2+{}':enable='between(t,{},{})'[{}]",
             current,
             overlay_label,
-            format_number(clip.transform.x),
-            format_number(clip.transform.y),
+            x_expression,
+            y_expression,
             format_number(start),
             format_number(end),
             output_label
@@ -772,6 +809,76 @@ fn render_gap(
             output.to_string_lossy().into_owned(),
         ],
         "timeline gap",
+    )
+}
+
+fn keyframed_time_expression(clip: &Clip, property: &str, base: f64, clip_start: f64) -> String {
+    let Some(track) = clip
+        .keyframes
+        .iter()
+        .find(|track| track.property == property)
+    else {
+        return format_number(base);
+    };
+    if track.points.is_empty() {
+        return format_number(base);
+    }
+    let mut points = track.points.clone();
+    points.sort_by(|a, b| {
+        a.time
+            .partial_cmp(&b.time)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    if points.len() == 1 {
+        return format_number(points[0].value);
+    }
+
+    let first = &points[0];
+    let last = &points[points.len() - 1];
+    let mut expression = format_number(last.value);
+    for pair in points.windows(2).rev() {
+        let left = &pair[0];
+        let right = &pair[1];
+        let start_time = clip_start + left.time;
+        let end_time = clip_start + right.time;
+        let duration = (right.time - left.time).max(0.000_001);
+        let u = format!(
+            "(t-{})/{}",
+            format_number(start_time),
+            format_number(duration)
+        );
+        let eased = match right.easing {
+            crate::model::Easing::Linear => u.clone(),
+            crate::model::Easing::Hold => "0".to_string(),
+            crate::model::Easing::EaseIn => format!("({u})*({u})*({u})"),
+            crate::model::Easing::EaseOut => format!("(1-pow(1-({u}),3))"),
+            crate::model::Easing::EaseInOut => {
+                format!("if(lt(({u}),0.5),4*({u})*({u})*({u}),1-pow(-2*({u})+2,3)/2)")
+            }
+        };
+        let segment = if right.easing == crate::model::Easing::Hold {
+            format_number(left.value)
+        } else {
+            format!(
+                "{}+({}-{})*({})",
+                format_number(left.value),
+                format_number(right.value),
+                format_number(left.value),
+                eased
+            )
+        };
+        expression = format!(
+            "if(lt(t,{}),{},{})",
+            format_number(end_time),
+            segment,
+            expression
+        );
+    }
+    format!(
+        "if(lt(t,{}),{},{})",
+        format_number(clip_start + first.time),
+        format_number(first.value),
+        expression
     )
 }
 

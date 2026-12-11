@@ -4,7 +4,8 @@ use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
 use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::probe_media;
 use rustcut::model::{
-    AssetRef, AssetType, Clip, Crop, Effect, EffectKind, Project, Track, TrackKind, Transform,
+    AssetRef, AssetType, Clip, Crop, Easing, Effect, EffectKind, Keyframe, KeyframeTrack, Project,
+    Track, TrackKind, Transform,
 };
 use rustcut::render::{ExportConfig, ExportReport, export_project, render_preview_ppm};
 use serde_json::json;
@@ -595,6 +596,96 @@ impl eframe::App for RustcutApp {
                                 });
                             }
 
+                            ui.separator();
+                            ui.label("keyframes");
+                            let mut keyframes = clip.keyframes.clone();
+                            let original_keyframes = keyframes.clone();
+                            let local_playhead =
+                                (self.playhead - clip.timeline_start).clamp(0.0, clip.duration);
+                            let properties = [
+                                "opacity",
+                                "transform.x",
+                                "transform.y",
+                                "transform.scale_x",
+                                "transform.scale_y",
+                                "transform.rotation_degrees",
+                            ];
+                            ui.horizontal_wrapped(|ui| {
+                                for property in properties {
+                                    if ui.small_button(format!("key {property}")).clicked() {
+                                        upsert_keyframe(
+                                            &mut keyframes,
+                                            property,
+                                            local_playhead,
+                                            clip_property_value(clip, property),
+                                        );
+                                    }
+                                }
+                            });
+                            let mut remove_point = None;
+                            for (track_index, track) in keyframes.iter_mut().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.label(&track.property);
+                                    if ui.small_button("remove track").clicked() {
+                                        track.points.clear();
+                                    }
+                                });
+                                for (point_index, point) in track.points.iter_mut().enumerate() {
+                                    ui.horizontal(|ui| {
+                                        ui.label("t");
+                                        ui.add(egui::DragValue::new(&mut point.time).speed(0.01));
+                                        ui.label("v");
+                                        ui.add(egui::DragValue::new(&mut point.value).speed(0.01));
+                                        egui::ComboBox::from_id_salt((
+                                            selected.as_str(),
+                                            track_index,
+                                            point_index,
+                                        ))
+                                        .selected_text(easing_label(point.easing))
+                                        .show_ui(
+                                            ui,
+                                            |ui| {
+                                                for easing in [
+                                                    Easing::Linear,
+                                                    Easing::EaseIn,
+                                                    Easing::EaseOut,
+                                                    Easing::EaseInOut,
+                                                    Easing::Hold,
+                                                ] {
+                                                    ui.selectable_value(
+                                                        &mut point.easing,
+                                                        easing,
+                                                        easing_label(easing),
+                                                    );
+                                                }
+                                            },
+                                        );
+                                        if ui.small_button("x").clicked() {
+                                            remove_point = Some((track_index, point_index));
+                                        }
+                                    });
+                                }
+                            }
+                            if let Some((track_index, point_index)) = remove_point {
+                                if let Some(track) = keyframes.get_mut(track_index) {
+                                    track.points.remove(point_index);
+                                }
+                            }
+                            keyframes.retain(|track| !track.points.is_empty());
+                            for track in &mut keyframes {
+                                track.points.sort_by(|a, b| {
+                                    a.time
+                                        .partial_cmp(&b.time)
+                                        .unwrap_or(std::cmp::Ordering::Equal)
+                                });
+                            }
+                            if keyframes != original_keyframes {
+                                self.execute(Command::SetKeyframes {
+                                    clip_id: selected.clone(),
+                                    keyframes,
+                                });
+                            }
+
                             if clip.asset.media_type == AssetType::Text {
                                 ui.separator();
                                 ui.label("text");
@@ -737,6 +828,58 @@ impl eframe::App for RustcutApp {
                 ui.label("open a project to preview");
             }
         });
+    }
+}
+
+fn clip_property_value(clip: &Clip, property: &str) -> f64 {
+    match property {
+        "opacity" => clip.opacity,
+        "transform.x" => clip.transform.x,
+        "transform.y" => clip.transform.y,
+        "transform.scale_x" => clip.transform.scale_x,
+        "transform.scale_y" => clip.transform.scale_y,
+        "transform.rotation_degrees" => clip.transform.rotation_degrees,
+        _ => 0.0,
+    }
+}
+
+fn upsert_keyframe(keyframes: &mut Vec<KeyframeTrack>, property: &str, time: f64, value: f64) {
+    if let Some(track) = keyframes
+        .iter_mut()
+        .find(|track| track.property == property)
+    {
+        if let Some(point) = track
+            .points
+            .iter_mut()
+            .find(|point| (point.time - time).abs() < 0.000_001)
+        {
+            point.value = value;
+        } else {
+            track.points.push(Keyframe {
+                time,
+                value,
+                easing: Easing::Linear,
+            });
+        }
+    } else {
+        keyframes.push(KeyframeTrack {
+            property: property.into(),
+            points: vec![Keyframe {
+                time,
+                value,
+                easing: Easing::Linear,
+            }],
+        });
+    }
+}
+
+fn easing_label(easing: Easing) -> &'static str {
+    match easing {
+        Easing::Linear => "linear",
+        Easing::EaseIn => "ease in",
+        Easing::EaseOut => "ease out",
+        Easing::EaseInOut => "ease in/out",
+        Easing::Hold => "hold",
     }
 }
 

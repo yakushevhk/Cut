@@ -1,4 +1,4 @@
-use crate::model::{Easing, Keyframe};
+use crate::model::{Clip, Easing, Keyframe};
 
 pub fn sample_keyframes(points: &[Keyframe], time: f64) -> Option<f64> {
     if points.is_empty() || !time.is_finite() {
@@ -29,6 +29,14 @@ pub fn sample_keyframes(points: &[Keyframe], time: f64) -> Option<f64> {
         }
     }
     Some(points[points.len() - 1].value)
+}
+
+pub fn animated_property(clip: &Clip, property: &str, local_time: f64, base: f64) -> f64 {
+    clip.keyframes
+        .iter()
+        .find(|track| track.property == property)
+        .and_then(|track| sample_keyframes(&track.points, local_time))
+        .unwrap_or(base)
 }
 
 pub fn ease(t: f64, easing: Easing) -> f64 {

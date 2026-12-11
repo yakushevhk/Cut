@@ -1,4 +1,6 @@
-use crate::model::{Clip, Crop, Effect, Project, TextStyle, Track, Transform, ValidationError};
+use crate::model::{
+    Clip, Crop, Effect, KeyframeTrack, Project, TextStyle, Track, Transform, ValidationError,
+};
 use thiserror::Error;
 
 #[allow(clippy::large_enum_variant)]
@@ -68,6 +70,10 @@ pub enum Command {
     SetCrop {
         clip_id: String,
         crop: Crop,
+    },
+    SetKeyframes {
+        clip_id: String,
+        keyframes: Vec<KeyframeTrack>,
     },
 }
 
@@ -338,6 +344,9 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetCrop { clip_id, crop } => {
             mutate_clip(project, &clip_id, |clip| clip.crop = crop.clone())?;
+        }
+        Command::SetKeyframes { clip_id, keyframes } => {
+            mutate_clip(project, &clip_id, |clip| clip.keyframes = keyframes.clone())?;
         }
         Command::SetTransform { clip_id, transform } => {
             if !transform.x.is_finite()

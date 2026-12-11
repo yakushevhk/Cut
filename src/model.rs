@@ -425,6 +425,27 @@ fn validate_clip(clip: &Clip) -> Result<(), ValidationError> {
     if transform_numbers.iter().any(|value| !value.is_finite()) {
         return Err(invalid("transform values must be finite"));
     }
+    for track in &clip.keyframes {
+        if track.property.trim().is_empty() {
+            return Err(invalid("keyframe property must not be empty"));
+        }
+        let mut previous_time = None;
+        for point in &track.points {
+            if !point.time.is_finite()
+                || point.time < 0.0
+                || point.time > clip.duration + 0.000_001
+                || !point.value.is_finite()
+            {
+                return Err(invalid(
+                    "keyframe time and value must be finite and in clip range",
+                ));
+            }
+            if previous_time == Some(point.time) {
+                return Err(invalid("duplicate keyframe times are not supported"));
+            }
+            previous_time = Some(point.time);
+        }
+    }
     if let Some(style) = &clip.text_style {
         if !style.font_size.is_finite() || style.font_size <= 0.0 {
             return Err(invalid("text font_size must be finite and positive"));

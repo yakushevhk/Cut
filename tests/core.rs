@@ -1,4 +1,7 @@
-use rustcut::model::{AssetRef, AssetType, Clip, Crop, Project, Track, TrackKind, Transform};
+use rustcut::model::{
+    AssetRef, AssetType, Clip, Crop, Easing, Keyframe, KeyframeTrack, Project, Track, TrackKind,
+    Transform,
+};
 use rustcut::{Command, CommandEngine};
 
 fn clip(id: &str, start: f64, duration: f64) -> Clip {
@@ -177,4 +180,34 @@ fn can_add_track_transactionally() {
     assert_eq!(engine.project().tracks.len(), 2);
     assert!(engine.undo());
     assert_eq!(engine.project().tracks.len(), 1);
+}
+
+#[test]
+fn validates_keyframe_ranges() {
+    let mut project = project();
+    project.tracks[0].clips.clear();
+    let mut c = clip("animated", 0.0, 2.0);
+    c.keyframes.push(KeyframeTrack {
+        property: "opacity".into(),
+        points: vec![
+            Keyframe {
+                time: 0.0,
+                value: 0.0,
+                easing: Easing::Linear,
+            },
+            Keyframe {
+                time: 2.0,
+                value: 1.0,
+                easing: Easing::EaseInOut,
+            },
+        ],
+    });
+    project.tracks[0].clips.push(c);
+    assert!(project.validate().is_ok());
+
+    let invalid = project.tracks[0].clips[0].clone();
+    project.tracks[0].clips[0].keyframes[0].points[1].time = 3.0;
+    assert!(project.validate().is_err());
+    project.tracks[0].clips[0] = invalid;
+    assert!(project.validate().is_ok());
 }
