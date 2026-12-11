@@ -88,6 +88,7 @@ struct RustcutApp {
     loop_playback: bool,
     preview_task: Option<Receiver<(f64, Option<ColorImage>)>>,
     preview_stream: Option<PreviewStream>,
+    preview_stream_revision: Option<u64>,
     preview_stream_buffer: BTreeMap<u64, ColorImage>,
     last_playhead: f64,
     audio_task: Option<Receiver<Result<PathBuf, String>>>,
@@ -152,6 +153,7 @@ impl Default for RustcutApp {
             loop_playback: false,
             preview_task: None,
             preview_stream: None,
+            preview_stream_revision: None,
             preview_stream_buffer: BTreeMap::new(),
             last_playhead: 0.0,
             audio_task: None,
@@ -1749,10 +1751,21 @@ impl eframe::App for RustcutApp {
             || self.playhead < self.last_playhead - 0.05;
         if playhead_jump {
             self.preview_stream = None;
+            self.preview_stream_revision = None;
             self.preview_stream_buffer.clear();
         }
         if !self.playing {
             self.preview_stream = None;
+            self.preview_stream_revision = None;
+            self.preview_stream_buffer.clear();
+        }
+        if self.preview_stream.is_some()
+            && self.project().is_some_and(|project| {
+                self.preview_stream_revision != Some(project_revision(project))
+            })
+        {
+            self.preview_stream = None;
+            self.preview_stream_revision = None;
             self.preview_stream_buffer.clear();
         }
         if let Some(stream) = &self.preview_stream {
@@ -3901,6 +3914,7 @@ impl eframe::App for RustcutApp {
                     match start_primary_preview_stream(&project, self.playhead, &ExportConfig::default())
                     {
                         Ok(stream) => {
+                            self.preview_stream_revision = Some(project_revision(&project));
                             self.preview_stream = stream;
                             self.preview_stream_buffer.clear();
                         }
