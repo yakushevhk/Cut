@@ -1379,6 +1379,12 @@ impl eframe::App for RustcutApp {
                                     });
                                 }
                             });
+                            if ui.small_button("close gap at playhead").clicked() {
+                                self.execute(Command::CloseGap {
+                                    track_id: track.id.clone(),
+                                    at: self.playhead,
+                                });
+                            }
                             ui.label(format!(
                                 "time {:.3}–{:.3}s",
                                 clip.timeline_start,

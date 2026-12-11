@@ -64,6 +64,10 @@ pub enum Command {
     RippleDeleteClip {
         clip_id: String,
     },
+    CloseGap {
+        track_id: String,
+        at: f64,
+    },
     SlipClip {
         clip_id: String,
         source_delta: f64,
@@ -394,6 +398,47 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             mutate_clip(project, &clip_id, |clip| {
                 clip.source_in = (clip.source_in + source_delta).max(0.0);
             })?;
+        }
+        Command::CloseGap { track_id, at } => {
+            let track = project
+                .track_mut(&track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            ensure_unlocked(track_id.clone(), track.locked)?;
+            if track
+                .clips
+                .iter()
+                .any(|clip| at >= clip.timeline_start && at < clip.end())
+            {
+                return Err(CommandError::Invalid(
+                    "cannot close a gap inside a clip".into(),
+                ));
+            }
+            let previous_end = track
+                .clips
+                .iter()
+                .filter(|clip| clip.end() <= at + 0.000_001)
+                .map(Clip::end)
+                .fold(0.0, f64::max);
+            let Some(next_start) = track
+                .clips
+                .iter()
+                .map(|clip| clip.timeline_start)
+                .filter(|start| *start >= at - 0.000_001)
+                .min_by(|left, right| left.total_cmp(right))
+            else {
+                return Err(CommandError::Invalid("no clip after gap".into()));
+            };
+            let gap = next_start - previous_end;
+            if gap <= 0.000_001 {
+                return Err(CommandError::Invalid("no gap at playhead".into()));
+            }
+            for clip in track
+                .clips
+                .iter_mut()
+                .filter(|clip| clip.timeline_start >= next_start - 0.000_001)
+            {
+                clip.timeline_start = (clip.timeline_start - gap).max(0.0);
+            }
         }
         Command::RollEdit { clip_id, delta } => {
             if !delta.is_finite() {

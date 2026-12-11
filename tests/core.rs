@@ -730,3 +730,16 @@ fn project_graph_contains_transition_and_output_nodes() {
     assert!(graph.len() >= 10);
     assert!(graph.evaluation_order().is_ok());
 }
+
+#[test]
+fn close_gap_shifts_following_clips() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::CloseGap {
+            track_id: "video".into(),
+            at: 2.5,
+        })
+        .unwrap();
+    let second = engine.project().find_clip("b").unwrap().1;
+    assert!((second.timeline_start - 2.0).abs() < 0.000_001);
+}
