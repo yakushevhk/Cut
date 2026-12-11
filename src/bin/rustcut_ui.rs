@@ -67,6 +67,8 @@ struct RustcutApp {
     waveform_tasks: HashMap<String, Receiver<Result<Vec<f64>, String>>>,
     media_info_cache: HashMap<String, MediaInfo>,
     media_info_errors: HashMap<String, String>,
+    autosave_revision: Option<u64>,
+    last_autosave: std::time::Instant,
 }
 
 impl Default for RustcutApp {
@@ -97,6 +99,8 @@ impl Default for RustcutApp {
             waveform_tasks: HashMap::new(),
             media_info_cache: HashMap::new(),
             media_info_errors: HashMap::new(),
+            autosave_revision: None,
+            last_autosave: std::time::Instant::now(),
         }
     }
 }
@@ -111,6 +115,8 @@ impl RustcutApp {
                 self.playhead = 0.0;
                 self.timeline_zoom = 1.0;
                 self.timeline_view_start = 0.0;
+                self.autosave_revision = None;
+                self.last_autosave = std::time::Instant::now();
                 self.preview_time = -1.0;
                 self.playing = false;
                 self.pending_play = false;
@@ -134,6 +140,29 @@ impl RustcutApp {
                 }
                 Err(error) => self.status = format!("edit rejected: {error}"),
             }
+        }
+    }
+
+    fn autosave_path(&self) -> String {
+        format!("{}.autosave.json", self.project_path)
+    }
+
+    fn recover_autosave(&mut self) {
+        let path = self.autosave_path();
+        match Project::load_json(&path) {
+            Ok(project) => {
+                self.engine = Some(CommandEngine::new(project));
+                self.autosave_revision = None;
+                self.playhead = 0.0;
+                self.selected_clip = None;
+                self.preview_texture = None;
+                self.preview_stream = None;
+                self.playing = false;
+                self.pending_play = false;
+                self.audio_playback = None;
+                self.status = format!("recovered autosave from {path}");
+            }
+            Err(error) => self.status = format!("autosave recovery failed: {error}"),
         }
     }
 
@@ -610,6 +639,22 @@ impl eframe::App for RustcutApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
 
+        if let Some(project) = self.project() {
+            let revision = project_revision(project);
+            if self.autosave_revision.is_none() {
+                self.autosave_revision = Some(revision);
+                self.last_autosave = std::time::Instant::now();
+            } else if self.autosave_revision != Some(revision)
+                && self.last_autosave.elapsed() >= std::time::Duration::from_secs(5)
+            {
+                let autosave_path = self.autosave_path();
+                if project.save_json(&autosave_path).is_ok() {
+                    self.autosave_revision = Some(revision);
+                    self.last_autosave = std::time::Instant::now();
+                }
+            }
+        }
+
         let mut export_finished = None;
         if let Some(receiver) = &self.export_task {
             if let Ok(result) = receiver.try_recv() {
@@ -732,6 +777,8 @@ impl eframe::App for RustcutApp {
                     )));
                     self.selected_clip = None;
                     self.playhead = 0.0;
+                    self.autosave_revision = None;
+                    self.last_autosave = std::time::Instant::now();
                     self.preview_texture = None;
                     self.playing = false;
                     self.pending_play = false;
@@ -741,6 +788,11 @@ impl eframe::App for RustcutApp {
                 if ui.button("Open").clicked() {
                     let path = PathBuf::from(self.project_path.clone());
                     self.open_project(path);
+                }
+                if PathBuf::from(self.autosave_path()).exists()
+                    && ui.small_button("Recover autosave").clicked()
+                {
+                    self.recover_autosave();
                 }
                 if ui.button("Save").clicked() {
                     self.save_project();

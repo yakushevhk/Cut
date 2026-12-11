@@ -37,7 +37,7 @@ Implemented:
   - renders timed text overlays with editable content/font size/color/border/shadow/background/line spacing and keyframed position/scale/opacity
   - mixes additional audio clips with delay, stereo pan, audio fade-in/out effects, static/keyframed volume automation, and tempo normalization
 - CLI demo that generates source media and exports a real MP4
-- initial native egui timeline UI with project open/save, interactive horizontal/vertical clip dragging with edge snapping plus zoomable ruler/selection, inspector sliders/effect/transform/crop/keyframe/transition controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport and editor keyboard shortcuts, asynchronous composited video/text/overlay preview plus a persistent FFmpeg decode stream for realtime multi-clip/multi-layer playback, timeline waveform visualization plus snap-aware markers, cached mixed project-audio playback with volume automation/pan through rodio, and non-blocking background export trigger
+- initial native egui timeline UI with project open/save/autosave recovery, interactive horizontal/vertical clip dragging with edge snapping plus zoomable ruler/selection, inspector sliders/effect/transform/crop/keyframe/transition controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport and editor keyboard shortcuts, asynchronous composited video/text/overlay preview plus a persistent FFmpeg decode stream for realtime multi-clip/multi-layer playback, timeline waveform visualization plus snap-aware markers, cached mixed project-audio playback with volume automation/pan through rodio, and non-blocking background export trigger
 
 Not implemented yet:
 
