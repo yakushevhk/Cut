@@ -1929,6 +1929,67 @@ impl RustcutApp {
         self.insert_media_asset(path);
     }
 
+    fn overwrite_media_asset(&mut self, path: String) {
+        let is_image = PathBuf::from(&path)
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|extension| {
+                matches!(
+                    extension.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"
+                )
+            });
+        let duration = if is_image {
+            3.0
+        } else {
+            match probe_media(&path) {
+                Ok(info) => info.duration.max(0.1),
+                Err(error) => {
+                    self.status = format!("media probe failed: {error}");
+                    return;
+                }
+            }
+        };
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let media_type = if is_image {
+            AssetType::Image
+        } else {
+            match probe_media(&path) {
+                Ok(info) if info.has_video() => AssetType::Video,
+                Ok(info) if info.has_audio() => AssetType::Audio,
+                _ => {
+                    self.status = "media has neither video nor audio".into();
+                    return;
+                }
+            }
+        };
+        let desired_kind = if media_type == AssetType::Audio {
+            TrackKind::Audio
+        } else {
+            TrackKind::Video
+        };
+        let primary_track_id = project.primary_video_track().map(|track| track.id.as_str());
+        let Some(track) = project.tracks.iter().find(|track| {
+            track.kind == desired_kind
+                && !track.locked
+                && (desired_kind == TrackKind::Audio
+                    || primary_track_id.is_none()
+                    || Some(track.id.as_str()) != primary_track_id)
+        }) else {
+            self.status = "no editable target track for overwrite".into();
+            return;
+        };
+        self.execute(Command::OverwriteRange {
+            track_id: track.id.clone(),
+            start: self.playhead,
+            end: self.playhead + duration,
+        });
+        self.insert_media_asset(path);
+    }
+
     fn insert_media_asset(&mut self, path: String) {
         let Some(project) = self.project().cloned() else {
             self.status = "open a project first".into();
@@ -3209,6 +3270,9 @@ impl eframe::App for RustcutApp {
                         }
                         if ui.small_button("ripple insert").clicked() {
                             self.ripple_insert_media_asset(path.clone());
+                        }
+                        if ui.small_button("overwrite").clicked() {
+                            self.overwrite_media_asset(path.clone());
                         }
                     });
                 }

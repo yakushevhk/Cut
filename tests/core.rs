@@ -951,6 +951,28 @@ fn ripple_insert_splits_and_shifts_timeline() {
 }
 
 #[test]
+fn overwrite_range_trims_covered_clip_sections() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::OverwriteRange {
+            track_id: "video".into(),
+            start: 1.0,
+            end: 4.0,
+        })
+        .unwrap();
+    engine.project().validate().unwrap();
+    let clips = &engine.project().tracks[0].clips;
+    assert_eq!(clips.len(), 2);
+    let left = engine.project().find_clip("a-overwrite-left").unwrap().1;
+    assert_eq!(left.timeline_start, 0.0);
+    assert_eq!(left.end(), 1.0);
+    let right = engine.project().find_clip("b-overwrite-right").unwrap().1;
+    assert_eq!(right.timeline_start, 4.0);
+    assert_eq!(right.end(), 5.0);
+    assert_eq!(right.source_in, 1.0);
+}
+
+#[test]
 fn persistent_stream_outputs_composited_overlay_frames() {
     let directory =
         std::env::temp_dir().join(format!("rustcut-stream-test-{}", std::process::id()));

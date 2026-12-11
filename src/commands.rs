@@ -110,6 +110,11 @@ pub enum Command {
         at: f64,
         duration: f64,
     },
+    OverwriteRange {
+        track_id: String,
+        start: f64,
+        end: f64,
+    },
     SlipClip {
         clip_id: String,
         source_delta: f64,
@@ -616,6 +621,53 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                     clip.timeline_start += duration;
                 }
             }
+        }
+        Command::OverwriteRange {
+            track_id,
+            start,
+            end,
+        } => {
+            if !start.is_finite() || !end.is_finite() || start < 0.0 || end <= start {
+                return Err(CommandError::Invalid(
+                    "overwrite range requires a positive finite interval".into(),
+                ));
+            }
+            let track = project
+                .track_mut(&track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            ensure_unlocked(track_id.clone(), track.locked)?;
+            let original_clips = std::mem::take(&mut track.clips);
+            let mut rewritten = Vec::new();
+            for clip in original_clips {
+                let overlap_start = start.max(clip.timeline_start);
+                let overlap_end = end.min(clip.end());
+                if overlap_start >= overlap_end - 1e-9 {
+                    rewritten.push(clip);
+                    continue;
+                }
+                if overlap_start > clip.timeline_start + 1e-9 {
+                    let mut left = clip.clone();
+                    left.id = format!("{}-overwrite-left", clip.id);
+                    left.duration = overlap_start - clip.timeline_start;
+                    rewritten.push(left);
+                }
+                if overlap_end < clip.end() - 1e-9 {
+                    let mut right = clip.clone();
+                    right.id = format!("{}-overwrite-right", clip.id);
+                    right.timeline_start = overlap_end;
+                    right.duration = clip.end() - overlap_end;
+                    if !right.reverse {
+                        right.source_in += (overlap_end - clip.timeline_start) * right.speed;
+                    }
+                    rewritten.push(right);
+                }
+            }
+            rewritten.sort_by(|left, right| {
+                left.timeline_start
+                    .total_cmp(&right.timeline_start)
+                    .then(left.id.cmp(&right.id))
+            });
+            track.clips = rewritten;
         }
         Command::CloseGap { track_id, at } => {
             let track = project
