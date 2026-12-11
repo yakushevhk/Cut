@@ -124,6 +124,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             std::fs::write(&output, ppm)?;
             println!("preview: {output}");
         }
+        Some("bundle") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut bundle PROJECT.json OUTPUT.tar.gz")?;
+            let output = args
+                .next()
+                .ok_or("usage: rustcut bundle PROJECT.json OUTPUT.tar.gz")?;
+            bundle_project(Path::new(&project_path), Path::new(&output))?;
+            println!("bundled project: {output}");
+        }
+        Some("unbundle") => {
+            let bundle_path = args
+                .next()
+                .ok_or("usage: rustcut unbundle BUNDLE.tar.gz DIRECTORY")?;
+            let directory = args
+                .next()
+                .ok_or("usage: rustcut unbundle BUNDLE.tar.gz DIRECTORY")?;
+            let project = unbundle_project(Path::new(&bundle_path), Path::new(&directory))?;
+            println!("unbundled project: {}", project.display());
+        }
         Some("snapshot") => {
             let project_path = args
                 .next()
@@ -278,6 +298,96 @@ fn parse_edit_operation(
             .into())
         }
     })
+}
+
+fn bundle_project(project_path: &Path, output: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut project = Project::load_json(project_path)?;
+    let temporary = std::env::temp_dir().join(format!(
+        "rustcut-bundle-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    let media_dir = temporary.join("media");
+    std::fs::create_dir_all(&media_dir)?;
+    let mut asset_paths = std::collections::BTreeMap::new();
+    for clip in project.tracks.iter().flat_map(|track| track.clips.iter()) {
+        if !clip.asset.path.is_empty()
+            && Path::new(&clip.asset.path).exists()
+            && !asset_paths.contains_key(&clip.asset.path)
+        {
+            let index = asset_paths.len() + 1;
+            let name = Path::new(&clip.asset.path)
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("media.bin");
+            asset_paths.insert(clip.asset.path.clone(), format!("media/{index}-{name}"));
+        }
+    }
+    for (source, relative) in &asset_paths {
+        let target = temporary.join(relative);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(source, target)?;
+    }
+    for track in &mut project.tracks {
+        for clip in &mut track.clips {
+            if let Some(relative) = asset_paths.get(&clip.asset.path) {
+                clip.asset.path = relative.clone();
+                clip.asset.proxy_path = None;
+            }
+        }
+    }
+    project.save_json(temporary.join("project.json"))?;
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let status = Command::new("tar")
+        .args(["-czf"])
+        .arg(output)
+        .arg("-C")
+        .arg(&temporary)
+        .arg(".")
+        .status()?;
+    let _ = std::fs::remove_dir_all(&temporary);
+    if !status.success() {
+        return Err("tar bundle creation failed".into());
+    }
+    Ok(())
+}
+
+fn unbundle_project(
+    bundle_path: &Path,
+    directory: &Path,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    std::fs::create_dir_all(directory)?;
+    let status = Command::new("tar")
+        .args(["-xzf"])
+        .arg(bundle_path)
+        .arg("-C")
+        .arg(directory)
+        .status()?;
+    if !status.success() {
+        return Err("tar bundle extraction failed".into());
+    }
+    let project_path = directory.join("project.json");
+    let mut project = Project::load_json(&project_path)?;
+    for track in &mut project.tracks {
+        for clip in &mut track.clips {
+            if clip.asset.path.starts_with("media/") {
+                clip.asset.path = directory
+                    .join(&clip.asset.path)
+                    .canonicalize()
+                    .unwrap_or_else(|_| directory.join(&clip.asset.path))
+                    .to_string_lossy()
+                    .into_owned();
+            }
+        }
+    }
+    project.save_json(&project_path)?;
+    Ok(project_path)
 }
 
 fn write_snapshot(
