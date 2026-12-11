@@ -4,14 +4,15 @@ Rustcut is a clean-room Rust implementation plan for a CapCut-class video editor
 
 ## Implemented now
 
-The first vertical slice intentionally covers a small but real editing path:
+The current implementation is a working native editor foundation rather than only a plan:
 
-1. Project model: canvas, frame rate, video/audio/text track types, clips, transforms, opacity/volume, keyframe tracks, effect instances.
-2. Timeline operations: add/remove/move/trim/split clips with overlap validation.
-3. Command engine: snapshot-based undo/redo.
-4. Project serialization: versioned JSON.
-5. FFmpeg export backend: trim clips, speed adjustment, normalization to canvas/fps/pixel format, per-clip basic color effects, audio volume/tempo normalization, timeline gaps, simple picture-in-picture/video overlays, concatenated MP4 export.
-6. CLI: validate, export, and generate a self-contained demo export.
+1. Project model: canvas, frame rate, video/audio/text/sticker/adjustment track types, clips, crop, transforms, opacity/volume, blend modes, boundary transitions, keyframe tracks, and effect instances.
+2. Timeline operations: add/remove/move/trim/split/duplicate/ripple-delete/slip clips with overlap validation and transactional undo/redo.
+3. Native egui application: project open/save, media asset bin with probe metadata, timeline waveform visualization, clip dragging/trimming, inspector editing, keyframe editing, track mute/lock, playback transport, asynchronous composited preview, and background export.
+4. Audio foundation: FFmpeg-generated cached project audio mix and rodio playback synchronized to the transport, with graceful video-only fallback when no output device exists.
+5. FFmpeg export backend: trim clips, speed adjustment, canvas/fps/pixel-format normalization, crop, basic color effects, chroma key, boundary fade transitions, overlay compositing, keyframed overlay position/scale/rotation/opacity, timed text with keyframed position, gap filling, and external audio mixing.
+6. Render architecture foundations: CPU reference compositor with blend-mode semantics, logical render-graph construction, dependency ordering, and dirty-cache invalidation primitives.
+7. CLI: validate, inspect, waveform, audio mix, import, edit, preview, export, and generate a self-contained demo export.
 
 ## CapCut-derived target architecture
 
@@ -105,4 +106,6 @@ rustcut-app (future)
 
 ## Current correctness boundary
 
-The FFmpeg backend is not yet a full compositor. It evaluates the first unmuted video track as a sequential storyboard, fills gaps, and applies simple overlay clips in a second pass. It does not yet preserve exact z-order interactions between every overlapping primary/upper-layer source, animate keyframes, rotate overlays, render transitions/masks, or perform sample-accurate/fade-aware audio mixing. Basic additional audio clips are mixed with delay, volume and tempo normalization; basic timed text is rendered through FFmpeg drawtext with limited styling. The validation layer prevents structurally invalid projects but cannot guarantee every codec/container combination supported by a host FFmpeg build.
+The FFmpeg backend is a correctness-oriented reference backend, not the final realtime compositor. It evaluates the first unmuted non-empty video track as the primary sequential storyboard and composites upper video/image/text layers in a second pass. Overlay transform and opacity keyframes are animated in export; text position keyframes are animated; primary-clip transform animation, text scale/opacity animation, arbitrary z-order interaction, masks, true xfade/dissolve transitions, and FFmpeg-backend blend modes remain incomplete. The CPU reference compositor already defines normal/add/multiply/screen/overlay semantics for the future incremental renderer.
+
+Preview is composited and asynchronous, but still uses FFmpeg process invocation per frame rather than a persistent decode/render pipeline, so playback is adaptive rather than truly realtime. Audio playback uses a cached FFmpeg mix through rodio and restarts from the transport position; it is not yet a sample-accurate incremental audio graph. Validation prevents structurally invalid projects, but codec/container support still depends on the host FFmpeg build.
