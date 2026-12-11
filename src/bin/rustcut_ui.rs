@@ -92,6 +92,26 @@ impl RustcutApp {
         }
     }
 
+    fn add_empty_track(&mut self, kind: TrackKind) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let kind_name = format!("{kind:?}").to_lowercase();
+        let track_id = unique_id(&format!("{kind_name}-track"));
+        self.execute(Command::AddTrack {
+            track: Track {
+                id: track_id,
+                name: format!("{} {}", kind_name, project.tracks.len() + 1),
+                kind,
+                muted: false,
+                locked: false,
+                clips: Vec::new(),
+            },
+            index: None,
+        });
+    }
+
     fn add_text_clip(&mut self) {
         let Some(project) = self.project().cloned() else {
             self.status = "open a project first".into();
@@ -399,6 +419,16 @@ impl eframe::App for RustcutApp {
                 }
             });
             ui.horizontal(|ui| {
+                if ui.small_button("+video track").clicked() {
+                    self.add_empty_track(TrackKind::Video);
+                }
+                if ui.small_button("+audio track").clicked() {
+                    self.add_empty_track(TrackKind::Audio);
+                }
+                if ui.small_button("+sticker track").clicked() {
+                    self.add_empty_track(TrackKind::Sticker);
+                }
+                ui.separator();
                 if ui.button("Add text").clicked() {
                     self.add_text_clip();
                 }
