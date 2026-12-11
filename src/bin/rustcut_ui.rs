@@ -2850,6 +2850,15 @@ impl eframe::App for RustcutApp {
                                             effect.params["mix"] = json!(mix);
                                         }
                                     }
+                                    EffectKind::Tint => {
+                                        let mut color = effect_string(effect, "color", "#ffffff");
+                                        ui.horizontal(|ui| {
+                                            color_picker(ui, &mut color);
+                                        });
+                                        if color != effect_string(effect, "color", "#ffffff") {
+                                            effect.params = json!({"color": color});
+                                        }
+                                    }
                                     EffectKind::Blur => {
                                         let mut sigma = effect_amount(effect, "sigma", 2.0);
                                         if ui
@@ -3088,6 +3097,7 @@ impl eframe::App for RustcutApp {
                                     ("+sat", EffectKind::Saturation),
                                     ("+gamma", EffectKind::Gamma),
                                     ("+temp", EffectKind::Temperature),
+                                    ("+tint", EffectKind::Tint),
                                     ("+blur", EffectKind::Blur),
                                     ("+sharp", EffectKind::Sharpen),
                                     ("+gray", EffectKind::Grayscale),
@@ -3931,6 +3941,7 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::Saturation => "saturation",
         EffectKind::Gamma => "gamma",
         EffectKind::Temperature => "temperature",
+        EffectKind::Tint => "tint",
         EffectKind::Blur => "blur",
         EffectKind::Sharpen => "sharpen",
         EffectKind::Grayscale => "grayscale",
@@ -3962,6 +3973,7 @@ fn make_effect(kind: EffectKind) -> Effect {
             json!({"amount": 1.0})
         }
         EffectKind::Temperature => json!({"kelvin": 6500.0, "mix": 1.0}),
+        EffectKind::Tint => json!({"color": "#ffffff"}),
         EffectKind::Blur => json!({"sigma": 2.0}),
         EffectKind::Sharpen => json!({"amount": 1.0}),
         EffectKind::HueRotate => json!({"degrees": 90.0}),

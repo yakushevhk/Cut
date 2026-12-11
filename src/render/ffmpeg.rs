@@ -2225,6 +2225,20 @@ fn adjustment_effect_filters(clip: &Clip) -> Vec<String> {
                     format_number(mix)
                 ));
             }
+            EffectKind::Tint => {
+                let color = effect
+                    .params
+                    .get("color")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("#ffffff");
+                let (red, green, blue) = parse_hex_rgb(color).unwrap_or((1.0, 1.0, 1.0));
+                filters.push(format!(
+                    "colorchannelmixer=rr={}:gg={}:bb={}",
+                    format_number(red),
+                    format_number(green),
+                    format_number(blue)
+                ));
+            }
             EffectKind::Blur => {
                 let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
                 filters.push(format!("gblur=sigma={}", format_number(sigma)));
@@ -2561,6 +2575,21 @@ fn audio_filter_chain(clip: &Clip) -> String {
         }
     }
     filters.join(",")
+}
+
+fn parse_hex_rgb(value: &str) -> Option<(f64, f64, f64)> {
+    let value = value.strip_prefix('#')?;
+    if value.len() != 6 {
+        return None;
+    }
+    let red = u8::from_str_radix(&value[0..2], 16).ok()?;
+    let green = u8::from_str_radix(&value[2..4], 16).ok()?;
+    let blue = u8::from_str_radix(&value[4..6], 16).ok()?;
+    Some((
+        f64::from(red) / 255.0,
+        f64::from(green) / 255.0,
+        f64::from(blue) / 255.0,
+    ))
 }
 
 fn sanitize_color(value: &str, fallback: &str) -> String {
