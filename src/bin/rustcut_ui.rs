@@ -1679,11 +1679,19 @@ impl eframe::App for RustcutApp {
                                         if ui
                                             .add(
                                                 egui::TextEdit::singleline(&mut path)
-                                                    .desired_width(160.0),
+                                                    .desired_width(130.0),
                                             )
                                             .changed()
                                         {
                                             effect.params = json!({"path": path});
+                                        }
+                                        if ui.small_button("browse").clicked() {
+                                            if let Some(picked) = rfd::FileDialog::new()
+                                                .add_filter("LUT", &["cube", "3dl", "dat"])
+                                                .pick_file()
+                                            {
+                                                effect.params = json!({"path": picked.to_string_lossy()});
+                                            }
                                         }
                                     }
                                     EffectKind::Echo => {
