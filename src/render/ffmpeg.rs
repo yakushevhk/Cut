@@ -76,6 +76,15 @@ pub fn export_project_with_config(
     output: impl AsRef<Path>,
     config: &ExportConfig,
 ) -> Result<ExportReport, ExportError> {
+    export_project_with_depth(project, output, config, 0)
+}
+
+fn export_project_with_depth(
+    project: &Project,
+    output: impl AsRef<Path>,
+    config: &ExportConfig,
+    depth: usize,
+) -> Result<ExportReport, ExportError> {
     project.validate()?;
     let output = output.as_ref().to_path_buf();
     let track = project
@@ -84,17 +93,34 @@ pub fn export_project_with_config(
     let mut clips: Vec<Clip> = track.ordered_clips().into_iter().cloned().collect();
     clips.sort_by(|a, b| a.timeline_start.partial_cmp(&b.timeline_start).unwrap());
 
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
     let work = output
         .parent()
         .unwrap_or_else(|| Path::new("."))
-        .join(format!(".rustcut-work-{}", std::process::id()));
+        .join(format!(
+            ".rustcut-work-{}-{depth}-{unique}",
+            std::process::id()
+        ));
     if work.exists() {
         fs::remove_dir_all(&work)?;
     }
     fs::create_dir_all(&work)?;
     let work = fs::canonicalize(&work)?;
 
-    let result = export_inner(project, &clips, &work, &output, config);
+    let mut prepared_project = project.clone();
+    prepare_compound_clips(&mut prepared_project, &work, config, depth)?;
+    let prepared_clips: Vec<Clip> = clips
+        .iter()
+        .filter_map(|clip| {
+            prepared_project
+                .find_clip(&clip.id)
+                .map(|(_, prepared)| prepared.clone())
+        })
+        .collect();
+    let result = export_inner(&prepared_project, &prepared_clips, &work, &output, config);
     let _ = fs::remove_dir_all(&work);
     result
 }
@@ -180,6 +206,46 @@ fn export_inner(
         gap_segments,
         duration_seconds: effective_primary_duration(&segments),
     })
+}
+
+fn prepare_compound_clips(
+    project: &mut Project,
+    work: &Path,
+    config: &ExportConfig,
+    depth: usize,
+) -> Result<(), ExportError> {
+    if depth >= 6 {
+        return Err(ExportError::InvalidInput(
+            "compound clip nesting exceeds six levels".into(),
+        ));
+    }
+    for track_index in 0..project.tracks.len() {
+        for clip_index in 0..project.tracks[track_index].clips.len() {
+            let (compound_path, clip_id) = {
+                let clip = &project.tracks[track_index].clips[clip_index];
+                if clip.asset.media_type != crate::model::AssetType::Compound {
+                    continue;
+                }
+                (clip.asset.path.clone(), clip.id.clone())
+            };
+            let nested = Project::load_json(&compound_path).map_err(|error| {
+                ExportError::InvalidInput(format!(
+                    "compound clip {clip_id} project load failed: {error}"
+                ))
+            })?;
+            let safe_id = clip_id
+                .chars()
+                .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+                .collect::<String>();
+            let nested_output =
+                work.join(format!("compound-{safe_id}-{track_index}-{clip_index}.mp4"));
+            export_project_with_depth(&nested, &nested_output, config, depth + 1)?;
+            let clip = &mut project.tracks[track_index].clips[clip_index];
+            clip.asset.path = nested_output.to_string_lossy().into_owned();
+            clip.asset.media_type = crate::model::AssetType::Video;
+        }
+    }
+    Ok(())
 }
 
 fn effective_primary_duration(segments: &[TimelineSegment]) -> f64 {

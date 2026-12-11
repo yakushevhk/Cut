@@ -307,6 +307,7 @@ pub enum AssetType {
     Image,
     Text,
     Generated,
+    Compound,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

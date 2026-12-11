@@ -20,7 +20,7 @@ Implemented:
 - versioned JSON project model
 - canvas/fps validation
 - video/audio/text/sticker/adjustment tracks with time-ranged adjustment-layer effect rendering
-- clips with timeline/source timing, speed, transform, opacity, volume, effects, keyframes
+- nested compound clips rendered recursively, plus clips with timeline/source timing, speed, transform, opacity, volume, effects, keyframes
 - overlap validation
 - transactional commands with undo/redo, including move/trim/split/delete/duplicate/ripple-delete/slip
 - scalar keyframe interpolation with linear/cubic easing/hold
@@ -47,7 +47,7 @@ Not implemented yet:
 - exact CapCut-style transition placement/custom curve parity (transitions now use centered handle-aware xfade semantics that preserve timeline duration, with freeze/silence padding when source handles are unavailable)
 - hardware encoding
 - crash-recoverable chunked export
-- full CapCut feature parity
+- compound-clip editing UI and full CapCut feature parity
 
 ## Build and test
 

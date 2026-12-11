@@ -6,7 +6,7 @@ Rustcut is a clean-room Rust implementation plan for a CapCut-class video editor
 
 The current implementation is a working native editor foundation rather than only a plan:
 
-1. Project model: canvas, frame rate, video/audio/text/sticker/adjustment track types, clips, crop, rectangle/ellipse masks, transforms, opacity/volume, blend modes, boundary transitions, keyframe tracks, and effect instances.
+1. Project model: canvas, frame rate, video/audio/text/sticker/adjustment track types, nested compound clips, clips, crop, rectangle/ellipse masks, transforms, opacity/volume, blend modes, boundary transitions, keyframe tracks, and effect instances.
 2. Timeline operations: add/remove/move/trim/split/duplicate/ripple-delete/slip clips with overlap validation and transactional undo/redo.
 3. Native egui application: project open/save, media asset bin with probe metadata, timeline waveform visualization, horizontal/vertical clip dragging with snapping/trimming and a zoomable ruler, inspector editing, keyframe editing, track mute/lock/cross-type z-order, playback transport, asynchronous composited preview, a persistent composited FFmpeg decode stream for realtime multi-clip/multi-layer playback, and background export.
 4. Audio foundation: FFmpeg-generated cached project audio mix and rodio playback synchronized to the transport, with graceful video-only fallback when no output device exists.

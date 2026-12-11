@@ -300,7 +300,7 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
     let kind = match clip.asset.media_type {
         AssetType::Video => TrackKind::Video,
         AssetType::Audio => TrackKind::Audio,
-        AssetType::Image | AssetType::Generated => TrackKind::Video,
+        AssetType::Image | AssetType::Generated | AssetType::Compound => TrackKind::Video,
         AssetType::Text => TrackKind::Text,
     };
     project.tracks.push(Track {
