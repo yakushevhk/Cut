@@ -3,8 +3,10 @@ use crate::model::{
     BlendMode, Clip, EffectKind, MaskKind, Project, Transition, TransitionKind, ValidationError,
 };
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -315,6 +317,121 @@ fn render_primary_filter(
         output.to_string_lossy().into_owned(),
     ]);
     run_ffmpeg(&args, "primary timeline transition composition")
+}
+
+pub struct PreviewStream {
+    receiver: mpsc::Receiver<(u64, Vec<u8>)>,
+    child: Arc<Mutex<Child>>,
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate: f64,
+    pub start_time: f64,
+}
+
+impl PreviewStream {
+    pub fn try_recv(&self) -> Result<(u64, Vec<u8>), mpsc::TryRecvError> {
+        self.receiver.try_recv()
+    }
+
+    pub fn frame_time(&self, frame_index: u64) -> f64 {
+        self.start_time + frame_index as f64 / self.frame_rate
+    }
+}
+
+impl Drop for PreviewStream {
+    fn drop(&mut self) {
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.kill();
+        }
+    }
+}
+
+/// Starts a persistent FFmpeg decoder for the current simple realtime-preview case.
+///
+/// This is the first persistent playback path: one primary video clip with no
+/// composited overlay/text layers. More complex projects still use the
+/// asynchronous frame-at-a-time compositor fallback while the incremental
+/// render pipeline is built out.
+pub fn start_primary_preview_stream(
+    project: &Project,
+    time: f64,
+    config: &ExportConfig,
+) -> Result<Option<PreviewStream>, ExportError> {
+    let Some(track) = project.primary_video_track() else {
+        return Ok(None);
+    };
+    if track.clips.len() != 1
+        || !collect_overlay_clips(project).is_empty()
+        || !collect_text_clips(project).is_empty()
+    {
+        return Ok(None);
+    }
+    let clip = &track.clips[0];
+    if clip.transition_out.is_some()
+        || (clip.speed - 1.0).abs() > 0.000_001
+        || time < clip.timeline_start
+        || time >= clip.end()
+    {
+        return Ok(None);
+    }
+    let source_time = clip.source_in + (time - clip.timeline_start) * clip.speed;
+    let video_filter = format!("{},format=rgba", video_filter_chain(project, clip, config));
+    let mut child = Command::new("ffmpeg")
+        .args([
+            "-hide_banner".into(),
+            "-loglevel".into(),
+            "error".into(),
+            "-ss".into(),
+            format_time(source_time),
+            "-i".into(),
+            clip.asset.path.clone(),
+            "-an".into(),
+            "-vf".into(),
+            video_filter,
+            "-f".into(),
+            "rawvideo".into(),
+            "-pix_fmt".into(),
+            "rgba".into(),
+            "pipe:1".into(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(ExportError::Spawn)?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| ExportError::InvalidInput("failed to open preview decoder stdout".into()))?;
+    let child = Arc::new(Mutex::new(child));
+    let thread_child = Arc::clone(&child);
+    let (sender, receiver) = mpsc::sync_channel(12);
+    let width = project.canvas.width;
+    let height = project.canvas.height;
+    std::thread::spawn(move || {
+        let frame_size = width as usize * height as usize * 4;
+        let mut frame_index = 0u64;
+        loop {
+            let mut frame = vec![0u8; frame_size];
+            if stdout.read_exact(&mut frame).is_err() {
+                break;
+            }
+            if sender.send((frame_index, frame)).is_err() {
+                if let Ok(mut child) = thread_child.lock() {
+                    let _ = child.kill();
+                }
+                break;
+            }
+            frame_index += 1;
+        }
+    });
+    Ok(Some(PreviewStream {
+        receiver,
+        child,
+        width,
+        height,
+        frame_rate: project.frame_rate,
+        start_time: time,
+    }))
 }
 
 /// Renders one approximately composited RGB frame as a binary PPM image.

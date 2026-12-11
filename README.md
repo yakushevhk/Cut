@@ -37,7 +37,7 @@ Implemented:
   - renders timed text overlays with editable content/font size/color/border/line spacing and keyframed position
   - mixes additional audio clips with delay/volume/tempo normalization
 - CLI demo that generates source media and exports a real MP4
-- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/effect/transform/crop/keyframe/transition controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview, timeline waveform visualization, cached mixed project-audio playback through rodio, and non-blocking background export trigger
+- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders/effect/transform/crop/keyframe/transition controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport, asynchronous composited video/text/overlay preview plus a persistent FFmpeg decode stream for simple realtime playback, timeline waveform visualization, cached mixed project-audio playback through rodio, and non-blocking background export trigger
 
 Not implemented yet:
 
@@ -45,7 +45,7 @@ Not implemented yet:
 - arbitrary transform order and Bezier/vector masks; rectangle/ellipse masks are implemented in the model, CPU reference compositor, UI, and FFmpeg export.
 - complete animated keyframe rendering for every layer type (video/image overlay transform and opacity plus text position are implemented; text scale/opacity and primary-clip transform animation remain limited)
 - true crossfade/xfade transitions (fade-to-black/white timeline transitions are implemented)
-- true low-latency realtime composited preview (current preview is composited but still FFmpeg-per-frame)
+- full realtime composited preview for multi-clip/multi-layer projects (simple primary-only playback now uses a persistent FFmpeg decode stream; complex preview remains FFmpeg-per-frame)
 - hardware encoding
 - crash-recoverable chunked export
 - full CapCut feature parity
@@ -63,7 +63,7 @@ cargo clippy --all-targets -- -D warnings
 cargo run --bin rustcut_ui -- out/demo.project.json
 ```
 
-The UI preview is currently an approximate asynchronous composited video/text/overlay preview. The Export button uses the full FFmpeg render pipeline.
+The UI preview is currently an approximate asynchronous composited video/text/overlay preview plus a persistent FFmpeg decode stream for simple realtime playback. The Export button uses the full FFmpeg render pipeline.
 
 ## Run the demo
 

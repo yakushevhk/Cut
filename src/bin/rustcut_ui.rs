@@ -10,7 +10,10 @@ use rustcut::model::{
     KeyframeTrack, Mask, MaskKind, Project, Track, TrackKind, Transform, Transition,
     TransitionKind,
 };
-use rustcut::render::{ExportConfig, ExportReport, export_project, render_preview_ppm};
+use rustcut::render::{
+    ExportConfig, ExportReport, PreviewStream, export_project, render_preview_ppm,
+    start_primary_preview_stream,
+};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -51,6 +54,9 @@ struct RustcutApp {
     import_path: String,
     playing: bool,
     preview_task: Option<Receiver<(f64, Option<ColorImage>)>>,
+    preview_stream: Option<PreviewStream>,
+    preview_stream_buffer: BTreeMap<u64, ColorImage>,
+    last_playhead: f64,
     audio_task: Option<Receiver<Result<PathBuf, String>>>,
     audio_task_revision: Option<u64>,
     pending_play: bool,
@@ -76,6 +82,9 @@ impl Default for RustcutApp {
             import_path: String::new(),
             playing: false,
             preview_task: None,
+            preview_stream: None,
+            preview_stream_buffer: BTreeMap::new(),
+            last_playhead: 0.0,
             audio_task: None,
             audio_task_revision: None,
             pending_play: false,
@@ -100,6 +109,8 @@ impl RustcutApp {
                 self.playing = false;
                 self.pending_play = false;
                 self.audio_playback = None;
+                self.preview_stream = None;
+                self.preview_stream_buffer.clear();
                 self.status = "project loaded".into();
             }
             Err(error) => self.status = format!("failed to open project: {error}"),
@@ -111,6 +122,8 @@ impl RustcutApp {
             match engine.execute(command) {
                 Ok(()) => {
                     self.audio_playback = None;
+                    self.preview_stream = None;
+                    self.preview_stream_buffer.clear();
                     self.status = "edit applied".into();
                 }
                 Err(error) => self.status = format!("edit rejected: {error}"),
@@ -388,6 +401,46 @@ impl eframe::App for RustcutApp {
         }
         if self.preview_task.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+
+        let playhead_jump = (self.playhead - self.last_playhead).abs() > 0.5
+            || self.playhead < self.last_playhead - 0.05;
+        if playhead_jump {
+            self.preview_stream = None;
+            self.preview_stream_buffer.clear();
+        }
+        if !self.playing {
+            self.preview_stream = None;
+            self.preview_stream_buffer.clear();
+        }
+        if let Some(stream) = &self.preview_stream {
+            while let Ok((frame_index, bytes)) = stream.try_recv() {
+                let image = ColorImage::from_rgba_unmultiplied(
+                    [stream.width as usize, stream.height as usize],
+                    &bytes,
+                );
+                self.preview_stream_buffer.insert(frame_index, image);
+            }
+            let frame_tolerance = 0.5 / stream.frame_rate.max(1.0);
+            let selected = self
+                .preview_stream_buffer
+                .iter()
+                .rfind(|(index, _)| stream.frame_time(**index) <= self.playhead + frame_tolerance)
+                .map(|(index, image)| (*index, image.clone()));
+            if let Some((frame_index, image)) = selected {
+                let frame_time = stream.frame_time(frame_index);
+                if (frame_time - self.preview_time).abs() > 0.001 {
+                    self.preview_texture = Some(ctx.load_texture(
+                        "rustcut-preview-stream",
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                    self.preview_time = frame_time;
+                }
+            }
+            let retain_after = self.playhead - 1.0;
+            self.preview_stream_buffer
+                .retain(|index, _| stream.frame_time(*index) > retain_after);
         }
         let mut audio_finished = None;
         let mut audio_disconnected = false;
@@ -1269,10 +1322,23 @@ impl eframe::App for RustcutApp {
             ui.heading("Preview");
             let project = self.project().cloned();
             if let Some(project) = project {
+                if self.playing && self.preview_stream.is_none() {
+                    match start_primary_preview_stream(&project, self.playhead, &ExportConfig::default())
+                    {
+                        Ok(stream) => {
+                            self.preview_stream = stream;
+                            self.preview_stream_buffer.clear();
+                        }
+                        Err(error) => {
+                            self.status = format!("persistent preview unavailable: {error}");
+                        }
+                    }
+                }
                 let refresh_threshold = if self.playing { 0.18 } else { 0.04 };
                 if ((self.preview_time - self.playhead).abs() > refresh_threshold
                     || self.preview_texture.is_none())
                     && self.preview_task.is_none()
+                    && self.preview_stream.is_none()
                 {
                     let project = project.clone();
                     let time = self.playhead;
@@ -1298,6 +1364,7 @@ impl eframe::App for RustcutApp {
                 ui.label("open a project to preview");
             }
         });
+        self.last_playhead = self.playhead;
     }
 }
 

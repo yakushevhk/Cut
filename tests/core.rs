@@ -216,6 +216,62 @@ fn validates_keyframe_ranges() {
 }
 
 #[test]
+fn persistent_preview_stream_decodes_real_frames() {
+    let unique = format!("rustcut-stream-test-{}", std::process::id());
+    let media = std::env::temp_dir().join(unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=1:size=320x180:rate=30",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+
+    let mut project = Project::new("stream-project", "stream", 320, 180, 30.0);
+    let mut streaming_clip = clip("stream", 0.0, 1.0);
+    streaming_clip.asset.path = media.to_string_lossy().into_owned();
+    project.tracks.push(Track {
+        id: "video-stream".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        locked: false,
+        clips: vec![streaming_clip],
+    });
+    project.validate().unwrap();
+    let stream = rustcut::render::start_primary_preview_stream(
+        &project,
+        0.2,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap()
+    .expect("simple project should use persistent preview");
+    let mut received = None;
+    for _ in 0..200 {
+        if let Ok(frame) = stream.try_recv() {
+            received = Some(frame);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let (_, frame) = received.expect("preview stream should decode a frame");
+    assert_eq!(frame.len(), 320 * 180 * 4);
+    let _ = std::fs::remove_file(media);
+}
+
+#[test]
 fn validates_mask_bounds() {
     let mut project = project();
     project.tracks[0].clips[0].mask = Some(Mask {
