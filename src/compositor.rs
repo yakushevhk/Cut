@@ -236,6 +236,21 @@ fn mask_coverage(mask: &Mask, u: f64, v: f64) -> f64 {
                 ((1.0 - distance) / (mask.feather * 2.0).max(0.000_001)).clamp(0.0, 1.0)
             }
         }
+        MaskKind::Star => {
+            let cx = mask.x + mask.width / 2.0;
+            let cy = mask.y + mask.height / 2.0;
+            let rx = (mask.width / 2.0).max(0.000_001);
+            let ry = (mask.height / 2.0).max(0.000_001);
+            let nx = (u - cx) / rx;
+            let ny = (v - cy) / ry;
+            let radius = (nx * nx + ny * ny).sqrt();
+            let boundary = 0.78 + 0.22 * (5.0 * ny.atan2(nx)).cos();
+            if mask.feather <= 0.000_001 {
+                if radius <= boundary { 1.0 } else { 0.0 }
+            } else {
+                ((boundary - radius) / (mask.feather * 2.0).max(0.000_001)).clamp(0.0, 1.0)
+            }
+        }
         MaskKind::Ellipse => {
             let cx = mask.x + mask.width / 2.0;
             let cy = mask.y + mask.height / 2.0;

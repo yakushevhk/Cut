@@ -207,6 +207,7 @@ pub enum MaskKind {
     Linear,
     Mirror,
     Rounded,
+    Star,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

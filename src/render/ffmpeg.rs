@@ -2493,6 +2493,23 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<Stri
                 format!("min(max((1-({distance}))/{feather},0),1)")
             }
         }
+        MaskKind::Star => {
+            let cx = format!("({mask_x}+({mask_width})/2)");
+            let cy = format!("({mask_y}+({mask_height})/2)");
+            let rx = format!("max(({mask_width})/2,0.000001)");
+            let ry = format!("max(({mask_height})/2,0.000001)");
+            let nx = format!("(({xu}-{cx})/{rx})");
+            let ny = format!("(({yv}-{cy})/{ry})");
+            let radius = format!("sqrt(pow({nx},2)+pow({ny},2))");
+            let angle = format!("atan2({ny},{nx})");
+            let boundary = format!("(0.78+0.22*cos(5*({angle})))");
+            if mask.feather <= 0.000_001 {
+                format!("lte({radius},{boundary})")
+            } else {
+                let feather = format!("max(({mask_feather})*2,0.000001)");
+                format!("min(max((({boundary})-({radius}))/{feather},0),1)")
+            }
+        }
         MaskKind::Ellipse => {
             let cx = format!("({mask_x}+({mask_width})/2)");
             let cy = format!("({mask_y}+({mask_height})/2)");
