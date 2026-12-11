@@ -220,6 +220,60 @@ Rustcut consequence: the asset registry is a first-class subsystem. It needs con
 
 Rustcut consequence: projects should support multiple named timelines and versioned migrations. Document schemas need explicit migration hooks rather than ad-hoc JSON compatibility hacks.
 
+
+## Track and segment container model
+
+`TrackModuleJNI` is intentionally small: a track has `type`, `name`, default-name state, `attribute`, `flag`, `segments`, `nodeName`, and dirty-state reset. Complexity lives in segments/materials rather than the track object.
+
+Rustcut consequence: tracks should be lightweight ordering/lane containers with type/flags/attributes. Features belong on clips/segments, not duplicated per track subclass.
+
+## Audio segment model
+
+`SegmentAudioModuleJNI` exposes:
+
+- time/source: `sourceTimeRange`, `speed`, neighbour flags
+- mix/spatial: `volume`, `balance`, `audioPanning`, `soundChannelMapping`, `audioTrackIndex`
+- fades/transitions: `fade`, `needCrossfadeIn`, `needCrossfadeOut`
+- enhancement/processing: `realtimeDenoise`, `loudness`, `intensifiesAudio`
+- pitch/voice: `audioPitchShift`, `voiceChange`, tone-modify state, vocal beautify/separation versions
+- rhythm/AI/metadata: `beat`, `aiTranslate`, digital-human group id, keyframes, material/materialDraft, placeholder/group/meta fields
+
+`AddAudioParamModuleJNI` additionally shows source ingestion metadata: audio path/title/id/categories, source duration/start, target track index, volume, wave points, beats, lyrics type, copyright limits, AI music/TTS/clone-tone fields, melody/beat URLs, and provenance/resource identifiers.
+
+Rustcut consequence: audio needs a full clip model with fades, pan/balance, channel mapping, pitch/time separation, loudness metadata, waveform/beat analysis cache, and provenance. The current FFmpeg `volume+atempo+adelay+amix` implementation is only a first subset.
+
+## Text segment model
+
+`SegmentTextModuleJNI` exposes:
+
+- layout/transform: `clip`, `uniformScale`, `responsiveLayout`
+- content/styling carriers: `material`, `multiLanguageMaterialRefs`, `captionInfo`, `shape`
+- effects/decorations: `effect`, `effects`, `bloom`, `flowers`
+- animation/keyframes: `animations`, `keyframes`, `lyricKeyframes`
+- tracking/metadata: `videoTracking`, `renderIndex`, `rawSegmentId`, group/meta/node fields
+
+Rustcut consequence: text cannot remain a plain string in `AssetRef`. It needs styled spans/runs, fonts, layout constraints, text animations, decorations, caption timing, multilingual variants, and vector rasterization. The current drawtext implementation is a compatibility slice only.
+
+## Material/effect resource model
+
+`MaterialVideoModuleJNI` shows that source media and generated derivatives carry extensive metadata: dimensions/duration, path/media path/reverse/intensifies variants, local/material/resource ids, provenance/source platform, copyright/AIGC flags, beauty presets, smart-motion/relight state, freeze, sound-separation state, workflow node id, and object locking.
+
+`MaterialEffectModuleJNI` similarly carries effect resource identity and semantics: effect/resource/subtype/category/panel ids, path/platform/version/name, value/intensity key, adjust/face/transparent/bloom params, algorithm/AIGC artifact paths, color-match info, exclusion groups, visibility, covering-relation changes, and smart-color state.
+
+Rustcut consequence: assets and effects require registries with stable IDs, versioning, provenance, local/remote resource resolution, generated artifact references, parameter schemas, and exclusion/compatibility rules. Treating an effect as only `{kind, params}` is a temporary simplification.
+
+## Transition model
+
+`VideoTransitionParamModuleJNI` fields include duration, effect id/subtype/name/path/video path, overlap behavior, segment id, resource/third-party resource ids, adjust params, AI-transition state, skip-time requirement, task id, and provenance.
+
+Rustcut consequence: a transition is an effect-bearing relationship attached at a segment boundary, not merely a clip enum. The document model should represent boundary objects with duration, overlap semantics, media handles, effect resources, parameters, and generated preprocessing artifacts.
+
+## Full keyframe curve model
+
+`CommonKeyframeModuleJNI` exposes `timeOffset`, `values`, `stringValue`, `curveType`, `graph`, `leftControl`, `rightControl`, and dirty state. `KeyframeModuleJNI` adds `type`, `flags`, `timeOffset`. `TimeKeyframeModuleJNI` directly contains playhead, position, scale, and rotation.
+
+Rustcut consequence: keyframes need vector/string values, curve type, Bezier control handles, spatial/graph interpolation modes, flags, and domain-specific time offsets. Scalar cubic easing is only a minimal subset.
+
 ## Export model
 
 `ExportStartModuleJNI` exposes request/response structs:
