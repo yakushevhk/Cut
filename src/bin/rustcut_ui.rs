@@ -63,6 +63,7 @@ struct RustcutApp {
     export_pixel_format: String,
     export_preset: String,
     export_crf: u8,
+    export_audio_codec: String,
     export_audio_bitrate: String,
     export_range_enabled: bool,
     export_range_start: f64,
@@ -115,6 +116,7 @@ impl Default for RustcutApp {
             export_pixel_format: "yuv420p".into(),
             export_preset: "veryfast".into(),
             export_crf: 20,
+            export_audio_codec: "aac".into(),
             export_audio_bitrate: "160k".into(),
             export_range_enabled: false,
             export_range_start: 0.0,
@@ -252,10 +254,10 @@ impl RustcutApp {
                 pixel_format: self.export_pixel_format.clone(),
                 preset: self.export_preset.clone(),
                 crf: self.export_crf,
+                audio_codec: self.export_audio_codec.clone(),
                 audio_bitrate: self.export_audio_bitrate.clone(),
                 export_start: self.export_range_enabled.then_some(self.export_range_start),
                 export_end: self.export_range_enabled.then_some(self.export_range_end),
-                ..ExportConfig::default()
             };
             let (sender, receiver) = mpsc::channel();
             let cancelled = Arc::new(AtomicBool::new(false));
@@ -1415,6 +1417,9 @@ impl eframe::App for RustcutApp {
                 );
                 ui.add(egui::TextEdit::singleline(&mut self.export_preset).desired_width(58.0));
                 ui.add(egui::DragValue::new(&mut self.export_crf).range(0..=51));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.export_audio_codec).desired_width(40.0),
+                );
                 ui.add(
                     egui::TextEdit::singleline(&mut self.export_audio_bitrate).desired_width(45.0),
                 );
