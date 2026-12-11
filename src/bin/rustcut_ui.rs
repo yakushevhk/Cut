@@ -52,6 +52,7 @@ struct RustcutApp {
     timeline_zoom: f64,
     timeline_view_start: f64,
     snapping_enabled: bool,
+    show_help: bool,
     selected_clip: Option<String>,
     selected_clips: Vec<String>,
     clipboard: Vec<(Clip, String)>,
@@ -105,6 +106,7 @@ impl Default for RustcutApp {
             timeline_zoom: 1.0,
             timeline_view_start: 0.0,
             snapping_enabled: true,
+            show_help: false,
             selected_clip: None,
             selected_clips: Vec::new(),
             clipboard: Vec::new(),
@@ -1253,6 +1255,9 @@ impl eframe::App for RustcutApp {
             ctx.request_repaint();
         }
         if !ctx.wants_keyboard_input() {
+            if ctx.input(|input| input.key_pressed(egui::Key::Questionmark)) {
+                self.show_help = !self.show_help;
+            }
             let undo = ctx.input(|input| {
                 input.key_pressed(egui::Key::Z) && input.modifiers.ctrl && !input.modifiers.shift
             });
@@ -2804,6 +2809,22 @@ impl eframe::App for RustcutApp {
                     ui.label("no timeline loaded");
                 }
             });
+
+        if self.show_help {
+            egui::Window::new("Keyboard shortcuts")
+                .collapsible(true)
+                .show(ctx, |ui| {
+                    ui.label("Space — play/pause");
+                    ui.label("Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y — undo/redo");
+                    ui.label("Ctrl+C / Ctrl+V — copy/paste selected clips");
+                    ui.label("Ctrl+B — split selected; Ctrl+Shift+B — split all");
+                    ui.label("Delete/Backspace — delete selection");
+                    ui.label("Left/Right — frame step; Shift for ten frames");
+                    ui.label("Ctrl+S — save; Ctrl+E — export");
+                    ui.label("Ctrl+click clips — multi-select; drag selected clip — group move");
+                    ui.label("? — toggle this help");
+                });
+        }
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("Preview");
