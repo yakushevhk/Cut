@@ -47,6 +47,8 @@ fn main() -> eframe::Result {
     )
 }
 
+type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>), String>>;
+
 struct RustcutApp {
     engine: Option<CommandEngine>,
     project_path: String,
@@ -105,6 +107,7 @@ struct RustcutApp {
     thumbnail_textures: HashMap<String, egui::TextureHandle>,
     thumbnail_tasks: HashMap<String, Receiver<Result<ColorImage, String>>>,
     proxy_tasks: HashMap<String, Receiver<Result<PathBuf, String>>>,
+    motion_track_tasks: HashMap<String, MotionTrackReceiver>,
     media_info_cache: HashMap<String, MediaInfo>,
     media_info_errors: HashMap<String, String>,
     navigation_stack: Vec<PathBuf>,
@@ -172,6 +175,7 @@ impl Default for RustcutApp {
             thumbnail_textures: HashMap::new(),
             thumbnail_tasks: HashMap::new(),
             proxy_tasks: HashMap::new(),
+            motion_track_tasks: HashMap::new(),
             media_info_cache: HashMap::new(),
             media_info_errors: HashMap::new(),
             navigation_stack: Vec::new(),
@@ -602,7 +606,10 @@ impl RustcutApp {
         let Some(project) = self.project().cloned() else {
             return;
         };
-        let Some((_, clip)) = project.find_clip(&selected) else {
+        let Some((_, clip)) = project
+            .find_clip(&selected)
+            .map(|(track, clip)| (track, clip.clone()))
+        else {
             return;
         };
         if clip.asset.media_type != AssetType::Video {
@@ -993,6 +1000,42 @@ impl RustcutApp {
         } else {
             "clips disabled".into()
         };
+    }
+
+    fn start_motion_tracking(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some(clip) = project.find_clip(&selected).map(|(_, clip)| clip.clone()) else {
+            return;
+        };
+        if clip.asset.media_type != AssetType::Video {
+            self.status = "select a video clip to motion track".into();
+            return;
+        }
+        if clip.reverse {
+            self.status = "reverse clips are not supported by motion tracking".into();
+            return;
+        }
+        if self.motion_track_tasks.contains_key(&selected) {
+            self.status = "motion tracking already running".into();
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        let clip_id = selected.clone();
+        let canvas_width = project.canvas.width;
+        let canvas_height = project.canvas.height;
+        let frame_rate = project.frame_rate;
+        std::thread::spawn(move || {
+            let result = track_center_motion(&clip, frame_rate, canvas_width, canvas_height)
+                .map(|tracks| (clip_id, tracks));
+            let _ = sender.send(result);
+        });
+        self.motion_track_tasks.insert(selected, receiver);
+        self.status = "motion tracking center subject...".into();
     }
 
     fn normalize_selected_audio(&mut self) {
@@ -2173,6 +2216,51 @@ impl eframe::App for RustcutApp {
         if self.audio_task.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
+        let mut motion_finished = Vec::new();
+        let mut motion_disconnected = Vec::new();
+        for (clip_id, receiver) in &self.motion_track_tasks {
+            match receiver.try_recv() {
+                Ok(result) => motion_finished.push((clip_id.clone(), result)),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    motion_disconnected.push(clip_id.clone());
+                }
+            }
+        }
+        for (clip_id, result) in motion_finished {
+            self.motion_track_tasks.remove(&clip_id);
+            match result {
+                Ok((tracked_clip, tracked_keyframes)) => {
+                    if let Some(clip) = self
+                        .project()
+                        .and_then(|project| project.find_clip(&tracked_clip))
+                        .map(|(_, clip)| clip.clone())
+                    {
+                        let mut keyframes = clip.keyframes.clone();
+                        keyframes.retain(|track_keyframes| {
+                            !matches!(
+                                track_keyframes.property.as_str(),
+                                "transform.x" | "transform.y"
+                            )
+                        });
+                        keyframes.extend(tracked_keyframes);
+                        self.execute(Command::SetKeyframes {
+                            clip_id: tracked_clip,
+                            keyframes,
+                        });
+                        self.status = "motion tracking applied to transform keyframes".into();
+                    }
+                }
+                Err(error) => self.status = format!("motion tracking failed: {error}"),
+            }
+        }
+        for clip_id in motion_disconnected {
+            self.motion_track_tasks.remove(&clip_id);
+        }
+        if !self.motion_track_tasks.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+
         let mut waveform_finished = Vec::new();
         let mut waveform_disconnected = Vec::new();
         for (path, receiver) in &self.waveform_tasks {
@@ -3139,6 +3227,9 @@ impl eframe::App for RustcutApp {
                                     }
                                     if ui.small_button("normalize").clicked() {
                                         self.normalize_selected_audio();
+                                    }
+                                    if ui.small_button("motion track").clicked() {
+                                        self.start_motion_tracking();
                                     }
                                     if ui.small_button("cut silence").clicked() {
                                         self.cut_selected_silences();
@@ -6196,6 +6287,166 @@ fn cache_directory(kind: &str) -> PathBuf {
         .join(kind)
 }
 
+fn track_center_motion(
+    clip: &Clip,
+    frame_rate: f64,
+    canvas_width: u32,
+    canvas_height: u32,
+) -> Result<Vec<KeyframeTrack>, String> {
+    if (clip.speed - 1.0).abs() > 0.000_001 {
+        return Err("motion tracking currently requires speed 1x".into());
+    }
+    let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
+    let source_width = info.width.ok_or("video width unavailable")?;
+    let source_height = info.height.ok_or("video height unavailable")?;
+    let analysis_width = source_width.clamp(32, 320) & !1;
+    let analysis_height = ((source_height as f64 * analysis_width as f64
+        / source_width.max(1) as f64)
+        .round() as u32)
+        .max(32)
+        & !1;
+    if analysis_width < 64 || analysis_height < 64 {
+        return Err("video is too small for template tracking".into());
+    }
+    let fps = frame_rate.clamp(4.0, 12.0);
+    let duration = clip.duration.clamp(0.2, 20.0);
+    let output = ProcessCommand::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{:.6}", clip.source_in),
+            "-t",
+            &format!("{duration:.6}"),
+            "-i",
+            &clip.asset.path,
+            "-vf",
+            &format!("scale={analysis_width}:-2,fps={fps:.3},format=gray",),
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ])
+        .stdout(Stdio::piped())
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    let width = analysis_width as usize;
+    let height = analysis_height as usize;
+    let frame_size = width * height;
+    let frame_count = output.stdout.len() / frame_size;
+    if frame_count < 2 {
+        return Err("not enough frames decoded for tracking".into());
+    }
+    let frames = &output.stdout[..frame_count * frame_size];
+    let template_size = (24usize).min(width / 4).min(height / 4).max(8);
+    let center_x = width as f64 / 2.0;
+    let center_y = height as f64 / 2.0;
+    let start_x = (center_x.round() as usize).saturating_sub(template_size / 2);
+    let start_y = (center_y.round() as usize).saturating_sub(template_size / 2);
+    let template_mean = {
+        let mut sum = 0usize;
+        let mut count = 0usize;
+        for y in start_y..start_y + template_size {
+            for x in start_x..start_x + template_size {
+                sum += frames[y * width + x] as usize;
+                count += 1;
+            }
+        }
+        sum as f64 / count.max(1) as f64
+    };
+    let mut variance = 0.0;
+    for y in start_y..start_y + template_size {
+        for x in start_x..start_x + template_size {
+            let delta = frames[y * width + x] as f64 - template_mean;
+            variance += delta * delta;
+        }
+    }
+    variance /= (template_size * template_size) as f64;
+    if variance < 20.0 {
+        return Err("center template has too little texture".into());
+    }
+
+    let radius = 12isize;
+    let mut smooth_x = center_x;
+    let mut smooth_y = center_y;
+    let mut x_points = Vec::new();
+    let mut y_points = Vec::new();
+    let x_scale = canvas_width as f64 / width as f64;
+    let y_scale = canvas_height as f64 / height as f64;
+    for frame_index in 0..frame_count {
+        if frame_index > 0 {
+            let frame_offset = frame_index * frame_size;
+            let guess_x = smooth_x.round() as isize;
+            let guess_y = smooth_y.round() as isize;
+            let mut best_x = guess_x;
+            let mut best_y = guess_y;
+            let mut best_error = usize::MAX;
+            for candidate_y in (guess_y - radius)..=(guess_y + radius) {
+                for candidate_x in (guess_x - radius)..=(guess_x + radius) {
+                    let origin_x = candidate_x - template_size as isize / 2;
+                    let origin_y = candidate_y - template_size as isize / 2;
+                    if origin_x < 0
+                        || origin_y < 0
+                        || origin_x + template_size as isize > width as isize
+                        || origin_y + template_size as isize > height as isize
+                    {
+                        continue;
+                    }
+                    let mut error = 0usize;
+                    for ty in (0..template_size).step_by(2) {
+                        for tx in (0..template_size).step_by(2) {
+                            let template_value =
+                                frames[(start_y + ty) * width + start_x + tx] as usize;
+                            let candidate_value = frames[frame_offset
+                                + (origin_y as usize + ty) * width
+                                + origin_x as usize
+                                + tx] as usize;
+                            error += template_value.abs_diff(candidate_value);
+                        }
+                    }
+                    if error < best_error {
+                        best_error = error;
+                        best_x = candidate_x;
+                        best_y = candidate_y;
+                    }
+                }
+            }
+            smooth_x = smooth_x * 0.55 + best_x as f64 * 0.45;
+            smooth_y = smooth_y * 0.55 + best_y as f64 * 0.45;
+        }
+        if frame_index % 2 == 0 || frame_index + 1 == frame_count {
+            let time = (frame_index as f64 / fps).min(clip.duration);
+            let dx = (smooth_x - center_x) * x_scale;
+            let dy = (smooth_y - center_y) * y_scale;
+            x_points.push(Keyframe {
+                time,
+                value: clip.transform.x - dx,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+            y_points.push(Keyframe {
+                time,
+                value: clip.transform.y - dy,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+        }
+    }
+    Ok(vec![
+        KeyframeTrack {
+            property: "transform.x".into(),
+            points: x_points,
+        },
+        KeyframeTrack {
+            property: "transform.y".into(),
+            points: y_points,
+        },
+    ])
+}
+
 fn extract_waveform_cached(path: &str, buckets: usize) -> Result<Vec<f64>, String> {
     let cache_dir = cache_directory("waveforms");
     std::fs::create_dir_all(&cache_dir).map_err(|error| error.to_string())?;
@@ -6387,4 +6638,68 @@ fn parse_ppm(bytes: &[u8]) -> Option<ColorImage> {
         [width, height],
         &pixels[..width * height * 3],
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn motion_tracker_generates_transform_keyframes() {
+        let directory =
+            std::env::temp_dir().join(format!("rustcut-track-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let video = directory.join("moving.mp4");
+        let status = ProcessCommand::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x180:rate=12:duration=2",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&video)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let clip = Clip {
+            id: "track".into(),
+            name: "track".into(),
+            enabled: true,
+            color: None,
+            asset: AssetRef {
+                path: video.to_string_lossy().into_owned(),
+                proxy_path: None,
+                media_type: AssetType::Video,
+            },
+            text_content: None,
+            text_style: None,
+            timeline_start: 0.0,
+            duration: 2.0,
+            source_in: 0.0,
+            speed: 1.0,
+            reverse: false,
+            fit_mode: FitMode::Fit,
+            crop: Crop::default(),
+            mask: None,
+            transition_out: None,
+            blend_mode: BlendMode::Normal,
+            transform: Transform::default(),
+            opacity: 1.0,
+            volume: 1.0,
+            pan: 0.0,
+            effects: Vec::new(),
+            keyframes: Vec::new(),
+            group_id: None,
+        };
+        let tracks = track_center_motion(&clip, 12.0, 320, 180).unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert!(tracks[0].points.len() >= 8);
+        assert!(tracks[1].points.len() >= 8);
+    }
 }
