@@ -251,7 +251,7 @@ fn audible_clips(project: &Project) -> Vec<Clip> {
         }
         clips.extend(track.ordered_clips().into_iter().map(|clip| {
             let mut clip = clip.clone();
-            clip.volume *= track.volume;
+            clip.volume *= track.volume * project.master_volume;
             clip
         }));
     }

@@ -177,7 +177,7 @@ fn export_project_with_depth(
             clip.volume *= if solo_active && !track.solo {
                 0.0
             } else {
-                track.volume
+                track.volume * project.master_volume
             };
             clip
         })
@@ -1519,7 +1519,7 @@ fn collect_audio_clips(project: &Project) -> Vec<Clip> {
                 })
                 .map(|clip| {
                     let mut clip = clip.clone();
-                    clip.volume *= track.volume;
+                    clip.volume *= track.volume * project.master_volume;
                     clip
                 }),
         );

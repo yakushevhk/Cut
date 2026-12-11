@@ -52,6 +52,8 @@ pub struct Project {
     pub name: String,
     pub canvas: Canvas,
     pub frame_rate: f64,
+    #[serde(default = "default_master_volume")]
+    pub master_volume: f64,
     #[serde(default)]
     pub markers: Vec<Marker>,
     pub tracks: Vec<Track>,
@@ -94,6 +96,10 @@ pub struct Marker {
 }
 
 fn default_track_volume() -> f64 {
+    1.0
+}
+
+fn default_master_volume() -> f64 {
     1.0
 }
 
@@ -500,6 +506,7 @@ impl Project {
                 background: "black".into(),
             },
             frame_rate,
+            master_volume: 1.0,
             markers: Vec::new(),
             tracks: Vec::new(),
         }

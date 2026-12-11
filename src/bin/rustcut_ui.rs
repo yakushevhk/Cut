@@ -3910,6 +3910,7 @@ impl eframe::App for RustcutApp {
                         let mut width = project.canvas.width;
                         let mut height = project.canvas.height;
                         let mut frame_rate = project.frame_rate;
+                        let mut master_volume = project.master_volume;
                         let mut background = project.canvas.background.clone();
                         ui.horizontal(|ui| {
                             ui.label("resolution");
@@ -3931,6 +3932,17 @@ impl eframe::App for RustcutApp {
                             }
                         });
                         ui.add(egui::Slider::new(&mut frame_rate, 12.0..=120.0).text("frame rate"));
+                        if ui
+                            .add(
+                                egui::Slider::new(&mut master_volume, 0.0..=2.0)
+                                    .text("master volume"),
+                            )
+                            .changed()
+                        {
+                            self.execute(Command::SetMasterVolume {
+                                volume: master_volume,
+                            });
+                        }
                         ui.horizontal(|ui| {
                             ui.label("background");
                             color_picker(ui, &mut background);

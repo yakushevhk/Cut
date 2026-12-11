@@ -22,6 +22,9 @@ pub enum Command {
     SetFrameRate {
         frame_rate: f64,
     },
+    SetMasterVolume {
+        volume: f64,
+    },
     SetAssetProxy {
         source_path: String,
         proxy_path: Option<String>,
@@ -291,6 +294,14 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetFrameRate { frame_rate } => {
             project.frame_rate = frame_rate;
+        }
+        Command::SetMasterVolume { volume } => {
+            if !volume.is_finite() || !(0.0..=10.0).contains(&volume) {
+                return Err(CommandError::Invalid(
+                    "master volume must be between 0 and 10".into(),
+                ));
+            }
+            project.master_volume = volume;
         }
         Command::SetAssetProxy {
             source_path,
