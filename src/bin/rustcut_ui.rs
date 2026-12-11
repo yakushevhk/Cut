@@ -1901,6 +1901,34 @@ impl RustcutApp {
         self.insert_media_asset(path);
     }
 
+    fn ripple_insert_media_asset(&mut self, path: String) {
+        let is_image = PathBuf::from(&path)
+            .extension()
+            .and_then(|value| value.to_str())
+            .is_some_and(|extension| {
+                matches!(
+                    extension.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"
+                )
+            });
+        let duration = if is_image {
+            3.0
+        } else {
+            match probe_media(&path) {
+                Ok(info) => info.duration.max(0.1),
+                Err(error) => {
+                    self.status = format!("media probe failed: {error}");
+                    return;
+                }
+            }
+        };
+        self.execute(Command::RippleInsertTime {
+            at: self.playhead,
+            duration,
+        });
+        self.insert_media_asset(path);
+    }
+
     fn insert_media_asset(&mut self, path: String) {
         let Some(project) = self.project().cloned() else {
             self.status = "open a project first".into();
@@ -3178,6 +3206,9 @@ impl eframe::App for RustcutApp {
                         }
                         if ui.small_button("insert at playhead").clicked() {
                             self.insert_media_asset(path.clone());
+                        }
+                        if ui.small_button("ripple insert").clicked() {
+                            self.ripple_insert_media_asset(path.clone());
                         }
                     });
                 }
