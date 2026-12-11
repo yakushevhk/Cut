@@ -1437,7 +1437,19 @@ fn push_preview_adjustment_layer(
         return;
     }
     let output_label = format!("pvadjust{index}");
-    parts.push(format!("[{current}]{}[{output_label}]", filters.join(",")));
+    let base_label = format!("pvadjbase{index}");
+    let input_label = format!("pvadjin{index}");
+    let adjusted_label = format!("pvadjout{index}");
+    let opacity = 1.0 - clip.opacity.clamp(0.0, 1.0);
+    parts.push(format!("[{current}]split[{base_label}][{input_label}]"));
+    parts.push(format!(
+        "[{input_label}]{}[{adjusted_label}]",
+        filters.join(",")
+    ));
+    parts.push(format!(
+        "[{base_label}][{adjusted_label}]blend=all_mode=normal:all_opacity={}[{output_label}]",
+        format_number(opacity)
+    ));
     *current = output_label;
 }
 
@@ -1555,30 +1567,20 @@ fn append_visual_composite_filters(
             let output_label = format!("vadj{}", current);
             let filters = adjustment_effect_filters(clip, clip.timeline_start);
             if !filters.is_empty() {
+                let base_label = format!("adjbase{}", current);
+                let input_label = format!("adjin{}", current);
+                let adjusted_label = format!("adjout{}", current);
+                let opacity = 1.0 - clip.opacity.clamp(0.0, 1.0);
+                parts.push(format!("[{current}]split[{base_label}][{input_label}]"));
                 parts.push(format!(
-                    "[{}]{}[{}]",
-                    current,
-                    filters
-                        .iter()
-                        .map(|filter| {
-                            if filter.contains('=') {
-                                format!(
-                                    "{}:enable='between(t,{},{})'",
-                                    filter,
-                                    format_number(clip.timeline_start),
-                                    format_number(clip.end())
-                                )
-                            } else {
-                                format!(
-                                    "{}=enable='between(t,{},{})'",
-                                    filter,
-                                    format_number(clip.timeline_start),
-                                    format_number(clip.end())
-                                )
-                            }
-                        })
-                        .collect::<Vec<_>>()
-                        .join(","),
+                    "[{input_label}]{}[{adjusted_label}]",
+                    filters.join(",")
+                ));
+                parts.push(format!(
+                    "[{base_label}][{adjusted_label}]blend=all_mode=normal:all_opacity={}:enable='between(t,{},{})'[{}]",
+                    format_number(opacity),
+                    format_number(clip.timeline_start),
+                    format_number(clip.end()),
                     output_label
                 ));
                 current = output_label;
