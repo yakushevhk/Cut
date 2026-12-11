@@ -4,7 +4,7 @@ use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
 use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::probe_media;
 use rustcut::model::{
-    AssetRef, AssetType, Clip, Effect, EffectKind, Project, Track, TrackKind, Transform,
+    AssetRef, AssetType, Clip, Crop, Effect, EffectKind, Project, Track, TrackKind, Transform,
 };
 use rustcut::render::{ExportConfig, ExportReport, export_project, render_preview_ppm};
 use serde_json::json;
@@ -141,6 +141,7 @@ impl RustcutApp {
             duration,
             source_in: 0.0,
             speed: 1.0,
+            crop: Crop::default(),
             transform,
             opacity: 1.0,
             volume: 1.0,
@@ -237,6 +238,7 @@ impl RustcutApp {
             duration,
             source_in: 0.0,
             speed: 1.0,
+            crop: Crop::default(),
             transform: Transform::default(),
             opacity: 1.0,
             volume: 1.0,
@@ -455,6 +457,20 @@ impl eframe::App for RustcutApp {
                                     transform,
                                 });
                             }
+                            let mut crop = clip.crop.clone();
+                            let original_crop = crop.clone();
+                            ui.label("crop edges");
+                            ui.add(egui::Slider::new(&mut crop.left, 0.0..=0.45).text("left"));
+                            ui.add(egui::Slider::new(&mut crop.right, 0.0..=0.45).text("right"));
+                            ui.add(egui::Slider::new(&mut crop.top, 0.0..=0.45).text("top"));
+                            ui.add(egui::Slider::new(&mut crop.bottom, 0.0..=0.45).text("bottom"));
+                            if crop != original_crop {
+                                self.execute(Command::SetCrop {
+                                    clip_id: selected.clone(),
+                                    crop,
+                                });
+                            }
+
                             let mut opacity = clip.opacity;
                             if ui
                                 .add(egui::Slider::new(&mut opacity, 0.0..=1.0).text("opacity"))

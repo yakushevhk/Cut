@@ -297,9 +297,13 @@ pub fn render_preview_ppm(
         } else {
             String::new()
         };
+        let prefilter = crop_filter(clip)
+            .map(|crop| format!("{crop},"))
+            .unwrap_or_default()
+            + &rotation;
         parts.push(format!(
             "[{input_index}:v]{}scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS-STARTPTS,format=rgba,colorchannelmixer=aa={}[{}]",
-            rotation,
+            prefilter,
             format_number(clip.transform.scale_x.max(0.001)),
             format_number(clip.transform.scale_y.max(0.001)),
             format_number(project.frame_rate),
@@ -524,9 +528,13 @@ fn apply_composite_pass(
         } else {
             String::new()
         };
+        let prefilter = crop_filter(clip)
+            .map(|crop| format!("{crop},"))
+            .unwrap_or_default()
+            + &rotation;
         parts.push(format!(
             "[{input_index}:v]{}scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS+{}/TB,format=rgba,colorchannelmixer=aa={}[{}]",
-            rotation,
+            prefilter,
             format_number(scale_x),
             format_number(scale_y),
             format_number(project.frame_rate),
@@ -767,8 +775,28 @@ fn render_gap(
     )
 }
 
+fn crop_filter(clip: &Clip) -> Option<String> {
+    let crop = &clip.crop;
+    let active = crop.left > 0.0 || crop.right > 0.0 || crop.top > 0.0 || crop.bottom > 0.0;
+    active.then(|| {
+        format!(
+            "crop=iw-iw*{}-iw*{}:ih-ih*{}-ih*{}:iw*{}:ih*{}",
+            format_number(crop.left),
+            format_number(crop.right),
+            format_number(crop.top),
+            format_number(crop.bottom),
+            format_number(crop.left),
+            format_number(crop.top)
+        )
+    })
+}
+
 fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> String {
-    let mut filters = vec![
+    let mut filters = Vec::new();
+    if let Some(crop) = crop_filter(clip) {
+        filters.push(crop);
+    }
+    filters.extend([
         format!(
             "scale={}x{}:force_original_aspect_ratio=decrease",
             project.canvas.width, project.canvas.height
@@ -778,7 +806,7 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
             project.canvas.width, project.canvas.height, project.canvas.background
         ),
         format!("fps={}", format_number(project.frame_rate)),
-    ];
+    ]);
     if (clip.speed - 1.0).abs() > 0.000_001 {
         filters.push(format!("setpts=PTS/{}", format_number(clip.speed)));
     }

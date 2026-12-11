@@ -1,7 +1,7 @@
 use rustcut::commands::{Command as EditCommand, CommandEngine};
 use rustcut::media::{extract_waveform, probe_media};
 use rustcut::model::{
-    AssetRef, AssetType, Clip, Effect, EffectKind, KeyframeTrack, Project, Track, TrackKind,
+    AssetRef, AssetType, Clip, Crop, Effect, EffectKind, KeyframeTrack, Project, Track, TrackKind,
     Transform,
 };
 use rustcut::render::{ExportConfig, export_project, render_preview_ppm};
@@ -275,6 +275,7 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
         duration: info.duration,
         source_in: 0.0,
         speed: 1.0,
+        crop: Crop::default(),
         transform: Transform::default(),
         opacity: 1.0,
         volume: 1.0,
@@ -468,6 +469,7 @@ fn make_clip(
         duration,
         source_in,
         speed,
+        crop: Crop::default(),
         transform: Transform::default(),
         opacity: 1.0,
         volume: 0.85,

@@ -1,4 +1,4 @@
-use rustcut::model::{AssetRef, AssetType, Clip, Project, Track, TrackKind, Transform};
+use rustcut::model::{AssetRef, AssetType, Clip, Crop, Project, Track, TrackKind, Transform};
 use rustcut::{Command, CommandEngine};
 
 fn clip(id: &str, start: f64, duration: f64) -> Clip {
@@ -15,6 +15,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
         duration,
         source_in: 0.0,
         speed: 1.0,
+        crop: Crop::default(),
         transform: Transform::default(),
         opacity: 1.0,
         volume: 1.0,

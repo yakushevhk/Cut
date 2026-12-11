@@ -105,6 +105,25 @@ impl Default for TextStyle {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Crop {
+    pub left: f64,
+    pub right: f64,
+    pub top: f64,
+    pub bottom: f64,
+}
+
+impl Default for Crop {
+    fn default() -> Self {
+        Self {
+            left: 0.0,
+            right: 0.0,
+            top: 0.0,
+            bottom: 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Clip {
     pub id: String,
@@ -118,6 +137,8 @@ pub struct Clip {
     pub duration: Seconds,
     pub source_in: Seconds,
     pub speed: f64,
+    #[serde(default)]
+    pub crop: Crop,
     pub transform: Transform,
     pub opacity: f64,
     pub volume: f64,
@@ -371,6 +392,20 @@ fn validate_clip(clip: &Clip) -> Result<(), ValidationError> {
     }
     if !clip.speed.is_finite() || clip.speed <= 0.0 {
         return Err(invalid("speed must be finite and positive"));
+    }
+    let crop_edges = [
+        clip.crop.left,
+        clip.crop.right,
+        clip.crop.top,
+        clip.crop.bottom,
+    ];
+    if crop_edges
+        .iter()
+        .any(|edge| !edge.is_finite() || *edge < 0.0 || *edge >= 1.0)
+        || clip.crop.left + clip.crop.right >= 1.0
+        || clip.crop.top + clip.crop.bottom >= 1.0
+    {
+        return Err(invalid("crop edges must keep positive source area"));
     }
     if !clip.opacity.is_finite() || !(0.0..=1.0).contains(&clip.opacity) {
         return Err(invalid("opacity must be between 0 and 1"));
