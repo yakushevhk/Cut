@@ -817,6 +817,27 @@ impl RustcutApp {
         self.status = format!("removed {} silent regions", timeline_intervals.len());
     }
 
+    fn set_selected_clips_enabled(&mut self, enabled: bool) {
+        let ids = if self.selected_clips.is_empty() {
+            self.selected_clip.clone().into_iter().collect::<Vec<_>>()
+        } else {
+            self.selected_clips.clone()
+        };
+        if ids.is_empty() {
+            return;
+        }
+        let commands = ids
+            .into_iter()
+            .map(|clip_id| Command::SetClipEnabled { clip_id, enabled })
+            .collect();
+        self.execute(Command::Batch { commands });
+        self.status = if enabled {
+            "clips enabled".into()
+        } else {
+            "clips disabled".into()
+        };
+    }
+
     fn normalize_selected_audio(&mut self) {
         let Some(selected) = self.selected_clip.clone() else {
             return;
@@ -3711,6 +3732,12 @@ impl eframe::App for RustcutApp {
                                         clip_id: selected.clone(),
                                     });
                                     self.selected_clip = None;
+                                }
+                                if ui.small_button("enable").clicked() {
+                                    self.set_selected_clips_enabled(true);
+                                }
+                                if ui.small_button("disable").clicked() {
+                                    self.set_selected_clips_enabled(false);
                                 }
                                 if ui.button("Ripple delete").clicked() {
                                     self.execute(Command::RippleDeleteClip {
