@@ -429,6 +429,32 @@ impl eframe::App for RustcutApp {
                                 clip.timeline_start,
                                 clip.end()
                             ));
+                            let mut transform = clip.transform.clone();
+                            let original_transform = transform.clone();
+                            ui.horizontal(|ui| {
+                                ui.label("x");
+                                ui.add(egui::DragValue::new(&mut transform.x).speed(1.0));
+                                ui.label("y");
+                                ui.add(egui::DragValue::new(&mut transform.y).speed(1.0));
+                            });
+                            ui.add(
+                                egui::Slider::new(&mut transform.scale_x, 0.05..=4.0)
+                                    .text("scale x"),
+                            );
+                            ui.add(
+                                egui::Slider::new(&mut transform.scale_y, 0.05..=4.0)
+                                    .text("scale y"),
+                            );
+                            ui.add(
+                                egui::Slider::new(&mut transform.rotation_degrees, -180.0..=180.0)
+                                    .text("rotation"),
+                            );
+                            if transform != original_transform {
+                                self.execute(Command::SetTransform {
+                                    clip_id: selected.clone(),
+                                    transform,
+                                });
+                            }
                             let mut opacity = clip.opacity;
                             if ui
                                 .add(egui::Slider::new(&mut opacity, 0.0..=1.0).text("opacity"))
@@ -538,6 +564,8 @@ impl eframe::App for RustcutApp {
                                     ("+sat", EffectKind::Saturation),
                                     ("+blur", EffectKind::Blur),
                                     ("+sharp", EffectKind::Sharpen),
+                                    ("+fade in", EffectKind::FadeIn),
+                                    ("+fade out", EffectKind::FadeOut),
                                 ] {
                                     if ui.small_button(label).clicked() {
                                         effects.push(make_effect(kind));

@@ -1,4 +1,4 @@
-use crate::model::{Clip, Effect, Project, TextStyle, Track, ValidationError};
+use crate::model::{Clip, Effect, Project, TextStyle, Track, Transform, ValidationError};
 use thiserror::Error;
 
 #[allow(clippy::large_enum_variant)]
@@ -60,6 +60,10 @@ pub enum Command {
     SetEffects {
         clip_id: String,
         effects: Vec<Effect>,
+    },
+    SetTransform {
+        clip_id: String,
+        transform: Transform,
     },
 }
 
@@ -327,6 +331,17 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetEffects { clip_id, effects } => {
             mutate_clip(project, &clip_id, |clip| clip.effects = effects.clone())?;
+        }
+        Command::SetTransform { clip_id, transform } => {
+            if !transform.x.is_finite()
+                || !transform.y.is_finite()
+                || !transform.scale_x.is_finite()
+                || !transform.scale_y.is_finite()
+                || !transform.rotation_degrees.is_finite()
+            {
+                return Err(CommandError::Invalid("transform must be finite".into()));
+            }
+            mutate_clip(project, &clip_id, |clip| clip.transform = transform.clone())?;
         }
     }
     Ok(())
