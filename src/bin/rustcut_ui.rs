@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
 use rustcut::animation::sample_keyframes;
-use rustcut::audio::{audio_cache_path, project_revision, render_audio_mix};
+use rustcut::audio::{audio_cache_path, export_audio_mix, project_revision, render_audio_mix};
 use rustcut::audio_playback::AudioPlayback;
 use rustcut::captions::{Caption, parse_srt, write_srt};
 use rustcut::commands::{Command, CommandEngine};
@@ -270,14 +270,39 @@ impl RustcutApp {
             let progress = Arc::new(ExportProgress::default());
             let thread_progress = progress.clone();
             std::thread::spawn(move || {
-                let result = export_project_with_config_cancelled(
-                    &project,
-                    &output,
-                    &config,
-                    thread_cancelled,
-                    thread_progress,
-                )
-                .map_err(|error| error.to_string());
+                let audio_only = PathBuf::from(&output)
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|extension| {
+                        matches!(
+                            extension.to_ascii_lowercase().as_str(),
+                            "wav" | "mp3" | "m4a" | "aac"
+                        )
+                    });
+                let result = if audio_only {
+                    export_audio_mix(
+                        &project,
+                        &output,
+                        &config.audio_codec,
+                        &config.audio_bitrate,
+                    )
+                    .map(|path| ExportReport {
+                        output: path,
+                        rendered_clips: 0,
+                        gap_segments: 0,
+                        duration_seconds: project.duration(),
+                    })
+                    .map_err(|error| error.to_string())
+                } else {
+                    export_project_with_config_cancelled(
+                        &project,
+                        &output,
+                        &config,
+                        thread_cancelled,
+                        thread_progress,
+                    )
+                    .map_err(|error| error.to_string())
+                };
                 let _ = sender.send(result);
             });
             self.export_task = Some(receiver);

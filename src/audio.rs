@@ -251,6 +251,58 @@ fn audible_clips(project: &Project) -> Vec<Clip> {
     clips
 }
 
+pub fn export_audio_mix(
+    project: &Project,
+    output: impl AsRef<Path>,
+    audio_codec: &str,
+    audio_bitrate: &str,
+) -> Result<PathBuf, AudioRenderError> {
+    let output = output.as_ref().to_path_buf();
+    let cache_dir = output
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(".rustcut-audio-cache");
+    let mix = render_audio_mix(project, &cache_dir)?;
+    if let Some(parent) = output.parent() {
+        fs::create_dir_all(parent).map_err(AudioRenderError::CacheDirectory)?;
+    }
+    let codec_args: Vec<String> = if output
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"))
+    {
+        vec!["-c:a".into(), "pcm_s16le".into()]
+    } else {
+        vec![
+            "-c:a".into(),
+            audio_codec.to_owned(),
+            "-b:a".into(),
+            audio_bitrate.to_owned(),
+        ]
+    };
+    let mut args = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-y".into(),
+        "-i".into(),
+        mix.to_string_lossy().into_owned(),
+    ];
+    args.extend(codec_args);
+    args.push(output.to_string_lossy().into_owned());
+    let result = Command::new("ffmpeg")
+        .args(&args)
+        .output()
+        .map_err(AudioRenderError::Spawn)?;
+    if result.status.success() {
+        Ok(output)
+    } else {
+        Err(AudioRenderError::Ffmpeg(
+            String::from_utf8_lossy(&result.stderr).trim().to_owned(),
+        ))
+    }
+}
+
 fn number_param(params: &serde_json::Value, key: &str, default: f64) -> f64 {
     params
         .get(key)
