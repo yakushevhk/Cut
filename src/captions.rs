@@ -49,6 +49,29 @@ fn parse_srt_time(input: &str) -> Option<f64> {
     )
 }
 
+pub fn write_srt(captions: &[Caption]) -> String {
+    let mut output = String::new();
+    for (index, caption) in captions.iter().enumerate() {
+        output.push_str(&format!(
+            "{}\n{} --> {}\n{}\n\n",
+            index + 1,
+            format_srt_time(caption.start),
+            format_srt_time(caption.end),
+            caption.text
+        ));
+    }
+    output
+}
+
+fn format_srt_time(time: f64) -> String {
+    let milliseconds = (time.max(0.0) * 1000.0).round() as u64;
+    let hours = milliseconds / 3_600_000;
+    let minutes = (milliseconds % 3_600_000) / 60_000;
+    let seconds = (milliseconds % 60_000) / 1000;
+    let millis = milliseconds % 1000;
+    format!("{hours:02}:{minutes:02}:{seconds:02},{millis:03}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,7 +4,7 @@ use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
 use rustcut::animation::sample_keyframes;
 use rustcut::audio::{audio_cache_path, project_revision, render_audio_mix};
 use rustcut::audio_playback::AudioPlayback;
-use rustcut::captions::parse_srt;
+use rustcut::captions::{Caption, parse_srt, write_srt};
 use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::{MediaInfo, extract_waveform, measure_integrated_loudness, probe_media};
 use rustcut::model::{
@@ -645,6 +645,42 @@ impl RustcutApp {
             },
             index: None,
         });
+    }
+
+    fn export_captions(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let mut captions: Vec<Caption> = project
+            .tracks
+            .iter()
+            .filter(|track| track.kind == TrackKind::Text)
+            .flat_map(|track| track.clips.iter())
+            .filter_map(|clip| {
+                clip.text_content.as_ref().map(|text| Caption {
+                    start: clip.timeline_start,
+                    end: clip.end(),
+                    text: text.clone(),
+                })
+            })
+            .collect();
+        captions.sort_by(|left, right| left.start.total_cmp(&right.start));
+        if captions.is_empty() {
+            self.status = "no text captions to export".into();
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("SubRip captions", &["srt"])
+            .set_file_name("captions.srt")
+            .save_file()
+        else {
+            return;
+        };
+        match std::fs::write(&path, write_srt(&captions)) {
+            Ok(()) => self.status = format!("exported {} captions", captions.len()),
+            Err(error) => self.status = format!("caption export failed: {error}"),
+        }
     }
 
     fn import_captions(&mut self) {
@@ -1660,9 +1696,14 @@ impl eframe::App for RustcutApp {
             .resizable(true)
             .show(ctx, |ui| {
                 ui.heading("Media");
-                if ui.small_button("import captions").clicked() {
-                    self.import_captions();
-                }
+                ui.horizontal(|ui| {
+                    if ui.small_button("import captions").clicked() {
+                        self.import_captions();
+                    }
+                    if ui.small_button("export captions").clicked() {
+                        self.export_captions();
+                    }
+                });
                 if media_entries.is_empty() {
                     ui.label("import media to build the project asset bin");
                 }
