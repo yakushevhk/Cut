@@ -3931,6 +3931,7 @@ impl eframe::App for RustcutApp {
                                                     Easing::EaseIn,
                                                     Easing::EaseOut,
                                                     Easing::EaseInOut,
+                                                    Easing::Bezier,
                                                     Easing::Hold,
                                                 ] {
                                                     ui.selectable_value(
@@ -3941,6 +3942,23 @@ impl eframe::App for RustcutApp {
                                                 }
                                             },
                                         );
+                                        if point.easing == Easing::Bezier {
+                                            let mut controls = point
+                                                .bezier
+                                                .unwrap_or([0.42, 0.0, 0.58, 1.0]);
+                                            for (index, label) in
+                                                ["x1", "y1", "x2", "y2"].iter().enumerate()
+                                            {
+                                                ui.label(*label);
+                                                ui.add(
+                                                    egui::DragValue::new(&mut controls[index])
+                                                        .speed(0.01),
+                                                );
+                                            }
+                                            controls[0] = controls[0].clamp(0.0, 1.0);
+                                            controls[2] = controls[2].clamp(0.0, 1.0);
+                                            point.bezier = Some(controls);
+                                        }
                                         if ui.small_button("x").clicked() {
                                             remove_point = Some((track_index, point_index));
                                         }
@@ -4825,6 +4843,7 @@ fn upsert_keyframe(keyframes: &mut Vec<KeyframeTrack>, property: &str, time: f64
                 time,
                 value,
                 easing: Easing::Linear,
+                bezier: None,
             });
         }
     } else {
@@ -4834,6 +4853,7 @@ fn upsert_keyframe(keyframes: &mut Vec<KeyframeTrack>, property: &str, time: f64
                 time,
                 value,
                 easing: Easing::Linear,
+                bezier: None,
             }],
         });
     }
@@ -4941,6 +4961,7 @@ fn easing_label(easing: Easing) -> &'static str {
         Easing::EaseIn => "ease in",
         Easing::EaseOut => "ease out",
         Easing::EaseInOut => "ease in/out",
+        Easing::Bezier => "bezier",
         Easing::Hold => "hold",
     }
 }

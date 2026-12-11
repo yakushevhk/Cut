@@ -474,6 +474,8 @@ pub struct Keyframe {
     pub time: Seconds,
     pub value: f64,
     pub easing: Easing,
+    #[serde(default)]
+    pub bezier: Option<[f64; 4]>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -483,6 +485,7 @@ pub enum Easing {
     EaseIn,
     EaseOut,
     EaseInOut,
+    Bezier,
     Hold,
 }
 

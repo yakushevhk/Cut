@@ -24,7 +24,7 @@ pub fn sample_keyframes(points: &[Keyframe], time: f64) -> Option<f64> {
                 return Some(left.value);
             }
             let linear = (time - left.time) / (right.time - left.time);
-            let t = ease(linear.clamp(0.0, 1.0), right.easing);
+            let t = ease_keyframe(linear.clamp(0.0, 1.0), right);
             return Some(left.value + (right.value - left.value) * t);
         }
     }
@@ -151,18 +151,21 @@ pub fn ffmpeg_keyframe_track_expression(
             format_number(start_time),
             format_number(duration)
         );
-        let eased = match right.easing {
-            Easing::Linear => u.clone(),
-            Easing::Hold => "0".to_string(),
-            Easing::EaseIn => format!("({u})*({u})*({u})"),
-            Easing::EaseOut => format!("(1-pow(1-({u}),3))"),
-            Easing::EaseInOut => {
-                format!("if(lt(({u}),0.5),4*({u})*({u})*({u}),1-pow(-2*({u})+2,3)/2)")
-            }
-        };
         let segment = if right.easing == Easing::Hold {
             format_number(left.value)
+        } else if right.easing == Easing::Bezier {
+            ffmpeg_bezier_segment_expression(left, right, start_time, end_time, time_var)
         } else {
+            let eased = match right.easing {
+                Easing::Linear => u.clone(),
+                Easing::Hold => "0".to_string(),
+                Easing::EaseIn => format!("({u})*({u})*({u})"),
+                Easing::EaseOut => format!("(1-pow(1-({u}),3))"),
+                Easing::EaseInOut => {
+                    format!("if(lt(({u}),0.5),4*({u})*({u})*({u}),1-pow(-2*({u})+2,3)/2)")
+                }
+                Easing::Bezier => unreachable!(),
+            };
             format!(
                 "{}+({}-{})*({})",
                 format_number(left.value),
@@ -221,6 +224,90 @@ pub fn master_volume_filter(project: &crate::model::Project) -> Option<String> {
     Some(format!("volume='{}':eval=frame", expression))
 }
 
+fn bezier_controls(keyframe: &Keyframe) -> [f64; 4] {
+    let controls = keyframe.bezier.unwrap_or([0.42, 0.0, 0.58, 1.0]);
+    [
+        controls[0].clamp(0.0, 1.0),
+        controls[1].clamp(-1.0, 2.0),
+        controls[2].clamp(0.0, 1.0),
+        controls[3].clamp(-1.0, 2.0),
+    ]
+}
+
+fn cubic_component(t: f64, control_a: f64, control_b: f64) -> f64 {
+    let inverse = 1.0 - t;
+    3.0 * inverse * inverse * t * control_a + 3.0 * inverse * t * t * control_b + t * t * t
+}
+
+fn cubic_bezier_progress(x: f64, controls: [f64; 4]) -> f64 {
+    let x = x.clamp(0.0, 1.0);
+    let mut lower = 0.0;
+    let mut upper = 1.0;
+    let mut t = x;
+    for _ in 0..24 {
+        let estimate = cubic_component(t, controls[0], controls[2]);
+        if (estimate - x).abs() < 0.000_001 {
+            break;
+        }
+        if estimate < x {
+            lower = t;
+        } else {
+            upper = t;
+        }
+        t = (lower + upper) / 2.0;
+    }
+    cubic_component(t, controls[1], controls[3])
+}
+
+fn ease_keyframe(t: f64, keyframe: &Keyframe) -> f64 {
+    if keyframe.easing == Easing::Bezier {
+        cubic_bezier_progress(t, bezier_controls(keyframe))
+    } else {
+        ease(t, keyframe.easing)
+    }
+}
+
+fn ffmpeg_bezier_segment_expression(
+    left: &Keyframe,
+    right: &Keyframe,
+    start_time: f64,
+    end_time: f64,
+    time_var: &str,
+) -> String {
+    const STEPS: usize = 8;
+    let controls = bezier_controls(right);
+    let mut times = Vec::new();
+    let mut values = Vec::new();
+    for step in 0..=STEPS {
+        let progress = step as f64 / STEPS as f64;
+        times.push(start_time + (end_time - start_time) * progress);
+        values.push(
+            left.value + (right.value - left.value) * cubic_bezier_progress(progress, controls),
+        );
+    }
+    let mut expression = format_number(values[STEPS]);
+    for step in (0..STEPS).rev() {
+        let duration = (times[step + 1] - times[step]).max(0.000_001);
+        let segment = format!(
+            "{}+({}-{})*({}-{})/{}",
+            format_number(values[step]),
+            format_number(values[step + 1]),
+            format_number(values[step]),
+            time_var,
+            format_number(times[step]),
+            format_number(duration)
+        );
+        expression = format!(
+            "if(lt({},{}),{},{})",
+            time_var,
+            format_number(times[step + 1]),
+            segment,
+            expression
+        );
+    }
+    expression
+}
+
 fn format_number(value: f64) -> String {
     let mut text = format!("{value:.6}");
     while text.contains('.') && text.ends_with('0') {
@@ -244,6 +331,7 @@ pub fn ease(t: f64, easing: Easing) -> f64 {
                 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
             }
         }
+        Easing::Bezier => cubic_bezier_progress(t, [0.42, 0.0, 0.58, 1.0]),
     }
 }
 
@@ -257,6 +345,7 @@ mod tests {
             time,
             value,
             easing,
+            bezier: None,
         }
     }
 
@@ -269,6 +358,24 @@ mod tests {
         assert_eq!(sample_keyframes(&points, 1.0), Some(5.0));
         assert_eq!(sample_keyframes(&points, -1.0), Some(0.0));
         assert_eq!(sample_keyframes(&points, 3.0), Some(10.0));
+    }
+
+    #[test]
+    fn bezier_keyframes_hit_endpoints_and_stay_monotonic() {
+        let mut first = key(0.0, 0.0, Easing::Linear);
+        first.bezier = None;
+        let mut second = key(2.0, 10.0, Easing::Bezier);
+        second.bezier = Some([0.25, 0.1, 0.25, 1.0]);
+        let points = vec![first, second];
+        assert_eq!(sample_keyframes(&points, 0.0), Some(0.0));
+        assert_eq!(sample_keyframes(&points, 2.0), Some(10.0));
+        let mut previous = -1.0;
+        for step in 0..=20 {
+            let value = sample_keyframes(&points, step as f64 / 10.0).unwrap();
+            assert!(value >= previous);
+            assert!((0.0..=10.0).contains(&value));
+            previous = value;
+        }
     }
 
     #[test]

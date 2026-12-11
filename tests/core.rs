@@ -244,11 +244,13 @@ fn validates_keyframe_ranges() {
                 time: 0.0,
                 value: 0.0,
                 easing: Easing::Linear,
+                bezier: None,
             },
             Keyframe {
                 time: 2.0,
                 value: 1.0,
                 easing: Easing::EaseInOut,
+                bezier: None,
             },
         ],
     });
