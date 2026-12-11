@@ -4387,8 +4387,17 @@ fn thumbnail_key(clip: &Clip, index: usize) -> String {
     format!("{}-{index}@{}", clip.id, (time * 1000.0).round() as u64)
 }
 
+fn cache_directory(kind: &str) -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".cache")
+        .join("rustcut")
+        .join(kind)
+}
+
 fn extract_waveform_cached(path: &str, buckets: usize) -> Result<Vec<f64>, String> {
-    let cache_dir = PathBuf::from(".rustcut-waveform-cache");
+    let cache_dir = cache_directory("waveforms");
     std::fs::create_dir_all(&cache_dir).map_err(|error| error.to_string())?;
     let mut key = format!("{path}:{buckets}");
     if let Ok(metadata) = std::fs::metadata(path) {
@@ -4414,7 +4423,7 @@ fn extract_waveform_cached(path: &str, buckets: usize) -> Result<Vec<f64>, Strin
 }
 
 fn extract_thumbnail_cached(path: &str, time: f64) -> Result<ColorImage, String> {
-    let cache_dir = PathBuf::from(".rustcut-thumbnail-cache");
+    let cache_dir = cache_directory("thumbnails");
     std::fs::create_dir_all(&cache_dir).map_err(|error| error.to_string())?;
     let mut key = format!("{path}:{time:.3}");
     if let Ok(metadata) = std::fs::metadata(path) {
