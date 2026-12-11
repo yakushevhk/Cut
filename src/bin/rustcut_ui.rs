@@ -1080,6 +1080,106 @@ impl RustcutApp {
         self.selected_clip = Some(id);
     }
 
+    fn add_shape_clip(&mut self, shape: &str) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let cache_dir = cache_directory("generated-shapes");
+        let _ = std::fs::create_dir_all(&cache_dir);
+        let asset_path = cache_dir.join(format!("{shape}.png"));
+        if !asset_path.exists() {
+            let source = if shape == "circle" {
+                "color=c=black@0:s=512x512,format=rgba,geq=r=255:g=255:b=255:a='if(lte((X-W/2)^2+(Y-H/2)^2,(H/2)^2),255,0)'"
+            } else {
+                "color=c=white:s=512x512"
+            };
+            let output = ProcessCommand::new("ffmpeg")
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    source,
+                    "-frames:v",
+                    "1",
+                ])
+                .arg(&asset_path)
+                .output();
+            if !matches!(output, Ok(process) if process.status.success()) {
+                self.status = "shape generation failed".into();
+                return;
+            }
+        }
+        let mut commands = Vec::new();
+        let (track_id, existing_track) = if let Some(track) = project
+            .tracks
+            .iter()
+            .find(|track| track.kind == TrackKind::Sticker && !track.locked)
+        {
+            (track.id.clone(), Some(track.clone()))
+        } else {
+            let track_id = format!("sticker-track-{}", project.tracks.len() + 1);
+            commands.push(Command::AddTrack {
+                track: Track {
+                    id: track_id.clone(),
+                    name: "Stickers".into(),
+                    kind: TrackKind::Sticker,
+                    muted: false,
+                    locked: false,
+                    height: 42.0,
+                    clips: Vec::new(),
+                },
+                index: None,
+            });
+            (track_id, None)
+        };
+        let duration = 3.0;
+        let start = existing_track
+            .as_ref()
+            .map(|track| find_free_start(track, self.playhead, duration))
+            .unwrap_or(self.playhead);
+        let id = unique_id(shape);
+        let clip = Clip {
+            id: id.clone(),
+            name: format!("{shape} sticker"),
+            color: None,
+            asset: AssetRef {
+                path: asset_path.to_string_lossy().into_owned(),
+                proxy_path: None,
+                media_type: AssetType::Image,
+            },
+            text_content: None,
+            text_style: None,
+            timeline_start: start,
+            duration,
+            source_in: 0.0,
+            speed: 1.0,
+            reverse: false,
+            crop: Crop::default(),
+            mask: None,
+            transition_out: None,
+            blend_mode: BlendMode::Normal,
+            transform: Transform {
+                scale_x: 0.35,
+                scale_y: 0.35,
+                ..Transform::default()
+            },
+            opacity: 1.0,
+            volume: 0.0,
+            pan: 0.0,
+            effects: Vec::new(),
+            keyframes: Vec::new(),
+        };
+        commands.push(Command::AddClip { track_id, clip });
+        self.execute(Command::Batch { commands });
+        self.selected_clip = Some(id);
+        self.status = format!("{shape} sticker added");
+    }
+
     fn add_adjustment_clip(&mut self) {
         let Some(project) = self.project().cloned() else {
             self.status = "open a project first".into();
@@ -1932,6 +2032,12 @@ impl eframe::App for RustcutApp {
                 }
                 if ui.button("Add adjustment").clicked() {
                     self.add_adjustment_clip();
+                }
+                if ui.small_button("+rect sticker").clicked() {
+                    self.add_shape_clip("rectangle");
+                }
+                if ui.small_button("+circle sticker").clicked() {
+                    self.add_shape_clip("circle");
                 }
                 ui.separator();
                 ui.label("media path");
