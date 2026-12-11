@@ -468,6 +468,70 @@ fn persistent_preview_stream_supports_video_overlay_layers() {
 }
 
 #[test]
+fn persistent_preview_stream_supports_xfade_transitions() {
+    let media = std::env::temp_dir().join(format!(
+        "rustcut-transition-stream-{}.mp4",
+        std::process::id()
+    ));
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=2:size=320x180:rate=30",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("transition-stream-project", "stream", 320, 180, 30.0);
+    let mut first = clip("first", 0.0, 0.6);
+    first.asset.path = media.to_string_lossy().into_owned();
+    first.transition_out = Some(Transition {
+        id: "stream-transition".into(),
+        kind: TransitionKind::Dissolve,
+        duration: 0.2,
+    });
+    let mut second = clip("second", 0.6, 0.6);
+    second.asset.path = media.to_string_lossy().into_owned();
+    second.source_in = 0.6;
+    project.tracks.push(Track {
+        id: "video-stream".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        locked: false,
+        clips: vec![first, second],
+    });
+    project.validate().unwrap();
+    let stream = rustcut::render::start_primary_preview_stream(
+        &project,
+        0.1,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap()
+    .expect("transition timeline should use persistent preview");
+    let mut received = None;
+    for _ in 0..300 {
+        if let Ok(frame) = stream.try_recv() {
+            received = Some(frame);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(received.is_some(), "transition stream should decode frames");
+    let _ = std::fs::remove_file(media);
+}
+
+#[test]
 fn validates_mask_bounds() {
     let mut project = project();
     project.tracks[0].clips[0].mask = Some(Mask {

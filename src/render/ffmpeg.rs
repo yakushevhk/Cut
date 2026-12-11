@@ -362,7 +362,6 @@ pub fn start_primary_preview_stream(
     };
     let clips = track.ordered_clips();
     if clips.is_empty()
-        || clips.iter().any(|clip| clip.transition_out.is_some())
         || time < 0.0
         || time >= track.clips.iter().map(Clip::end).fold(0.0, f64::max)
     {
@@ -469,11 +468,53 @@ pub fn start_primary_preview_stream(
             }
         }
     }
-    filters.push(format!(
-        "{}concat=n={}:v=1:a=0[pcat]",
-        concat_inputs.join(""),
-        segments.len()
-    ));
+    let has_transitions = segments
+        .iter()
+        .any(|segment| matches!(segment, Segment::Clip(clip) if clip.transition_out.is_some()));
+    if has_transitions {
+        let mut current = "ps0".to_string();
+        let mut current_duration = match segments.first() {
+            Some(Segment::Clip(clip)) => clip.duration,
+            Some(Segment::Gap(duration)) => *duration,
+            None => 0.0,
+        };
+        for index in 1..segments.len() {
+            let next_label = format!("ps{index}");
+            let output_label = format!("ptx{index}");
+            let next_duration = match &segments[index] {
+                Segment::Clip(clip) => clip.duration,
+                Segment::Gap(duration) => *duration,
+            };
+            let transition = match &segments[index - 1] {
+                Segment::Clip(clip) => clip.transition_out.as_ref(),
+                Segment::Gap(_) => None,
+            };
+            if let Some(transition) = transition {
+                let duration = transition.duration.min(current_duration).max(0.01);
+                let offset = (current_duration - duration).max(0.0);
+                filters.push(format!(
+                    "[{current}][{next_label}]xfade=transition={}:duration={}:offset={}[{output_label}]",
+                    xfade_transition_name(transition),
+                    format_number(duration),
+                    format_number(offset),
+                ));
+                current_duration += next_duration - duration;
+            } else {
+                filters.push(format!(
+                    "[{current}][{next_label}]concat=n=2:v=1:a=0[{output_label}]"
+                ));
+                current_duration += next_duration;
+            }
+            current = output_label;
+        }
+        filters.push(format!("[{current}]format=rgba[pcat]"));
+    } else {
+        filters.push(format!(
+            "{}concat=n={}:v=1:a=0[pcat]",
+            concat_inputs.join(""),
+            segments.len()
+        ));
+    }
     filters.push(format!(
         "[pcat]trim=start={},format=rgba[pbase]",
         format_time(time)
