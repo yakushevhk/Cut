@@ -33,6 +33,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
         pan: 0.0,
         effects: vec![],
         keyframes: vec![],
+        group_id: None,
     }
 }
 
@@ -948,4 +949,35 @@ fn persistent_stream_outputs_composited_overlay_frames() {
         "center pixel should contain red overlay"
     );
     assert!(frame[center + 1] < 100);
+}
+
+#[test]
+fn groups_and_ungroups_clips_transactionally() {
+    let project = project();
+    let mut engine = CommandEngine::new(project);
+    engine
+        .execute(Command::SetClipGroup {
+            clip_ids: vec!["a".into(), "b".into()],
+            group_id: Some("group-1".into()),
+        })
+        .unwrap();
+    assert_eq!(
+        engine.project().tracks[0].clips[0].group_id.as_deref(),
+        Some("group-1")
+    );
+    assert_eq!(
+        engine.project().tracks[0].clips[1].group_id.as_deref(),
+        Some("group-1")
+    );
+    engine
+        .execute(Command::SetClipGroup {
+            clip_ids: vec!["a".into()],
+            group_id: None,
+        })
+        .unwrap();
+    assert_eq!(engine.project().tracks[0].clips[0].group_id, None);
+    assert_eq!(
+        engine.project().tracks[0].clips[1].group_id.as_deref(),
+        Some("group-1")
+    );
 }

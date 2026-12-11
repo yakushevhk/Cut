@@ -818,6 +818,40 @@ impl RustcutApp {
         self.status = format!("removed {} silent regions", timeline_intervals.len());
     }
 
+    fn group_selected_clips(&mut self) {
+        let ids = if self.selected_clips.is_empty() {
+            self.selected_clip.clone().into_iter().collect::<Vec<_>>()
+        } else {
+            self.selected_clips.clone()
+        };
+        if ids.len() < 2 {
+            self.status = "select at least two clips to group".into();
+            return;
+        }
+        let group_id = unique_id("group");
+        self.execute(Command::SetClipGroup {
+            clip_ids: ids,
+            group_id: Some(group_id),
+        });
+        self.status = "clips grouped".into();
+    }
+
+    fn ungroup_selected_clips(&mut self) {
+        let ids = if self.selected_clips.is_empty() {
+            self.selected_clip.clone().into_iter().collect::<Vec<_>>()
+        } else {
+            self.selected_clips.clone()
+        };
+        if ids.is_empty() {
+            return;
+        }
+        self.execute(Command::SetClipGroup {
+            clip_ids: ids,
+            group_id: None,
+        });
+        self.status = "clips ungrouped".into();
+    }
+
     fn set_selected_clips_enabled(&mut self, enabled: bool) {
         let ids = if self.selected_clips.is_empty() {
             self.selected_clip.clone().into_iter().collect::<Vec<_>>()
@@ -1259,6 +1293,7 @@ impl RustcutApp {
                     pan: 0.0,
                     effects: Vec::new(),
                     keyframes: Vec::new(),
+                    group_id: None,
                 },
             });
         }
@@ -1335,6 +1370,7 @@ impl RustcutApp {
             pan: 0.0,
             effects: Vec::new(),
             keyframes: Vec::new(),
+            group_id: None,
         };
         commands.push(Command::AddClip { track_id, clip });
         self.execute(Command::Batch { commands });
@@ -1439,6 +1475,7 @@ impl RustcutApp {
             pan: 0.0,
             effects: Vec::new(),
             keyframes: Vec::new(),
+            group_id: None,
         };
         commands.push(Command::AddClip { track_id, clip });
         self.execute(Command::Batch { commands });
@@ -1511,6 +1548,7 @@ impl RustcutApp {
             pan: 0.0,
             effects: Vec::new(),
             keyframes: Vec::new(),
+            group_id: None,
         };
         commands.push(Command::AddClip { track_id, clip });
         self.execute(Command::Batch { commands });
@@ -1625,6 +1663,7 @@ impl RustcutApp {
             pan: 0.0,
             effects: Vec::new(),
             keyframes: Vec::new(),
+            group_id: None,
         };
         commands.push(Command::AddClip { track_id, clip });
         self.execute(Command::Batch { commands });
@@ -1765,6 +1804,7 @@ impl RustcutApp {
             pan: 0.0,
             effects: Vec::new(),
             keyframes: Vec::new(),
+            group_id: None,
         };
         commands.push(Command::AddClip { track_id, clip });
         self.execute(Command::Batch { commands });
@@ -3957,6 +3997,12 @@ impl eframe::App for RustcutApp {
                                     });
                                     self.selected_clip = None;
                                 }
+                                if ui.small_button("group").clicked() {
+                                    self.group_selected_clips();
+                                }
+                                if ui.small_button("ungroup").clicked() {
+                                    self.ungroup_selected_clips();
+                                }
                                 if ui.small_button("enable").clicked() {
                                     self.set_selected_clips_enabled(true);
                                 }
@@ -5414,6 +5460,8 @@ fn draw_clip(
             if selected { 2.0 } else { 1.0_f32 },
             if selected {
                 Color32::WHITE
+            } else if clip.group_id.is_some() {
+                Color32::from_rgb(190, 100, 255)
             } else {
                 Color32::from_gray(90)
             },
@@ -5453,6 +5501,18 @@ fn draw_clip(
             }
         } else {
             selected_clips.clear();
+        }
+        if let Some(group_id) = &clip.group_id {
+            for grouped_clip in project
+                .tracks
+                .iter()
+                .flat_map(|track| track.clips.iter())
+                .filter(|candidate| candidate.group_id.as_ref() == Some(group_id))
+            {
+                if !selected_clips.iter().any(|id| id == &grouped_clip.id) {
+                    selected_clips.push(grouped_clip.id.clone());
+                }
+            }
         }
         *selected_clip = Some(clip.id.clone());
     }

@@ -360,6 +360,8 @@ pub struct Clip {
     pub pan: f64,
     pub effects: Vec<Effect>,
     pub keyframes: Vec<KeyframeTrack>,
+    #[serde(default)]
+    pub group_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

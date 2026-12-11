@@ -522,6 +522,7 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
         pan: 0.0,
         effects: Vec::new(),
         keyframes: Vec::new(),
+        group_id: None,
     };
     let kind = match clip.asset.media_type {
         AssetType::Video => TrackKind::Video,
@@ -745,6 +746,7 @@ fn make_clip(
         pan: 0.0,
         effects,
         keyframes: Vec::<KeyframeTrack>::new(),
+        group_id: None,
     }
 }
 

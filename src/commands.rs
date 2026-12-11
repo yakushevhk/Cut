@@ -10,6 +10,10 @@ pub enum Command {
     Batch {
         commands: Vec<Command>,
     },
+    SetClipGroup {
+        clip_ids: Vec<String>,
+        group_id: Option<String>,
+    },
     AddTrack {
         track: Track,
         index: Option<usize>,
@@ -292,6 +296,11 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         Command::Batch { commands } => {
             for command in commands {
                 apply(project, command.clone())?;
+            }
+        }
+        Command::SetClipGroup { clip_ids, group_id } => {
+            for clip_id in &clip_ids {
+                mutate_clip(project, clip_id, |clip| clip.group_id = group_id.clone())?;
             }
         }
         Command::SetCanvas {
@@ -938,6 +947,7 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 pan: 0.0,
                 effects: Vec::new(),
                 keyframes: Vec::new(),
+                group_id: None,
             });
         }
         Command::SetOpacity { clip_id, opacity } => {
