@@ -1604,7 +1604,7 @@ impl eframe::App for RustcutApp {
                     });
                     ui.horizontal(|ui| {
                         ui.label("background");
-                        ui.text_edit_singleline(&mut background);
+                        color_picker(ui, &mut background);
                     });
                     if canvas_width as u32 != project.canvas.width
                         || canvas_height as u32 != project.canvas.height
@@ -2552,19 +2552,19 @@ impl eframe::App for RustcutApp {
                                 );
                                 ui.horizontal(|ui| {
                                     ui.label("color");
-                                    ui.text_edit_singleline(&mut style.color);
+                                    color_picker(ui, &mut style.color);
                                 });
                                 ui.horizontal(|ui| {
                                     ui.label("border color");
-                                    ui.text_edit_singleline(&mut style.border_color);
+                                    color_picker(ui, &mut style.border_color);
                                 });
                                 ui.horizontal(|ui| {
                                     ui.label("shadow color");
-                                    ui.text_edit_singleline(&mut style.shadow_color);
+                                    color_picker(ui, &mut style.shadow_color);
                                 });
                                 ui.horizontal(|ui| {
                                     ui.label("background");
-                                    ui.text_edit_singleline(&mut style.background_color);
+                                    color_picker(ui, &mut style.background_color);
                                 });
                                 if style != original_style {
                                     self.execute(Command::SetTextStyle {
@@ -2954,6 +2954,25 @@ fn upsert_keyframe(keyframes: &mut Vec<KeyframeTrack>, property: &str, time: f64
             }],
         });
     }
+}
+
+fn color_picker(ui: &mut egui::Ui, value: &mut String) {
+    let parse_hex = |text: &str| {
+        let hex = text.trim().trim_start_matches('#');
+        if hex.len() >= 6 {
+            let red = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let green = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let blue = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            Some(Color32::from_rgb(red, green, blue))
+        } else {
+            None
+        }
+    };
+    let mut color = parse_hex(value).unwrap_or(Color32::WHITE);
+    if ui.color_edit_button_srgba(&mut color).changed() {
+        *value = format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
+    }
+    ui.add(egui::TextEdit::singleline(value).desired_width(64.0));
 }
 
 fn clip_color(color: Option<&str>) -> Color32 {
