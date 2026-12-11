@@ -1518,7 +1518,51 @@ impl eframe::App for RustcutApp {
                                 });
                             }
                             ui.separator();
-                            ui.label("effects");
+                            ui.horizontal(|ui| {
+                                ui.label("effects");
+                                if ui.small_button("save preset").clicked() {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .add_filter("effect preset", &["json"])
+                                        .set_file_name("effects.json")
+                                        .save_file()
+                                    {
+                                        match serde_json::to_string_pretty(&clip.effects)
+                                            .map_err(|error| error.to_string())
+                                            .and_then(|json| {
+                                                std::fs::write(&path, json)
+                                                    .map_err(|error| error.to_string())
+                                            })
+                                        {
+                                            Ok(()) => self.status = "effect preset saved".into(),
+                                            Err(error) => {
+                                                self.status = format!("preset save failed: {error}")
+                                            }
+                                        }
+                                    }
+                                }
+                                if ui.small_button("load preset").clicked() {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .add_filter("effect preset", &["json"])
+                                        .pick_file()
+                                    {
+                                        match std::fs::read_to_string(&path)
+                                            .map_err(|error| error.to_string())
+                                            .and_then(|json| {
+                                                serde_json::from_str::<Vec<Effect>>(&json)
+                                                    .map_err(|error| error.to_string())
+                                            })
+                                        {
+                                            Ok(effects) => self.execute(Command::SetEffects {
+                                                clip_id: selected.clone(),
+                                                effects,
+                                            }),
+                                            Err(error) => {
+                                                self.status = format!("preset load failed: {error}")
+                                            }
+                                        }
+                                    }
+                                }
+                            });
                             let mut effects = clip.effects.clone();
                             let original_effects = effects.clone();
                             let mut remove_effect = None;
