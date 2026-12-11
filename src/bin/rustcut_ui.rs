@@ -3,9 +3,10 @@
 use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
 use rustcut::commands::{Command, CommandEngine};
 use rustcut::model::{Clip, Project};
-use rustcut::render::export_project;
+use rustcut::render::{ExportReport, export_project};
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
+use std::sync::mpsc::{self, Receiver};
 
 fn main() -> eframe::Result {
     let project_path = std::env::args().nth(1).map(PathBuf::from);
@@ -37,6 +38,7 @@ struct RustcutApp {
     preview_time: f64,
     preview_texture: Option<egui::TextureHandle>,
     export_path: String,
+    export_task: Option<Receiver<Result<ExportReport, String>>>,
 }
 
 impl Default for RustcutApp {
@@ -50,6 +52,7 @@ impl Default for RustcutApp {
             preview_time: -1.0,
             preview_texture: None,
             export_path: "out/export.mp4".into(),
+            export_task: None,
         }
     }
 }
@@ -85,6 +88,25 @@ impl RustcutApp {
 
 impl eframe::App for RustcutApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let mut export_finished = None;
+        if let Some(receiver) = &self.export_task {
+            if let Ok(result) = receiver.try_recv() {
+                export_finished = Some(result);
+            }
+        }
+        if let Some(result) = export_finished {
+            self.export_task = None;
+            self.status = match result {
+                Ok(report) => format!(
+                    "exported {} clips in {:.3}s",
+                    report.rendered_clips, report.duration_seconds
+                ),
+                Err(error) => format!("export failed: {error}"),
+            };
+        }
+        if self.export_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
         let undo = ctx.input(|input| input.key_pressed(egui::Key::Z) && input.modifiers.ctrl);
         let redo = ctx.input(|input| input.key_pressed(egui::Key::Y) && input.modifiers.ctrl);
         if undo {
@@ -137,18 +159,25 @@ impl eframe::App for RustcutApp {
                 ui.separator();
                 ui.label("export");
                 ui.text_edit_singleline(&mut self.export_path);
-                if ui.button("Export").clicked() {
+                let export_button = ui.add_enabled(
+                    self.export_task.is_none(),
+                    egui::Button::new(if self.export_task.is_some() {
+                        "Exporting..."
+                    } else {
+                        "Export"
+                    }),
+                );
+                if export_button.clicked() {
                     if let Some(project) = self.project().cloned() {
-                        self.status = "exporting...".into();
-                        match export_project(&project, &self.export_path) {
-                            Ok(report) => {
-                                self.status = format!(
-                                    "exported {} clips in {:.3}s",
-                                    report.rendered_clips, report.duration_seconds
-                                );
-                            }
-                            Err(error) => self.status = format!("export failed: {error}"),
-                        }
+                        let output = self.export_path.clone();
+                        let (sender, receiver) = mpsc::channel();
+                        std::thread::spawn(move || {
+                            let result = export_project(&project, &output)
+                                .map_err(|error| error.to_string());
+                            let _ = sender.send(result);
+                        });
+                        self.export_task = Some(receiver);
+                        self.status = "exporting in background...".into();
                     }
                 }
             });

@@ -28,7 +28,7 @@ Implemented:
   - renders basic timed text overlays
   - mixes additional audio clips with delay/volume/tempo normalization
 - CLI demo that generates source media and exports a real MP4
-- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders, split/ripple-delete, undo/redo, source-frame preview, and export trigger
+- initial native egui timeline UI with project open/save, interactive clip dragging/selection, inspector sliders, split/ripple-delete, undo/redo, source-frame preview, and non-blocking background export trigger
 
 Not implemented yet:
 
