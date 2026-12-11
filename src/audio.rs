@@ -374,6 +374,16 @@ pub fn export_audio_mix(
     audio_codec: &str,
     audio_bitrate: &str,
 ) -> Result<PathBuf, AudioRenderError> {
+    export_audio_mix_with_options(project, output, audio_codec, audio_bitrate, false)
+}
+
+pub fn export_audio_mix_with_options(
+    project: &Project,
+    output: impl AsRef<Path>,
+    audio_codec: &str,
+    audio_bitrate: &str,
+    normalize_audio: bool,
+) -> Result<PathBuf, AudioRenderError> {
     let output = output.as_ref().to_path_buf();
     let cache_dir = output
         .parent()
@@ -405,6 +415,9 @@ pub fn export_audio_mix(
         "-i".into(),
         mix.to_string_lossy().into_owned(),
     ];
+    if normalize_audio {
+        args.extend(["-af".into(), "loudnorm=I=-16:TP=-1.5:LRA=11".into()]);
+    }
     args.extend(codec_args);
     args.push(output.to_string_lossy().into_owned());
     let result = Command::new("ffmpeg")

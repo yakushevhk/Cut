@@ -107,6 +107,7 @@ pub struct ExportConfig {
     pub export_start: Option<f64>,
     pub export_end: Option<f64>,
     pub preview_scale: f64,
+    pub normalize_audio: bool,
 }
 
 impl Default for ExportConfig {
@@ -122,6 +123,7 @@ impl Default for ExportConfig {
             export_start: None,
             export_end: None,
             preview_scale: 1.0,
+            normalize_audio: false,
         }
     }
 }
@@ -450,6 +452,7 @@ fn export_inner(
             export_start: None,
             export_end: None,
             preview_scale: 1.0,
+            normalize_audio: false,
         };
         &intermediate_config
     } else {
@@ -880,10 +883,12 @@ fn render_primary_filter(
         "[{}]format={}[vfinal]",
         video_label, config.pixel_format
     ));
-    filters.push(format!(
-        "[{}]aformat=sample_rates=48000:channel_layouts=stereo[afinal]",
-        audio_label
-    ));
+    let final_audio_chain = if config.normalize_audio {
+        "loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo"
+    } else {
+        "aformat=sample_rates=48000:channel_layouts=stereo"
+    };
+    filters.push(format!("[{audio_label}]{final_audio_chain}[afinal]"));
     args.extend([
         "-filter_complex".into(),
         filters.join(";"),
@@ -2153,10 +2158,16 @@ fn apply_composite_pass(
             final_labels.push("[duckedout]".into());
             final_labels
         };
+        let loudness = if config.normalize_audio {
+            "loudnorm=I=-16:TP=-1.5:LRA=11,"
+        } else {
+            ""
+        };
         parts.push(format!(
-            "{}amix=inputs={}:duration=first:dropout_transition=0,alimiter=limit=0.95[aout]",
+            "{}amix=inputs={}:duration=first:dropout_transition=0,{}alimiter=limit=0.95[aout]",
             final_labels.concat(),
-            final_labels.len()
+            final_labels.len(),
+            loudness
         ));
         "[aout]".to_string()
     };

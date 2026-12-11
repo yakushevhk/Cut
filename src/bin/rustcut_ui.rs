@@ -2,7 +2,9 @@
 
 use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
 use rustcut::animation::sample_keyframes;
-use rustcut::audio::{audio_cache_path, export_audio_mix, project_revision, render_audio_mix};
+use rustcut::audio::{
+    audio_cache_path, export_audio_mix_with_options, project_revision, render_audio_mix,
+};
 use rustcut::audio_playback::AudioPlayback;
 use rustcut::captions::{Caption, parse_srt, write_srt};
 use rustcut::commands::{Command, CommandEngine};
@@ -75,6 +77,7 @@ struct RustcutApp {
     export_video_codec: String,
     export_pixel_format: String,
     export_color_space: String,
+    export_normalize_audio: bool,
     export_preset: String,
     export_crf: u8,
     export_audio_codec: String,
@@ -147,6 +150,7 @@ impl Default for RustcutApp {
             export_video_codec: "libx264".into(),
             export_pixel_format: "yuv420p".into(),
             export_color_space: "bt709".into(),
+            export_normalize_audio: false,
             export_preset: "veryfast".into(),
             export_crf: 20,
             export_audio_codec: "aac".into(),
@@ -404,6 +408,7 @@ impl RustcutApp {
                 export_start: self.export_range_enabled.then_some(self.export_range_start),
                 export_end: self.export_range_enabled.then_some(self.export_range_end),
                 preview_scale: 1.0,
+                normalize_audio: self.export_normalize_audio,
             };
             let (sender, receiver) = mpsc::channel();
             let cancelled = Arc::new(AtomicBool::new(false));
@@ -421,11 +426,12 @@ impl RustcutApp {
                         )
                     });
                 let result = if audio_only {
-                    export_audio_mix(
+                    export_audio_mix_with_options(
                         &project,
                         &output,
                         &config.audio_codec,
                         &config.audio_bitrate,
+                        config.normalize_audio,
                     )
                     .map(|path| ExportReport {
                         output: path,
@@ -2956,6 +2962,7 @@ impl eframe::App for RustcutApp {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.export_audio_bitrate).desired_width(45.0),
                 );
+                ui.checkbox(&mut self.export_normalize_audio, "normalize");
                 egui::ComboBox::from_label("color")
                     .selected_text(self.export_color_space.clone())
                     .show_ui(ui, |ui| {
