@@ -5131,6 +5131,13 @@ impl eframe::App for RustcutApp {
                                                     volume,
                                                 });
                                             }
+                                            let level = track_playback_level(
+                                                &project,
+                                                track,
+                                                self.playhead,
+                                                &self.waveforms,
+                                            );
+                                            draw_audio_level_meter(ui, level);
                                             let mut ducking = track.ducking;
                                             if ui
                                                 .add(
@@ -5787,6 +5794,58 @@ fn draw_vectorscope(ui: &mut egui::Ui, image: &ColorImage) {
                 );
             }
         }
+    }
+}
+
+fn track_playback_level(
+    project: &Project,
+    track: &Track,
+    playhead: f64,
+    waveforms: &HashMap<String, Vec<f64>>,
+) -> f64 {
+    if track.muted || (project.tracks.iter().any(|item| item.solo) && !track.solo) {
+        return 0.0;
+    }
+    let mut level = 0.0f64;
+    for clip in &track.clips {
+        if !clip.enabled || !(clip.timeline_start <= playhead && playhead < clip.end()) {
+            continue;
+        }
+        let Some(peaks) = waveforms.get(&clip.asset.path) else {
+            continue;
+        };
+        if peaks.is_empty() {
+            continue;
+        }
+        let local =
+            ((playhead - clip.timeline_start) / clip.duration.max(0.000_001)).clamp(0.0, 0.999_999);
+        let index = (local * peaks.len() as f64) as usize;
+        let maximum = peaks.iter().copied().fold(0.000_001, f64::max);
+        level =
+            level.max((peaks[index] / maximum).clamp(0.0, 1.0) * clip.volume.abs().min(2.0) / 2.0);
+    }
+    (level * track.volume.abs().min(2.0)).clamp(0.0, 1.0)
+}
+
+fn draw_audio_level_meter(ui: &mut egui::Ui, level: f64) {
+    let desired = Vec2::new(ui.available_width().max(90.0), 8.0);
+    let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 2.0, Color32::from_rgb(28, 31, 38));
+    let fill_width = rect.width() * level.clamp(0.0, 1.0) as f32;
+    if fill_width > 0.5 {
+        let color = if level > 0.85 {
+            Color32::from_rgb(235, 70, 60)
+        } else if level > 0.6 {
+            Color32::from_rgb(240, 190, 60)
+        } else {
+            Color32::from_rgb(75, 220, 110)
+        };
+        painter.rect_filled(
+            Rect::from_min_size(rect.min, Vec2::new(fill_width, rect.height())),
+            2.0,
+            color,
+        );
     }
 }
 
