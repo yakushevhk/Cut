@@ -245,7 +245,11 @@ fn audible_clips(project: &Project) -> Vec<Clip> {
         if track.muted || matches!(track.kind, TrackKind::Text | TrackKind::Adjustment) {
             continue;
         }
-        clips.extend(track.ordered_clips().into_iter().cloned());
+        clips.extend(track.ordered_clips().into_iter().map(|clip| {
+            let mut clip = clip.clone();
+            clip.volume *= track.volume;
+            clip
+        }));
     }
     clips.sort_by(|a, b| {
         a.timeline_start

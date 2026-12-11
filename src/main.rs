@@ -373,6 +373,7 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
         kind,
         muted: false,
         locked: false,
+        volume: 1.0,
         height: 42.0,
         clips: vec![clip],
     });
@@ -392,6 +393,7 @@ fn demo_project(output: &Path) -> (Project, PathBuf) {
         kind: TrackKind::Video,
         muted: false,
         locked: false,
+        volume: 1.0,
         height: 42.0,
         clips: Vec::new(),
     };
@@ -472,6 +474,7 @@ fn demo_project(output: &Path) -> (Project, PathBuf) {
         kind: TrackKind::Video,
         muted: false,
         locked: false,
+        volume: 1.0,
         height: 42.0,
         clips: vec![overlay_clip],
     });
@@ -501,6 +504,7 @@ fn demo_project(output: &Path) -> (Project, PathBuf) {
         kind: TrackKind::Text,
         muted: false,
         locked: false,
+        volume: 1.0,
         height: 42.0,
         clips: vec![title],
     });
@@ -523,6 +527,7 @@ fn demo_project(output: &Path) -> (Project, PathBuf) {
         kind: TrackKind::Audio,
         muted: false,
         locked: false,
+        volume: 1.0,
         height: 42.0,
         clips: vec![music],
     });

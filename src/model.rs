@@ -75,6 +75,8 @@ pub struct Track {
     pub kind: TrackKind,
     pub muted: bool,
     pub locked: bool,
+    #[serde(default = "default_track_volume")]
+    pub volume: f64,
     #[serde(default = "default_track_height")]
     pub height: f64,
     pub clips: Vec<Clip>,
@@ -87,6 +89,10 @@ pub struct Marker {
     pub time: Seconds,
     #[serde(default = "default_marker_color")]
     pub color: String,
+}
+
+fn default_track_volume() -> f64 {
+    1.0
 }
 
 fn default_marker_color() -> String {

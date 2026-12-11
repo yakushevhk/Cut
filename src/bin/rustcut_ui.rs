@@ -535,6 +535,7 @@ impl RustcutApp {
                     kind: track.kind,
                     muted: false,
                     locked: false,
+                    volume: 1.0,
                     height: 42.0,
                     clips: Vec::new(),
                 });
@@ -872,6 +873,7 @@ impl RustcutApp {
                     kind: TrackKind::Audio,
                     muted: false,
                     locked: false,
+                    volume: 1.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1101,6 +1103,7 @@ impl RustcutApp {
                 kind,
                 muted: false,
                 locked: false,
+                volume: 1.0,
                 height: 42.0,
                 clips: Vec::new(),
             },
@@ -1182,6 +1185,7 @@ impl RustcutApp {
                     kind: TrackKind::Text,
                     muted: false,
                     locked: false,
+                    volume: 1.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1251,6 +1255,7 @@ impl RustcutApp {
                     kind: TrackKind::Text,
                     muted: false,
                     locked: false,
+                    volume: 1.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1351,6 +1356,7 @@ impl RustcutApp {
                     kind: TrackKind::Sticker,
                     muted: false,
                     locked: false,
+                    volume: 1.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1423,6 +1429,7 @@ impl RustcutApp {
                     kind: TrackKind::Adjustment,
                     muted: false,
                     locked: false,
+                    volume: 1.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1555,6 +1562,7 @@ impl RustcutApp {
                     kind: desired_kind,
                     muted: false,
                     locked: false,
+                    volume: 1.0,
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -3705,6 +3713,29 @@ impl eframe::App for RustcutApp {
                 ui.heading("Timeline");
                 let project = self.project().cloned();
                 if let Some(project) = project {
+                    egui::CollapsingHeader::new("mixer")
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                for track in &project.tracks {
+                                    if matches!(track.kind, TrackKind::Audio | TrackKind::Video) {
+                                        let mut volume = track.volume;
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(&mut volume, 0.0..=2.0)
+                                                    .text(track.name.clone()),
+                                            )
+                                            .changed()
+                                        {
+                                            self.execute(Command::SetTrackVolume {
+                                                track_id: track.id.clone(),
+                                                volume,
+                                            });
+                                        }
+                                    }
+                                }
+                            });
+                        });
                     ui.horizontal(|ui| {
                         ui.label(format!("playhead {:.2}s", self.playhead));
                         if ui

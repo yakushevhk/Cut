@@ -52,6 +52,10 @@ pub enum Command {
         track_id: String,
         locked: bool,
     },
+    SetTrackVolume {
+        track_id: String,
+        volume: f64,
+    },
     MoveTrack {
         track_id: String,
         new_index: usize,
@@ -369,6 +373,19 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             let track = project.tracks.remove(old_index);
             let index = new_index.min(project.tracks.len());
             project.tracks.insert(index, track);
+        }
+        Command::SetTrackVolume { track_id, volume } => {
+            if !volume.is_finite() || !(0.0..=10.0).contains(&volume) {
+                return Err(CommandError::Invalid(
+                    "track volume must be between 0 and 10".into(),
+                ));
+            }
+            let track = project
+                .tracks
+                .iter_mut()
+                .find(|track| track.id == *track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            track.volume = volume;
         }
         Command::SetTrackLocked { track_id, locked } => {
             let track = project

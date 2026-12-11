@@ -171,7 +171,11 @@ fn export_project_with_depth(
         .ordered_clips()
         .into_iter()
         .filter(|clip| clip.enabled)
-        .cloned()
+        .map(|clip| {
+            let mut clip = clip.clone();
+            clip.volume *= track.volume;
+            clip
+        })
         .collect();
     clips.sort_by(|a, b| a.timeline_start.partial_cmp(&b.timeline_start).unwrap());
 
@@ -1504,7 +1508,11 @@ fn collect_audio_clips(project: &Project) -> Vec<Clip> {
                         && (clip.asset.media_type == crate::model::AssetType::Audio
                             || clip.asset.media_type == crate::model::AssetType::Video)
                 })
-                .cloned(),
+                .map(|clip| {
+                    let mut clip = clip.clone();
+                    clip.volume *= track.volume;
+                    clip
+                }),
         );
     }
     clips.sort_by(|a, b| {
