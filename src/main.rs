@@ -144,6 +144,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let project = unbundle_project(Path::new(&bundle_path), Path::new(&directory))?;
             println!("unbundled project: {}", project.display());
         }
+        Some("markers-export") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut markers-export PROJECT.json OUTPUT.(txt|csv)")?;
+            let output = args
+                .next()
+                .ok_or("usage: rustcut markers-export PROJECT.json OUTPUT.(txt|csv)")?;
+            export_markers(Path::new(&project_path), Path::new(&output))?;
+            println!("exported markers: {output}");
+        }
         Some("snapshot") => {
             let project_path = args
                 .next()
@@ -388,6 +398,47 @@ fn unbundle_project(
     }
     project.save_json(&project_path)?;
     Ok(project_path)
+}
+
+fn export_markers(project_path: &Path, output: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let project = Project::load_json(project_path)?;
+    let mut markers = project.markers.clone();
+    markers.sort_by(|left, right| left.time.total_cmp(&right.time));
+    let csv = output
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"));
+    let mut text = String::new();
+    if csv {
+        text.push_str("time_seconds,name,color\n");
+    }
+    for marker in markers {
+        if csv {
+            let escaped = marker.name.replace('"', "\"\"");
+            text.push_str(&format!(
+                "{:.3},\"{}\",{}\n",
+                marker.time, escaped, marker.color
+            ));
+        } else {
+            let total = marker.time.max(0.0);
+            let hours = total as u64 / 3600;
+            let minutes = (total as u64 / 60) % 60;
+            let seconds = total % 60.0;
+            if hours > 0 {
+                text.push_str(&format!(
+                    "{hours:02}:{minutes:02}:{seconds:05.2} {}\n",
+                    marker.name
+                ));
+            } else {
+                text.push_str(&format!("{minutes:02}:{seconds:05.2} {}\n", marker.name));
+            }
+        }
+    }
+    if let Some(parent) = output.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(output, text)?;
+    Ok(())
 }
 
 fn write_snapshot(
