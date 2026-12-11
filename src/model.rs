@@ -83,6 +83,8 @@ pub struct Track {
     pub locked: bool,
     #[serde(default = "default_track_volume")]
     pub volume: f64,
+    #[serde(default)]
+    pub volume_keyframes: Vec<KeyframeTrack>,
     #[serde(default = "default_track_height")]
     pub height: f64,
     pub clips: Vec<Clip>,

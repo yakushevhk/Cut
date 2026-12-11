@@ -66,6 +66,10 @@ pub enum Command {
         track_id: String,
         volume: f64,
     },
+    SetTrackVolumeKeyframes {
+        track_id: String,
+        keyframes: Vec<crate::model::KeyframeTrack>,
+    },
     MoveTrack {
         track_id: String,
         new_index: usize,
@@ -411,6 +415,17 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 .find(|track| track.id == *track_id)
                 .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
             track.volume = volume;
+        }
+        Command::SetTrackVolumeKeyframes {
+            track_id,
+            keyframes,
+        } => {
+            let track = project
+                .tracks
+                .iter_mut()
+                .find(|track| track.id == *track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            track.volume_keyframes = keyframes;
         }
         Command::SetTrackSolo { track_id, solo } => {
             let track = project

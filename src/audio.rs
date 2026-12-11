@@ -1,4 +1,4 @@
-use crate::animation::{ffmpeg_keyframed_expression, master_volume_filter};
+use crate::animation::{clip_volume_expression, master_volume_filter};
 use crate::media::probe_media;
 use crate::model::{AssetType, Clip, EffectKind, Project, TrackKind};
 use std::collections::hash_map::DefaultHasher;
@@ -159,15 +159,8 @@ pub fn render_audio_mix(
                 }
                 filters.push(format!("atempo={}", format_number(remaining)));
             }
-            let has_volume_keyframes = clip
-                .keyframes
-                .iter()
-                .any(|track| track.property == "volume" && !track.points.is_empty());
-            if has_volume_keyframes {
-                let expression = ffmpeg_keyframed_expression(clip, "volume", clip.volume, 0.0, "t");
+            if let Some(expression) = clip_volume_expression(clip) {
                 filters.push(format!("volume='{}':eval=frame", expression));
-            } else if (clip.volume - 1.0).abs() > 0.000_001 {
-                filters.push(format!("volume={}", format_number(clip.volume)));
             }
             if clip.pan.abs() > 0.000_001 {
                 let left = 1.0 - clip.pan.max(0.0);
@@ -255,7 +248,14 @@ fn audible_clips(project: &Project) -> Vec<Clip> {
         }
         clips.extend(track.ordered_clips().into_iter().map(|clip| {
             let mut clip = clip.clone();
-            clip.volume *= track.volume * project.master_volume;
+            if let Some(automation) = track.volume_keyframes.iter().find(|keyframes| {
+                keyframes.property == "track.volume" && !keyframes.points.is_empty()
+            }) {
+                clip.keyframes.push(automation.clone());
+                clip.volume *= project.master_volume;
+            } else {
+                clip.volume *= track.volume * project.master_volume;
+            }
             clip
         }));
     }

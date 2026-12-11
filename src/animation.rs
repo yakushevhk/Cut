@@ -127,6 +127,30 @@ pub fn ffmpeg_keyframe_track_expression(
     )
 }
 
+pub fn clip_volume_expression(clip: &crate::model::Clip) -> Option<String> {
+    let clip_track = clip
+        .keyframes
+        .iter()
+        .find(|track| track.property == "volume" && !track.points.is_empty());
+    let automation_track = clip
+        .keyframes
+        .iter()
+        .find(|track| track.property == "track.volume" && !track.points.is_empty());
+    if clip_track.is_none() && automation_track.is_none() && (clip.volume - 1.0).abs() < 0.000_001 {
+        return None;
+    }
+    let mut expression = if let Some(track) = clip_track {
+        ffmpeg_keyframe_track_expression(track, clip.volume, 0.0, "t")
+    } else {
+        format_number(clip.volume)
+    };
+    if let Some(track) = automation_track {
+        let automation = ffmpeg_keyframe_track_expression(track, 1.0, clip.timeline_start, "t");
+        expression = format!("({expression})*({automation})");
+    }
+    Some(expression)
+}
+
 pub fn master_volume_filter(project: &crate::model::Project) -> Option<String> {
     let track = project
         .master_keyframes

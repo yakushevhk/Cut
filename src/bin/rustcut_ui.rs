@@ -539,6 +539,7 @@ impl RustcutApp {
                     solo: false,
                     locked: false,
                     volume: 1.0,
+                    volume_keyframes: Vec::new(),
                     height: 42.0,
                     clips: Vec::new(),
                 });
@@ -899,6 +900,7 @@ impl RustcutApp {
                     solo: false,
                     locked: false,
                     volume: 1.0,
+                    volume_keyframes: Vec::new(),
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1130,6 +1132,7 @@ impl RustcutApp {
                 solo: false,
                 locked: false,
                 volume: 1.0,
+                volume_keyframes: Vec::new(),
                 height: 42.0,
                 clips: Vec::new(),
             },
@@ -1213,6 +1216,7 @@ impl RustcutApp {
                     solo: false,
                     locked: false,
                     volume: 1.0,
+                    volume_keyframes: Vec::new(),
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1285,6 +1289,7 @@ impl RustcutApp {
                     solo: false,
                     locked: false,
                     volume: 1.0,
+                    volume_keyframes: Vec::new(),
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1388,6 +1393,7 @@ impl RustcutApp {
                     solo: false,
                     locked: false,
                     volume: 1.0,
+                    volume_keyframes: Vec::new(),
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1463,6 +1469,7 @@ impl RustcutApp {
                     solo: false,
                     locked: false,
                     volume: 1.0,
+                    volume_keyframes: Vec::new(),
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1533,6 +1540,7 @@ impl RustcutApp {
                     solo: false,
                     locked: false,
                     volume: 1.0,
+                    volume_keyframes: Vec::new(),
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -1712,6 +1720,7 @@ impl RustcutApp {
                     solo: false,
                     locked: false,
                     volume: 1.0,
+                    volume_keyframes: Vec::new(),
                     height: 42.0,
                     clips: Vec::new(),
                 },
@@ -3966,6 +3975,43 @@ impl eframe::App for RustcutApp {
                                                 self.execute(Command::SetTrackVolume {
                                                     track_id: track.id.clone(),
                                                     volume,
+                                                });
+                                            }
+                                            let mut automation = track.volume_keyframes.clone();
+                                            let original_automation = automation.clone();
+                                            ui.horizontal(|ui| {
+                                                if ui.small_button("key").clicked() {
+                                                    upsert_keyframe(
+                                                        &mut automation,
+                                                        "track.volume",
+                                                        self.playhead,
+                                                        volume,
+                                                    );
+                                                }
+                                                if ui.small_button("clear").clicked() {
+                                                    automation.clear();
+                                                }
+                                            });
+                                            ui.push_id(&track.id, |ui| {
+                                                for track_keyframes in automation.iter_mut() {
+                                                    draw_keyframe_curve(
+                                                        ui,
+                                                        track_keyframes,
+                                                        project.duration().max(0.01),
+                                                    );
+                                                    track_keyframes.points.sort_by(
+                                                        |left, right| {
+                                                            left.time.total_cmp(&right.time)
+                                                        },
+                                                    );
+                                                }
+                                            });
+                                            automation
+                                                .retain(|keyframes| !keyframes.points.is_empty());
+                                            if automation != original_automation {
+                                                self.execute(Command::SetTrackVolumeKeyframes {
+                                                    track_id: track.id.clone(),
+                                                    keyframes: automation,
                                                 });
                                             }
                                         });

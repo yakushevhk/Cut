@@ -1,4 +1,6 @@
-use crate::animation::{animated_property, ffmpeg_keyframed_expression, master_volume_filter};
+use crate::animation::{
+    animated_property, clip_volume_expression, ffmpeg_keyframed_expression, master_volume_filter,
+};
 use crate::model::{
     BlendMode, Clip, EffectKind, MaskKind, Project, Transition, TransitionKind, ValidationError,
 };
@@ -1519,7 +1521,14 @@ fn collect_audio_clips(project: &Project) -> Vec<Clip> {
                 })
                 .map(|clip| {
                     let mut clip = clip.clone();
-                    clip.volume *= track.volume * project.master_volume;
+                    if let Some(automation) = track.volume_keyframes.iter().find(|keyframes| {
+                        keyframes.property == "track.volume" && !keyframes.points.is_empty()
+                    }) {
+                        clip.keyframes.push(automation.clone());
+                        clip.volume *= project.master_volume;
+                    } else {
+                        clip.volume *= track.volume * project.master_volume;
+                    }
                     clip
                 }),
         );
@@ -2648,15 +2657,8 @@ fn audio_filter_chain(clip: &Clip) -> String {
         }
         filters.push(format!("atempo={}", format_number(remaining)));
     }
-    let has_volume_keyframes = clip
-        .keyframes
-        .iter()
-        .any(|track| track.property == "volume" && !track.points.is_empty());
-    if has_volume_keyframes {
-        let expression = keyframed_time_expression(clip, "volume", clip.volume, 0.0);
+    if let Some(expression) = clip_volume_expression(clip) {
         filters.push(format!("volume='{}':eval=frame", expression));
-    } else if (clip.volume - 1.0).abs() > 0.000_001 {
-        filters.push(format!("volume={}", format_number(clip.volume)));
     }
     if clip.pan.abs() > 0.000_001 {
         let left = 1.0 - clip.pan.max(0.0);
