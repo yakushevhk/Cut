@@ -97,6 +97,9 @@ pub fn render_audio_mix(
             let input_index = index + 1;
             let label = format!("a{index}");
             let mut filters = vec!["aresample=48000".to_string()];
+            if clip.reverse {
+                filters.push("areverse".into());
+            }
             if (clip.speed - 1.0).abs() > 0.000_001 {
                 let mut remaining = clip.speed;
                 while remaining > 2.0 {

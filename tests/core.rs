@@ -18,6 +18,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
         duration,
         source_in: 0.0,
         speed: 1.0,
+        reverse: false,
         crop: Crop::default(),
         mask: None,
         transition_out: None,

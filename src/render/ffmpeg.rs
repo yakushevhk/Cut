@@ -362,13 +362,21 @@ fn padded_video_filter(
     missing_post_seconds: f64,
 ) -> String {
     let mut video_filter = video_filter_chain(project, clip, config);
+    if clip.reverse {
+        video_filter = format!("reverse,{video_filter}");
+    }
     let pre_frames = (missing_pre_seconds * clip.speed * project.frame_rate).round() as u32;
     let post_frames = (missing_post_seconds * clip.speed * project.frame_rate).round() as u32;
     if pre_frames > 0 || post_frames > 0 {
-        video_filter = format!(
-            "tpad=start={}:start_mode=clone:stop={}:stop_mode=clone,{}",
-            pre_frames, post_frames, video_filter
+        let padding = format!(
+            "tpad=start={}:start_mode=clone:stop={}:stop_mode=clone",
+            pre_frames, post_frames
         );
+        if clip.reverse {
+            video_filter = video_filter.replacen("reverse,", &format!("reverse,{padding},"), 1);
+        } else {
+            video_filter = format!("{padding},{video_filter}");
+        }
     }
     video_filter
 }
@@ -1388,15 +1396,13 @@ fn render_clip(
         ]);
     }
 
-    let mut video_filter = video_filter_chain(project, clip, config);
-    let pre_frames = (missing_pre_seconds * clip.speed * project.frame_rate).round() as u32;
-    let post_frames = (missing_post_seconds * clip.speed * project.frame_rate).round() as u32;
-    if pre_frames > 0 || post_frames > 0 {
-        video_filter = format!(
-            "tpad=start={}:start_mode=clone:stop={}:stop_mode=clone,{}",
-            pre_frames, post_frames, video_filter
-        );
-    }
+    let video_filter = padded_video_filter(
+        project,
+        clip,
+        config,
+        missing_pre_seconds,
+        missing_post_seconds,
+    );
     let mut audio_filter = audio_filter_chain(clip);
     if missing_pre_seconds > 0.000_001 {
         if !audio_filter.is_empty() {
@@ -1811,6 +1817,9 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
 fn audio_filter_chain(clip: &Clip) -> String {
     let mut filters = Vec::new();
     filters.push("aresample=48000".into());
+    if clip.reverse {
+        filters.push("areverse".into());
+    }
     if (clip.speed - 1.0).abs() > 0.000_001 {
         let mut remaining = clip.speed;
         while remaining > 2.0 {

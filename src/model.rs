@@ -231,6 +231,8 @@ pub struct Clip {
     pub source_in: Seconds,
     pub speed: f64,
     #[serde(default)]
+    pub reverse: bool,
+    #[serde(default)]
     pub crop: Crop,
     #[serde(default)]
     pub mask: Option<Mask>,

@@ -71,6 +71,14 @@ pub enum Command {
         clip_id: String,
         pan: f64,
     },
+    SetSpeed {
+        clip_id: String,
+        speed: f64,
+    },
+    SetReverse {
+        clip_id: String,
+        reverse: bool,
+    },
     SetTextContent {
         clip_id: String,
         text: String,
@@ -407,6 +415,12 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetPan { clip_id, pan } => {
             mutate_clip(project, &clip_id, |clip| clip.pan = pan)?;
+        }
+        Command::SetSpeed { clip_id, speed } => {
+            mutate_clip(project, &clip_id, |clip| clip.speed = speed)?;
+        }
+        Command::SetReverse { clip_id, reverse } => {
+            mutate_clip(project, &clip_id, |clip| clip.reverse = reverse)?;
         }
         Command::SetVolume { clip_id, volume } => {
             if !volume.is_finite() || !(0.0..=10.0).contains(&volume) {

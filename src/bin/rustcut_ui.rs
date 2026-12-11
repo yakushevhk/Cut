@@ -207,6 +207,7 @@ impl RustcutApp {
             duration,
             source_in: 0.0,
             speed: 1.0,
+            reverse: false,
             crop: Crop::default(),
             mask: None,
             transition_out: None,
@@ -312,6 +313,7 @@ impl RustcutApp {
             duration,
             source_in: 0.0,
             speed: 1.0,
+            reverse: false,
             crop: Crop::default(),
             mask: None,
             transition_out: None,
@@ -927,6 +929,23 @@ impl eframe::App for RustcutApp {
                                 self.execute(Command::SetOpacity {
                                     clip_id: selected.clone(),
                                     opacity,
+                                });
+                            }
+                            let mut speed = clip.speed;
+                            if ui
+                                .add(egui::Slider::new(&mut speed, 0.1..=4.0).text("speed"))
+                                .changed()
+                            {
+                                self.execute(Command::SetSpeed {
+                                    clip_id: selected.clone(),
+                                    speed,
+                                });
+                            }
+                            let mut reverse = clip.reverse;
+                            if ui.checkbox(&mut reverse, "reverse").changed() {
+                                self.execute(Command::SetReverse {
+                                    clip_id: selected.clone(),
+                                    reverse,
                                 });
                             }
                             let mut volume = clip.volume;
