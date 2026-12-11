@@ -4,15 +4,15 @@ Rustcut is a clean-room Rust implementation plan for a CapCut-class video editor
 
 ## Implemented now
 
-The current implementation is a working native editor foundation rather than only a plan:
+The implementation is a broad working native editor rather than only a plan:
 
-1. Project model: canvas, frame rate, video/audio/text/sticker/adjustment track types, nested compound clips, clips, crop, rectangle/ellipse masks, transforms, opacity/volume, blend modes, boundary transitions, keyframe tracks, and effect instances.
-2. Timeline operations: add/remove/move/trim/split/duplicate/ripple-delete/slip clips with overlap validation and transactional undo/redo.
-3. Native egui application: project open/save, media asset bin with probe metadata and preview proxies, timeline waveform visualization, horizontal/vertical clip dragging with snapping/trimming and a zoomable ruler, inspector editing, keyframe editing, track mute/lock/cross-type z-order, playback transport, asynchronous composited preview, a persistent composited FFmpeg decode stream for realtime multi-clip/multi-layer playback, and background export.
-4. Audio foundation: FFmpeg-generated cached project audio mix and rodio playback synchronized to the transport, with graceful video-only fallback when no output device exists.
-5. FFmpeg export backend with persistent segment-level cache/resume: trim clips, speed/reverse playback, canvas/fps/pixel-format normalization, crop, rectangle/ellipse masks, basic color effects, chroma key, handle-aware centered xfade transitions (42 FFmpeg xfade types), overlay compositing, normal/add/multiply/screen/overlay blend modes, keyframed overlay position/scale/rotation/opacity, timed text with shadows/backgrounds and keyframed position/scale/opacity, gap filling, and external audio mixing with stereo pan, audio fades, echo/compressor/EQ/loudness effects, and volume automation.
-6. Render architecture foundations: CPU reference compositor with blend-mode semantics, logical render-graph construction, dependency ordering, and dirty-cache invalidation primitives.
-7. CLI: validate, inspect, waveform, audio mix, import, edit, preview, export, and generate a self-contained demo export.
+1. Project model: canvas/frame-rate validation, video/audio/text/sticker/shape/adjustment tracks, recursive compound clips, markers, crop, multiple mask shapes, transforms/anchors/flips, opacity/volume/pan, blend modes, transitions, scalar keyframes with easing/Bezier/hold, effect instances, grouping, multicam groups, track/master automation, ducking, and fit modes.
+2. Timeline operations: transactional undo/redo for move/trim/split/split-all/duplicate/copy/paste/delete/ripple-delete/ripple-insert/overwrite/close-gap/roll/slide/slip/freeze-frame/scene-split/relink/detach-audio/group/multicam edits, multi-select group dragging, frame snapping, autosave recovery, portable bundles, and atomic project writes.
+3. Native egui application: media bin, filtering, metadata, thumbnails, proxies, waveform lanes, drag-and-drop import, interactive horizontal/vertical timeline editing, zoom/pan/ruler/markers, track controls, inspector, keyframe/effect/mask/transition editors, mixer, shortcut help, safe guides, histogram scopes, adaptive-quality composited preview, background cancellable export with progress, motion tracking, multicam cutting, loop playback, and JKL shuttle.
+4. Preview/audio: persistent composited FFmpeg raw-video streaming for primary sequences, gaps, transitions, overlays, text, effects, masks, blend modes and keyframes; cached project audio playback through rodio, including reverse shuttle direction. Audio mixing supports pan, fades, automation, sidechain ducking, noise gate/deesser/voice cleanup/noise reduction/pitch/reverb/EQ/compressor/loudness effects and overlay-video audio.
+5. FFmpeg export: persistent segment-level cache/resume, cancellation/progress, ranged export, speed/reverse/speed ramps, centered handle-aware xfade transitions, gap filling, canvas/fps/pixel-format normalization, crop/fit/transforms, masks, adjustment layers, LUT/curves/color correction/chroma-key/spill/denoise/custom filters, overlays, timed/animated text, external audio mixing, master automation post-processing, x264/x265/ProRes/VP9 presets, BT.709/BT.2020 metadata, chapters, audio-only output, frame sequences, and snapshots.
+6. Automation/analysis: two-pass vidstab stabilization and a normalized-template motion tracker that can stabilize primary footage or drive overlay/text transform keyframes from primary-video motion.
+7. Render architecture foundations: CPU reference compositor, logical render-graph construction, dependency ordering, cache invalidation, and persistent render-segment caching.
 
 ## CapCut-derived target architecture
 
@@ -106,6 +106,17 @@ rustcut-app (future)
 
 ## Current correctness boundary
 
-The FFmpeg backend is a correctness-oriented reference backend, not the final realtime compositor. It evaluates the first unmuted non-empty video track as the primary sequential storyboard and composites upper video/image/text layers in a second pass. Overlay transform and opacity keyframes are animated in export; text position keyframes are animated; primary-clip transform animation, text scale/opacity animation, independent z-ordering of the primary/base track itself, Bezier/vector masks, frame-accurate transition handles/overlap alignment, exact CapCut-style transition placement and custom curve parity remain incomplete. The CPU reference compositor already defines normal/add/multiply/screen/overlay semantics for the future incremental renderer.
+The FFmpeg backend is the production-capable reference backend: it composited-exports layered projects, handles transitions, speed ramps including reverse preprocessing, audio ducking/automation, overlays, text, masks, chroma key, color filters, HDR metadata, frame sequences, and ranged output. It is still CPU/filtergraph oriented rather than an incremental GPU compositor, so very long/multilayer projects have higher render cost than a commercial engine.
 
-Projects now use a persistent composited FFmpeg raw-video stream with bounded frame buffering and scrub/edit invalidation, covering multi-clip primary timelines, gaps, overlay layers, blend modes, masks, crop/effects, keyframed overlay transforms, and timed text. This is a major realtime foundation, but it is still decoder/filter-process streaming rather than the final incremental GPU render pipeline. Audio playback uses a cached FFmpeg mix through rodio and restarts from the transport position; it is not yet a sample-accurate incremental audio graph. Validation prevents structurally invalid projects, but codec/container support still depends on the host FFmpeg build.
+Realtime preview uses the same composited filtergraph architecture as export through a persistent raw-video stream. This gives good semantic parity, but scrubbing and playback performance depend on host CPU, codec, resolution, filter complexity, and adaptive preview scale.
+
+Known approximation areas:
+
+- vector mask points are static shape control points; individual point deformation is not yet keyframed
+- template motion tracking is local and grayscale, not a production planar/object tracker
+- audio playback/export are filtergraph based and not yet sample-accurate incremental graph evaluation
+- speed ramps use short constant-speed chunks, although chunk boundaries are chosen from exact piecewise source-time integration
+- HDR output preserves/signals metadata but is not a complete color-managed tone-mapping pipeline
+- hardware encoders, GPU compositing, collaborative/cloud services, AI recognition/generation, and exact proprietary CapCut effect parity remain future/open-ecosystem work
+
+Validation prevents structurally invalid projects, but codec/container/filter support depends on the host FFmpeg build. The CPU reference compositor remains the semantic oracle for blend/mask/compositing behavior as a future incremental renderer is introduced.

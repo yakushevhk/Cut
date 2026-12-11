@@ -13,40 +13,37 @@ sudo apt-get install -y ffmpeg pkg-config libasound2-dev
 
 ## Current state
 
-This is a working first vertical slice, not a finished CapCut replacement.
+Rustcut is now a broad working native video editor, though still not a one-for-one CapCut clone.
 
 Implemented:
 
-- versioned JSON project model
-- canvas/fps validation
-- video/audio/text/sticker/adjustment tracks with time-ranged adjustment-layer effect rendering
-- nested compound clips rendered recursively, plus clips with timeline/source timing, speed, transform, opacity, volume, effects, keyframes
-- overlap validation
-- transactional commands with undo/redo, including move/trim/split/delete/duplicate/ripple-delete/slip
-- scalar keyframe interpolation with linear/cubic easing/hold
-- CPU reference RGBA compositor primitive with center-relative transforms, source-over alpha blending, and normal/add/multiply/screen/overlay blend-mode semantics
-- render-graph node/dependency/cache-invalidation foundation plus deterministic logical project graph construction
-- ffprobe-backed media inspection plus user-triggered preview proxy generation, asynchronous waveform extraction/caching, media asset bin with metadata/reinsertion, and one-command media import
-- non-destructive JSON project editing through CLI operations for split/move/trim/opacity/volume/remove/ripple-delete/slip
-- configurable FFmpeg export backend with persistent segment-level render caching/resume (codec/preset/CRF/audio codec/bitrate/pixel format)
-  - trims and concatenates clips
-  - fills timeline gaps
-  - normalizes canvas, fps, pixel format, audio rate/channels
-  - applies clip speed/reverse playback, volume, rectangle/ellipse masks, brightness/contrast/saturation/blur/sharpen/grayscale/sepia/invert/hue/vignette/noise/pixelate/LUT/chroma-key/fades
-  - renders video/image overlays with crop/effects, normal/add/multiply/screen/overlay blend modes, plus keyframed position/scale/rotation/opacity
-  - renders timed text overlays with editable content/font size/color/border/shadow/background/line spacing and keyframed position/scale/opacity
-  - mixes additional audio clips with delay, stereo pan, audio fade-in/out plus echo/compressor/bass/treble/loudness effects, static/keyframed volume automation, and tempo normalization
-- CLI demo that generates source media and exports a real MP4
-- initial native egui timeline UI with project open/save/autosave recovery, interactive horizontal/vertical clip dragging with edge snapping plus zoomable ruler/selection, inspector sliders/effect/transform/crop/keyframe/transition controls/text styling, split/delete/duplicate/ripple-delete, undo/redo, play/pause transport and editor keyboard shortcuts, asynchronous composited video/text/overlay preview plus a persistent FFmpeg decode stream for realtime multi-clip/multi-layer playback, timeline waveform/video-thumbnail visualization plus snap-aware markers, cached mixed project-audio playback with volume automation/pan through rodio, and non-blocking background export trigger
+- versioned JSON projects with canvas/fps validation, markers, chapters, autosave recovery, portable media bundles, project snapshots, and atomic saves
+- video/audio/text/sticker/shape/adjustment tracks with track volume automation, solo/mute/lock, adjustable heights, colors, cross-type z-order, and recursive nested compound clips
+- transactional undo/redo editing: move, trim, split, split-all, duplicate, copy/paste, ripple delete, ripple insert, overwrite, close gap, roll/slide/slip edits, multi-select/group drag, vertical track moves, freeze frames, scene split, relink media, detach/normalize audio, and frame-accurate snapping/timecode
+- media bin with ffprobe metadata, thumbnails, waveform extraction/caching, filtering, drag-and-drop import, proxy generation, insert/ripple-insert/overwrite workflows, and loudness measurement
+- cubic Bezier/hold/eased scalar keyframes for transforms, opacity, volume, speed, masks, color and text properties
+- rectangle, ellipse, linear, mirror, rounded, star, and editable polygon masks with feather/invert/rotation and CPU-compositor reference semantics
+- 42 FFmpeg xfade transition types using centered handle-aware timing that preserves timeline cuts, including chained transitions and transition handles for speed-ramped clips
+- transforms with anchors, rotation, flips, crop, fit/fill/stretch, blend modes, opacity, adjustment layers, chroma key with spill suppression, LUTs, curves, color balance, temperature/tint, blur/sharpen/noise/pixelate/vignette/denoise, motion blur/interpolation, echo, and custom FFmpeg filter chains
+- two-pass vidstab stabilization and center/template motion tracking; tracking can stabilize the primary clip or attach overlay/text motion to primary-video movement, with a clickable tracking reference point
+- multicam angle grouping and live angle cutting with keyboard number keys
+- speed ramps with piecewise source-time integration, transition-handle support, and reverse speed-ramp preprocessing/export
+- composited realtime preview using persistent FFmpeg raw-video streaming, adaptive preview scale, safe guides, RGB histogram scopes, filmstrip thumbnails, waveform lanes, loop playback, JKL shuttle, reverse playback, and cached rodio audio synchronized to transport direction/speed
+- multitrack audio mixing with pan, fades, clip/track/master automation, sidechain ducking, noise gate, deesser, voice enhancement, noise reduction, pitch shift, reverb, bass/treble/compressor/loudness effects, overlay-video audio, reverse playback audio, and audio-only export
+- text titles, captions/SRT import/export, lower thirds, alignment, font selection, border/shadow/background/line spacing, and animated fade/slide/pop presets
+- social canvas presets, project settings, generated stickers/shapes, freeze-frame image assets, and marker export
+- FFmpeg export with persistent segment cache/resume, cancellation/progress, ranged export, x264/x265/ProRes/VP9 presets, PCM/AAC/Opus audio, BT.709/BT.2020 metadata, embedded marker chapters, audio-only WAV/MP3/M4A/AAC output, PNG frame sequences, and snapshot export
+- native egui UI with project open/save, keyboard shortcuts/help, media bin, interactive timeline, inspector, mixer, keyframe/effect/mask/transition controls, motion tracking, multicam controls, scopes, preview, and non-blocking export
 
-Not implemented yet:
+Remaining gaps versus a finished commercial editor:
 
-- independent z-ordering of the primary/base track itself (non-primary video/image/text layers are composited in project track order with transactional z+/z- controls)
-- arbitrary transform order and Bezier/vector masks; rectangle/ellipse masks are implemented in the model, CPU reference compositor, UI, and FFmpeg export.
-- complete animated keyframe rendering for every layer type (primary-clip and video/image overlay transform/opacity plus text position/scale/opacity are implemented; easing parity, vector curves, and per-property edge cases remain limited)
-- exact CapCut-style transition placement/custom curve parity (transitions now use centered handle-aware xfade semantics that preserve timeline duration, with freeze/silence padding when source handles are unavailable)
-- hardware encoding
-- compound-clip editing UI and full CapCut feature parity
+- no GPU-accelerated incremental compositor or hardware encoding abstraction yet; realtime playback and export are FFmpeg/CPU oriented
+- mask vector points are not independently keyframe-deformed, and some mask/pivot semantics are approximations
+- motion tracking is a local template tracker rather than a production point/planar/face/object tracker
+- audio is filtergraph/cached-mix based rather than a fully sample-accurate incremental audio engine
+- HDR support is metadata/preset oriented, not complete scene-referred color management or tone mapping
+- no cloud collaboration, template marketplace, AI generation, captions recognition, or account/entitlement system; these are deliberate clean-room non-goals unless implemented as open/user-configured services
+- exact CapCut UI, proprietary effect catalog, server interoperability, telemetry, ads, paywalls, and signing/provenance enforcement are not copied
 
 ## Build and test
 
@@ -84,7 +81,12 @@ cargo run -- waveform input.mp4 256
 cargo run -- edit project.json split clip-1 4.0 --out edited.json
 cargo run -- preview project.json 4.0 frame.ppm
 cargo run -- validate project.json
-cargo run -- export project.json output.mp4
+cargo run -- export project.json output.mp4 [START END]
+cargo run -- audio-export project.json output.wav
+cargo run -- frames-export project.json frames-dir [START END]
+cargo run -- snapshot project.json 4.0 frame.png
+cargo run -- bundle project.json project-bundle.tar.gz
+cargo run -- markers-export project.json markers.csv
 ```
 
 The generated `out/demo.project.json` is the current schema example.
