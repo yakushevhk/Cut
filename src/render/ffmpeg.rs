@@ -1740,10 +1740,13 @@ fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
 fn collect_audio_clips(project: &Project) -> Vec<(Clip, f64)> {
     let mut clips = Vec::new();
     let solo_active = project.tracks.iter().any(|track| track.solo);
+    let primary_track_id = project.primary_video_track().map(|track| track.id.clone());
     for track in &project.tracks {
+        let external_video_audio = track.kind == crate::model::TrackKind::Video
+            && primary_track_id.as_deref() != Some(track.id.as_str());
         if track.muted
             || (solo_active && !track.solo)
-            || track.kind != crate::model::TrackKind::Audio
+            || (track.kind != crate::model::TrackKind::Audio && !external_video_audio)
         {
             continue;
         }
