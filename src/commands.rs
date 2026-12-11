@@ -1,0 +1,284 @@
+use crate::model::{Clip, Project, ValidationError};
+use thiserror::Error;
+
+#[derive(Debug, Clone)]
+pub enum Command {
+    AddClip {
+        track_id: String,
+        clip: Clip,
+    },
+    RemoveClip {
+        clip_id: String,
+    },
+    MoveClip {
+        clip_id: String,
+        target_track_id: String,
+        new_start: f64,
+    },
+    TrimClip {
+        clip_id: String,
+        new_timeline_start: f64,
+        new_end: f64,
+    },
+    SplitClip {
+        clip_id: String,
+        at: f64,
+        left_id: String,
+        right_id: String,
+    },
+    SetOpacity {
+        clip_id: String,
+        opacity: f64,
+    },
+    SetVolume {
+        clip_id: String,
+        volume: f64,
+    },
+}
+
+#[derive(Debug, Error)]
+pub enum CommandError {
+    #[error("track not found: {0}")]
+    TrackNotFound(String),
+    #[error("clip not found: {0}")]
+    ClipNotFound(String),
+    #[error("track is locked: {0}")]
+    TrackLocked(String),
+    #[error("invalid command: {0}")]
+    Invalid(String),
+    #[error("project validation failed: {0}")]
+    Validation(#[from] ValidationError),
+}
+
+pub struct CommandEngine {
+    project: Project,
+    undo_stack: Vec<Project>,
+    redo_stack: Vec<Project>,
+    history_limit: usize,
+}
+
+impl CommandEngine {
+    pub fn new(project: Project) -> Self {
+        Self {
+            project,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            history_limit: 200,
+        }
+    }
+
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+
+    pub fn project_mut_for_batch(&mut self) -> &mut Project {
+        &mut self.project
+    }
+
+    pub fn execute(&mut self, command: Command) -> Result<(), CommandError> {
+        let before = self.project.clone();
+        let mut next = before.clone();
+        apply(&mut next, command)?;
+        next.validate()?;
+        self.project = next;
+        self.undo_stack.push(before);
+        if self.undo_stack.len() > self.history_limit {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+        Ok(())
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if let Some(previous) = self.undo_stack.pop() {
+            self.redo_stack
+                .push(std::mem::replace(&mut self.project, previous));
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn redo(&mut self) -> bool {
+        if let Some(next) = self.redo_stack.pop() {
+            self.undo_stack
+                .push(std::mem::replace(&mut self.project, next));
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
+    match command {
+        Command::AddClip { track_id, clip } => {
+            let track = project
+                .track_mut(&track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            ensure_unlocked(track.id.clone(), track.locked)?;
+            track.clips.push(clip);
+        }
+        Command::RemoveClip { clip_id } => {
+            let mut found = false;
+            for track in &mut project.tracks {
+                if track.clips.iter().any(|clip| clip.id == clip_id) {
+                    ensure_unlocked(track.id.clone(), track.locked)?;
+                    track.clips.retain(|clip| clip.id != clip_id);
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Err(CommandError::ClipNotFound(clip_id));
+            }
+        }
+        Command::MoveClip {
+            clip_id,
+            target_track_id,
+            new_start,
+        } => {
+            if !new_start.is_finite() || new_start < 0.0 {
+                return Err(CommandError::Invalid(
+                    "move target must be finite and non-negative".into(),
+                ));
+            }
+            if project.track(&target_track_id).is_none() {
+                return Err(CommandError::TrackNotFound(target_track_id));
+            }
+            let (_source_track_id, mut clip) = take_clip(project, &clip_id)?;
+            let target = project.track_mut(&target_track_id).expect("checked above");
+            ensure_unlocked(target.id.clone(), target.locked)?;
+            clip.timeline_start = new_start;
+            target.clips.push(clip);
+        }
+        Command::TrimClip {
+            clip_id,
+            new_timeline_start,
+            new_end,
+        } => {
+            if !new_timeline_start.is_finite()
+                || !new_end.is_finite()
+                || new_timeline_start < 0.0
+                || new_end <= new_timeline_start
+            {
+                return Err(CommandError::Invalid(
+                    "trim range must be finite and positive".into(),
+                ));
+            }
+            let track = project
+                .tracks
+                .iter_mut()
+                .find(|track| track.clips.iter().any(|clip| clip.id == clip_id))
+                .ok_or_else(|| CommandError::ClipNotFound(clip_id.clone()))?;
+            ensure_unlocked(track.id.clone(), track.locked)?;
+            let clip = track.clip_mut(&clip_id).expect("checked above");
+            let old_start = clip.timeline_start;
+            if new_timeline_start > old_start {
+                clip.source_in += (new_timeline_start - old_start) * clip.speed;
+            } else if new_timeline_start < old_start {
+                clip.source_in =
+                    (clip.source_in - (old_start - new_timeline_start) * clip.speed).max(0.0);
+            }
+            clip.timeline_start = new_timeline_start;
+            clip.duration = new_end - new_timeline_start;
+        }
+        Command::SplitClip {
+            clip_id,
+            at,
+            left_id,
+            right_id,
+        } => {
+            let ids_invalid = left_id == right_id
+                || project.find_clip(&left_id).is_some()
+                || project.find_clip(&right_id).is_some();
+            let track = project
+                .tracks
+                .iter_mut()
+                .find(|track| track.clips.iter().any(|clip| clip.id == clip_id))
+                .ok_or_else(|| CommandError::ClipNotFound(clip_id.clone()))?;
+            ensure_unlocked(track.id.clone(), track.locked)?;
+            let index = track
+                .clips
+                .iter()
+                .position(|clip| clip.id == clip_id)
+                .expect("checked above");
+            let original = track.clips.remove(index);
+            if at <= original.timeline_start || at >= original.end() {
+                track.clips.insert(index, original);
+                return Err(CommandError::Invalid(
+                    "split point must be inside the clip".into(),
+                ));
+            }
+            if ids_invalid {
+                track.clips.insert(index, original);
+                return Err(CommandError::Invalid(
+                    "split ids must be distinct and unused".into(),
+                ));
+            }
+            let left_duration = at - original.timeline_start;
+            let mut left = original.clone();
+            left.id = left_id;
+            left.duration = left_duration;
+            left.name = format!("{} A", original.name);
+            let mut right = original;
+            right.id = right_id;
+            right.timeline_start = at;
+            right.duration -= left_duration;
+            right.source_in += left_duration * right.speed;
+            right.name = format!("{} B", right.name);
+            track.clips.push(left);
+            track.clips.push(right);
+        }
+        Command::SetOpacity { clip_id, opacity } => {
+            if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
+                return Err(CommandError::Invalid(
+                    "opacity must be between 0 and 1".into(),
+                ));
+            }
+            mutate_clip(project, &clip_id, |clip| clip.opacity = opacity)?;
+        }
+        Command::SetVolume { clip_id, volume } => {
+            if !volume.is_finite() || !(0.0..=10.0).contains(&volume) {
+                return Err(CommandError::Invalid(
+                    "volume must be between 0 and 10".into(),
+                ));
+            }
+            mutate_clip(project, &clip_id, |clip| clip.volume = volume)?;
+        }
+    }
+    Ok(())
+}
+
+fn take_clip(project: &mut Project, clip_id: &str) -> Result<(String, Clip), CommandError> {
+    for track in &mut project.tracks {
+        if let Some(index) = track.clips.iter().position(|clip| clip.id == clip_id) {
+            ensure_unlocked(track.id.clone(), track.locked)?;
+            return Ok((track.id.clone(), track.clips.remove(index)));
+        }
+    }
+    Err(CommandError::ClipNotFound(clip_id.into()))
+}
+
+fn mutate_clip(
+    project: &mut Project,
+    clip_id: &str,
+    mutate: impl FnOnce(&mut Clip),
+) -> Result<(), CommandError> {
+    for track in &mut project.tracks {
+        if let Some(clip) = track.clips.iter_mut().find(|clip| clip.id == clip_id) {
+            ensure_unlocked(track.id.clone(), track.locked)?;
+            mutate(clip);
+            return Ok(());
+        }
+    }
+    Err(CommandError::ClipNotFound(clip_id.into()))
+}
+
+fn ensure_unlocked(track_id: String, locked: bool) -> Result<(), CommandError> {
+    if locked {
+        Err(CommandError::TrackLocked(track_id))
+    } else {
+        Ok(())
+    }
+}

@@ -1,0 +1,370 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashSet;
+use std::fmt;
+use std::fs;
+use std::path::Path;
+
+pub type Seconds = f64;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ValidationError {
+    InvalidCanvas,
+    InvalidFrameRate,
+    EmptyTimeline,
+    DuplicateId(String),
+    InvalidClip {
+        id: String,
+        reason: &'static str,
+    },
+    OverlappingClips {
+        track: String,
+        first: String,
+        second: String,
+    },
+}
+
+impl fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidCanvas => write!(f, "canvas dimensions must be positive even integers"),
+            Self::InvalidFrameRate => write!(f, "frame rate must be finite and positive"),
+            Self::EmptyTimeline => write!(f, "project contains no clips"),
+            Self::DuplicateId(id) => write!(f, "duplicate object id: {id}"),
+            Self::InvalidClip { id, reason } => write!(f, "invalid clip {id}: {reason}"),
+            Self::OverlappingClips {
+                track,
+                first,
+                second,
+            } => {
+                write!(f, "clips {first} and {second} overlap on track {track}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ValidationError {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Project {
+    pub schema_version: u32,
+    pub id: String,
+    pub name: String,
+    pub canvas: Canvas,
+    pub frame_rate: f64,
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Canvas {
+    pub width: u32,
+    pub height: u32,
+    pub background: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Track {
+    pub id: String,
+    pub name: String,
+    pub kind: TrackKind,
+    pub muted: bool,
+    pub locked: bool,
+    pub clips: Vec<Clip>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Text,
+    Sticker,
+    Adjustment,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Clip {
+    pub id: String,
+    pub name: String,
+    pub asset: AssetRef,
+    pub timeline_start: Seconds,
+    pub duration: Seconds,
+    pub source_in: Seconds,
+    pub speed: f64,
+    pub transform: Transform,
+    pub opacity: f64,
+    pub volume: f64,
+    pub effects: Vec<Effect>,
+    pub keyframes: Vec<KeyframeTrack>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AssetRef {
+    pub path: String,
+    #[serde(rename = "type")]
+    pub media_type: AssetType,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetType {
+    Video,
+    Audio,
+    Image,
+    Text,
+    Generated,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Transform {
+    pub x: f64,
+    pub y: f64,
+    pub scale_x: f64,
+    pub scale_y: f64,
+    pub rotation_degrees: f64,
+    pub anchor_x: f64,
+    pub anchor_y: f64,
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation_degrees: 0.0,
+            anchor_x: 0.5,
+            anchor_y: 0.5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Effect {
+    pub id: String,
+    pub kind: EffectKind,
+    pub enabled: bool,
+    pub params: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectKind {
+    Brightness,
+    Contrast,
+    Saturation,
+    Blur,
+    Sharpen,
+    FadeIn,
+    FadeOut,
+    ChromaKey,
+    Lut,
+    Custom(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KeyframeTrack {
+    pub property: String,
+    pub points: Vec<Keyframe>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Keyframe {
+    pub time: Seconds,
+    pub value: f64,
+    pub easing: Easing,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Easing {
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    Hold,
+}
+
+impl Clip {
+    pub fn end(&self) -> Seconds {
+        self.timeline_start + self.duration
+    }
+
+    pub fn source_duration(&self) -> Seconds {
+        self.duration * self.speed
+    }
+
+    pub fn source_out(&self) -> Seconds {
+        self.source_in + self.source_duration()
+    }
+}
+
+impl Track {
+    pub fn ordered_clips(&self) -> Vec<&Clip> {
+        let mut clips: Vec<_> = self.clips.iter().collect();
+        clips.sort_by(|a, b| {
+            a.timeline_start
+                .partial_cmp(&b.timeline_start)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        clips
+    }
+
+    pub fn clip_mut(&mut self, clip_id: &str) -> Option<&mut Clip> {
+        self.clips.iter_mut().find(|clip| clip.id == clip_id)
+    }
+}
+
+impl Project {
+    pub fn new(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        width: u32,
+        height: u32,
+        frame_rate: f64,
+    ) -> Self {
+        Self {
+            schema_version: 1,
+            id: id.into(),
+            name: name.into(),
+            canvas: Canvas {
+                width,
+                height,
+                background: "black".into(),
+            },
+            frame_rate,
+            tracks: Vec::new(),
+        }
+    }
+
+    pub fn track(&self, track_id: &str) -> Option<&Track> {
+        self.tracks.iter().find(|track| track.id == track_id)
+    }
+
+    pub fn track_mut(&mut self, track_id: &str) -> Option<&mut Track> {
+        self.tracks.iter_mut().find(|track| track.id == track_id)
+    }
+
+    pub fn find_clip(&self, clip_id: &str) -> Option<(&Track, &Clip)> {
+        self.tracks.iter().find_map(|track| {
+            track
+                .clips
+                .iter()
+                .find(|clip| clip.id == clip_id)
+                .map(|clip| (track, clip))
+        })
+    }
+
+    pub fn duration(&self) -> Seconds {
+        self.tracks
+            .iter()
+            .flat_map(|track| track.clips.iter())
+            .map(Clip::end)
+            .fold(0.0, Seconds::max)
+    }
+
+    pub fn primary_video_track(&self) -> Option<&Track> {
+        self.tracks
+            .iter()
+            .find(|track| track.kind == TrackKind::Video && !track.muted && !track.clips.is_empty())
+    }
+
+    pub fn validate(&self) -> Result<(), ValidationError> {
+        if self.canvas.width == 0
+            || self.canvas.height == 0
+            || !self.canvas.width.is_multiple_of(2)
+            || !self.canvas.height.is_multiple_of(2)
+        {
+            return Err(ValidationError::InvalidCanvas);
+        }
+        if !self.frame_rate.is_finite() || self.frame_rate <= 0.0 {
+            return Err(ValidationError::InvalidFrameRate);
+        }
+        if self.tracks.iter().all(|track| track.clips.is_empty()) {
+            return Err(ValidationError::EmptyTimeline);
+        }
+
+        let mut ids = HashSet::new();
+        if !ids.insert(self.id.clone()) {
+            return Err(ValidationError::DuplicateId(self.id.clone()));
+        }
+        for track in &self.tracks {
+            if !ids.insert(track.id.clone()) {
+                return Err(ValidationError::DuplicateId(track.id.clone()));
+            }
+            for clip in &track.clips {
+                if !ids.insert(clip.id.clone()) {
+                    return Err(ValidationError::DuplicateId(clip.id.clone()));
+                }
+                validate_clip(clip)?;
+            }
+            let ordered = track.ordered_clips();
+            for pair in ordered.windows(2) {
+                let first = pair[0];
+                let second = pair[1];
+                if first.end() > second.timeline_start + 1e-9 {
+                    return Err(ValidationError::OverlappingClips {
+                        track: track.id.clone(),
+                        first: first.id.clone(),
+                        second: second.id.clone(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn save_json(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
+        let data = serde_json::to_vec_pretty(self)
+            .expect("project serialization is infallible for this model");
+        fs::write(path, data)
+    }
+
+    pub fn load_json(path: impl AsRef<Path>) -> Result<Self, Box<dyn std::error::Error>> {
+        let data = fs::read(path)?;
+        Ok(serde_json::from_slice(&data)?)
+    }
+}
+
+fn validate_clip(clip: &Clip) -> Result<(), ValidationError> {
+    let invalid = |reason| ValidationError::InvalidClip {
+        id: clip.id.clone(),
+        reason,
+    };
+    if !clip.timeline_start.is_finite() || clip.timeline_start < 0.0 {
+        return Err(invalid("timeline_start must be finite and non-negative"));
+    }
+    if !clip.duration.is_finite() || clip.duration <= 0.0 {
+        return Err(invalid("duration must be finite and positive"));
+    }
+    if !clip.source_in.is_finite() || clip.source_in < 0.0 {
+        return Err(invalid("source_in must be finite and non-negative"));
+    }
+    if !clip.speed.is_finite() || clip.speed <= 0.0 {
+        return Err(invalid("speed must be finite and positive"));
+    }
+    if !clip.opacity.is_finite() || !(0.0..=1.0).contains(&clip.opacity) {
+        return Err(invalid("opacity must be between 0 and 1"));
+    }
+    if !clip.volume.is_finite() || !(0.0..=10.0).contains(&clip.volume) {
+        return Err(invalid("volume must be between 0 and 10"));
+    }
+    let transform_numbers = [
+        clip.transform.x,
+        clip.transform.y,
+        clip.transform.scale_x,
+        clip.transform.scale_y,
+        clip.transform.rotation_degrees,
+        clip.transform.anchor_x,
+        clip.transform.anchor_y,
+    ];
+    if transform_numbers.iter().any(|value| !value.is_finite()) {
+        return Err(invalid("transform values must be finite"));
+    }
+    if clip.asset.path.trim().is_empty() {
+        return Err(invalid("asset path must not be empty"));
+    }
+    Ok(())
+}

@@ -1,0 +1,128 @@
+use rustcut::model::{AssetRef, AssetType, Clip, Project, Track, TrackKind, Transform};
+use rustcut::{Command, CommandEngine};
+
+fn clip(id: &str, start: f64, duration: f64) -> Clip {
+    Clip {
+        id: id.into(),
+        name: id.into(),
+        asset: AssetRef {
+            path: "input.mp4".into(),
+            media_type: AssetType::Video,
+        },
+        timeline_start: start,
+        duration,
+        source_in: 0.0,
+        speed: 1.0,
+        transform: Transform::default(),
+        opacity: 1.0,
+        volume: 1.0,
+        effects: vec![],
+        keyframes: vec![],
+    }
+}
+
+fn project() -> Project {
+    let mut project = Project::new("project", "test", 1280, 720, 30.0);
+    project.tracks.push(Track {
+        id: "video".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        locked: false,
+        clips: vec![clip("a", 0.0, 2.0), clip("b", 3.0, 2.0)],
+    });
+    project.validate().unwrap();
+    project
+}
+
+#[test]
+fn validates_ordered_non_overlapping_timeline() {
+    let project = project();
+    project.validate().unwrap();
+    assert_eq!(project.duration(), 5.0);
+}
+
+#[test]
+fn rejects_overlap() {
+    let mut project = project();
+    project.tracks[0].clips[1].timeline_start = 1.5;
+    assert!(project.validate().is_err());
+}
+
+#[test]
+fn json_roundtrip_preserves_project() {
+    let project = project();
+    let encoded = serde_json::to_string(&project).unwrap();
+    let decoded: Project = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, project);
+}
+
+#[test]
+fn split_trim_undo_redo_are_transactional() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::SplitClip {
+            clip_id: "a".into(),
+            at: 1.0,
+            left_id: "a-left".into(),
+            right_id: "a-right".into(),
+        })
+        .unwrap();
+    assert_eq!(engine.project().tracks[0].clips.len(), 3);
+
+    engine
+        .execute(Command::TrimClip {
+            clip_id: "a-right".into(),
+            new_timeline_start: 1.25,
+            new_end: 2.0,
+        })
+        .unwrap();
+    let (_, trimmed) = engine.project().find_clip("a-right").unwrap();
+    assert_eq!(trimmed.timeline_start, 1.25);
+    assert_eq!(trimmed.duration, 0.75);
+    assert_eq!(trimmed.source_in, 1.25);
+
+    assert!(engine.undo());
+    let (_, restored) = engine.project().find_clip("a-right").unwrap();
+    assert_eq!(restored.timeline_start, 1.0);
+    assert!(engine.redo());
+    let (_, redone) = engine.project().find_clip("a-right").unwrap();
+    assert_eq!(redone.timeline_start, 1.25);
+}
+
+#[test]
+fn invalid_command_does_not_modify_project() {
+    let mut engine = CommandEngine::new(project());
+    let before = engine.project().clone();
+    assert!(
+        engine
+            .execute(Command::MoveClip {
+                clip_id: "b".into(),
+                target_track_id: "video".into(),
+                new_start: 1.0,
+            })
+            .is_err()
+    );
+    assert_eq!(engine.project(), &before);
+    assert!(!engine.undo());
+}
+
+#[test]
+fn opacity_and_volume_commands_validate_ranges() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::SetOpacity {
+            clip_id: "a".into(),
+            opacity: 0.4,
+        })
+        .unwrap();
+    assert_eq!(engine.project().find_clip("a").unwrap().1.opacity, 0.4);
+    assert!(
+        engine
+            .execute(Command::SetVolume {
+                clip_id: "a".into(),
+                volume: 11.0,
+            })
+            .is_err()
+    );
+}

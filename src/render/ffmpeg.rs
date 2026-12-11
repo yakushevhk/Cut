@@ -1,0 +1,512 @@
+use crate::model::{Clip, EffectKind, Project, ValidationError};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum ExportError {
+    #[error("project validation failed: {0}")]
+    Validation(#[from] ValidationError),
+    #[error("no primary unmuted video track")]
+    NoVideoTrack,
+    #[error("ffmpeg executable not found or failed to start: {0}")]
+    Spawn(std::io::Error),
+    #[error("ffmpeg failed for {context}: {stderr}")]
+    Ffmpeg { context: String, stderr: String },
+    #[error("ffprobe failed for {path}: {stderr}")]
+    Ffprobe { path: String, stderr: String },
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+#[derive(Debug, Clone)]
+pub struct ExportReport {
+    pub output: PathBuf,
+    pub rendered_clips: usize,
+    pub gap_segments: usize,
+    pub duration_seconds: f64,
+}
+
+pub fn export_project(
+    project: &Project,
+    output: impl AsRef<Path>,
+) -> Result<ExportReport, ExportError> {
+    project.validate()?;
+    let output = output.as_ref().to_path_buf();
+    let track = project
+        .primary_video_track()
+        .ok_or(ExportError::NoVideoTrack)?;
+    let mut clips: Vec<Clip> = track.ordered_clips().into_iter().cloned().collect();
+    clips.sort_by(|a, b| a.timeline_start.partial_cmp(&b.timeline_start).unwrap());
+
+    let work = output
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!(".rustcut-work-{}", std::process::id()));
+    if work.exists() {
+        fs::remove_dir_all(&work)?;
+    }
+    fs::create_dir_all(&work)?;
+    let work = fs::canonicalize(&work)?;
+
+    let result = export_inner(project, &clips, &work, &output);
+    let _ = fs::remove_dir_all(&work);
+    result
+}
+
+fn export_inner(
+    project: &Project,
+    clips: &[Clip],
+    work: &Path,
+    output: &Path,
+) -> Result<ExportReport, ExportError> {
+    let mut segment_paths = Vec::new();
+    let mut rendered_clips = 0usize;
+    let mut gap_segments = 0usize;
+    let mut cursor = 0.0;
+
+    for clip in clips {
+        if clip.timeline_start > cursor + 0.000_001 {
+            let gap_duration = clip.timeline_start - cursor;
+            let gap_path = work.join(format!("gap-{gap_segments:04}.ts"));
+            render_gap(project, gap_duration, &gap_path)?;
+            segment_paths.push(gap_path);
+            gap_segments += 1;
+        }
+        let segment_path = work.join(format!("clip-{rendered_clips:04}.ts"));
+        render_clip(project, clip, &segment_path)?;
+        segment_paths.push(segment_path);
+        rendered_clips += 1;
+        cursor = cursor.max(clip.end());
+    }
+
+    let concat_path = work.join("concat.txt");
+    let concat = segment_paths
+        .iter()
+        .map(|path| format!("file '{}'", escape_concat_path(path)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(&concat_path, concat)?;
+
+    if let Some(parent) = output.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let overlay_clips = collect_overlay_clips(project);
+    let base_output = if overlay_clips.is_empty() {
+        output.to_path_buf()
+    } else {
+        work.join("base-composite-input.mp4")
+    };
+    run_ffmpeg(
+        &[
+            "-hide_banner".into(),
+            "-y".into(),
+            "-f".into(),
+            "concat".into(),
+            "-safe".into(),
+            "0".into(),
+            "-i".into(),
+            concat_path.to_string_lossy().into_owned(),
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            "veryfast".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-movflags".into(),
+            "+faststart".into(),
+            base_output.to_string_lossy().into_owned(),
+        ],
+        "primary timeline concatenation",
+    )?;
+    if !overlay_clips.is_empty() {
+        apply_overlay_tracks(project, &base_output, output, &overlay_clips)?;
+    }
+
+    Ok(ExportReport {
+        output: output.to_path_buf(),
+        rendered_clips,
+        gap_segments,
+        duration_seconds: cursor,
+    })
+}
+
+fn collect_overlay_clips(project: &Project) -> Vec<Clip> {
+    let primary_id = project.primary_video_track().map(|track| track.id.as_str());
+    let mut clips = Vec::new();
+    for track in &project.tracks {
+        if track.muted || Some(track.id.as_str()) == primary_id {
+            continue;
+        }
+        if !matches!(
+            track.kind,
+            crate::model::TrackKind::Video | crate::model::TrackKind::Sticker
+        ) {
+            continue;
+        }
+        clips.extend(track.ordered_clips().into_iter().cloned());
+    }
+    clips.sort_by(|a, b| {
+        a.timeline_start
+            .partial_cmp(&b.timeline_start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    clips
+}
+
+fn apply_overlay_tracks(
+    project: &Project,
+    base_input: &Path,
+    output: &Path,
+    clips: &[Clip],
+) -> Result<(), ExportError> {
+    let mut args = vec![
+        "-hide_banner".into(),
+        "-y".into(),
+        "-i".into(),
+        base_input.to_string_lossy().into_owned(),
+    ];
+    for clip in clips {
+        match clip.asset.media_type {
+            crate::model::AssetType::Image => {
+                args.extend([
+                    "-loop".into(),
+                    "1".into(),
+                    "-t".into(),
+                    format_time(clip.duration),
+                    "-i".into(),
+                    clip.asset.path.clone(),
+                ]);
+            }
+            _ => {
+                args.extend([
+                    "-ss".into(),
+                    format_time(clip.source_in),
+                    "-t".into(),
+                    format_time(clip.source_duration()),
+                    "-i".into(),
+                    clip.asset.path.clone(),
+                ]);
+            }
+        }
+    }
+
+    let mut parts = Vec::new();
+    let mut current = "0:v".to_string();
+    for (index, clip) in clips.iter().enumerate() {
+        let input_index = index + 1;
+        let overlay_label = format!("ov{index}");
+        let output_label = format!("vout{index}");
+        let scale_x = clip.transform.scale_x.max(0.001);
+        let scale_y = clip.transform.scale_y.max(0.001);
+        let opacity = clip.opacity.clamp(0.0, 1.0);
+        let start = clip.timeline_start;
+        let end = clip.end();
+        parts.push(format!(
+            "[{input_index}:v]scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS+{}/TB,format=rgba,colorchannelmixer=aa={}[{}]",
+            format_number(scale_x),
+            format_number(scale_y),
+            format_number(project.frame_rate),
+            format_number(start),
+            format_number(opacity),
+            overlay_label
+        ));
+        parts.push(format!(
+            "[{}][{}]overlay=x=(W-w)/2+{}:y=(H-h)/2+{}:enable='between(t,{},{})'[{}]",
+            current,
+            overlay_label,
+            format_number(clip.transform.x),
+            format_number(clip.transform.y),
+            format_number(start),
+            format_number(end),
+            output_label
+        ));
+        current = output_label;
+    }
+    let filter_complex = format!("{};[{}]format=yuv420p[vfinal]", parts.join(";"), current);
+    args.extend([
+        "-filter_complex".into(),
+        filter_complex,
+        "-map".into(),
+        "[vfinal]".into(),
+        "-map".into(),
+        "0:a?".into(),
+        "-c:v".into(),
+        "libx264".into(),
+        "-preset".into(),
+        "veryfast".into(),
+        "-c:a".into(),
+        "copy".into(),
+        "-movflags".into(),
+        "+faststart".into(),
+        output.to_string_lossy().into_owned(),
+    ]);
+    run_ffmpeg(&args, "overlay compositing")
+}
+
+fn render_clip(project: &Project, clip: &Clip, output: &Path) -> Result<(), ExportError> {
+    let source_duration = clip.source_duration();
+    let mut args = vec![
+        "-hide_banner".into(),
+        "-y".into(),
+        "-ss".into(),
+        format_time(clip.source_in),
+        "-t".into(),
+        format_time(source_duration),
+        "-i".into(),
+        clip.asset.path.clone(),
+    ];
+    let has_audio = probe_has_audio(&clip.asset.path)?;
+    if !has_audio {
+        args.extend([
+            "-f".into(),
+            "lavfi".into(),
+            "-t".into(),
+            format_time(source_duration),
+            "-i".into(),
+            "anullsrc=channel_layout=stereo:sample_rate=48000".into(),
+        ]);
+    }
+
+    let video_filter = video_filter_chain(project, clip);
+    let audio_filter = audio_filter_chain(clip);
+    args.extend(["-vf".into(), video_filter]);
+    if has_audio {
+        args.extend(["-af".into(), audio_filter]);
+    }
+    args.extend([
+        "-map".into(),
+        "0:v:0".into(),
+        "-map".into(),
+        if has_audio {
+            "0:a:0".into()
+        } else {
+            "1:a:0".into()
+        },
+        "-c:v".into(),
+        "libx264".into(),
+        "-preset".into(),
+        "veryfast".into(),
+        "-pix_fmt".into(),
+        "yuv420p".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-ar".into(),
+        "48000".into(),
+        "-ac".into(),
+        "2".into(),
+        "-shortest".into(),
+        "-f".into(),
+        "mpegts".into(),
+        output.to_string_lossy().into_owned(),
+    ]);
+    run_ffmpeg(&args, &format!("clip {}", clip.id))
+}
+
+fn render_gap(project: &Project, duration: f64, output: &Path) -> Result<(), ExportError> {
+    let video = format!(
+        "color=c={}:s={}x{}:r={}:d={}",
+        project.canvas.background,
+        project.canvas.width,
+        project.canvas.height,
+        format_number(project.frame_rate),
+        format_number(duration)
+    );
+    let audio = format!(
+        "anullsrc=channel_layout=stereo:sample_rate=48000:d={}",
+        format_number(duration)
+    );
+    run_ffmpeg(
+        &[
+            "-hide_banner".into(),
+            "-y".into(),
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            video,
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            audio,
+            "-map".into(),
+            "0:v:0".into(),
+            "-map".into(),
+            "1:a:0".into(),
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            "veryfast".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-ar".into(),
+            "48000".into(),
+            "-ac".into(),
+            "2".into(),
+            "-shortest".into(),
+            "-f".into(),
+            "mpegts".into(),
+            output.to_string_lossy().into_owned(),
+        ],
+        "timeline gap",
+    )
+}
+
+fn video_filter_chain(project: &Project, clip: &Clip) -> String {
+    let mut filters = vec![
+        format!(
+            "scale={}x{}:force_original_aspect_ratio=decrease",
+            project.canvas.width, project.canvas.height
+        ),
+        format!(
+            "pad={}:{}:(ow-iw)/2:(oh-ih)/2:color={}",
+            project.canvas.width, project.canvas.height, project.canvas.background
+        ),
+        format!("fps={}", format_number(project.frame_rate)),
+    ];
+    if (clip.speed - 1.0).abs() > 0.000_001 {
+        filters.push(format!("setpts=PTS/{}", format_number(clip.speed)));
+    }
+    for effect in clip.effects.iter().filter(|effect| effect.enabled) {
+        match effect.kind {
+            EffectKind::Brightness => {
+                let amount = number_param(&effect.params, "amount", 0.0).clamp(-1.0, 1.0);
+                filters.push(format!("eq=brightness={}", format_number(amount)));
+            }
+            EffectKind::Contrast => {
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
+                filters.push(format!("eq=contrast={}", format_number(amount)));
+            }
+            EffectKind::Saturation => {
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 4.0);
+                filters.push(format!("eq=saturation={}", format_number(amount)));
+            }
+            EffectKind::Blur => {
+                let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
+                filters.push(format!("gblur=sigma={}", format_number(sigma)));
+            }
+            EffectKind::Sharpen => {
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 3.0);
+                filters.push(format!("unsharp=5:5:{}:5:5:0", format_number(amount)));
+            }
+            EffectKind::FadeIn => {
+                let duration =
+                    number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
+                filters.push(format!("fade=t=in:st=0:d={}", format_number(duration)));
+            }
+            EffectKind::FadeOut => {
+                let duration =
+                    number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
+                let start = (clip.duration - duration).max(0.0);
+                filters.push(format!(
+                    "fade=t=out:st={}:d={}",
+                    format_number(start),
+                    format_number(duration)
+                ));
+            }
+            _ => {}
+        }
+    }
+    filters.push("format=yuv420p".into());
+    filters.join(",")
+}
+
+fn audio_filter_chain(clip: &Clip) -> String {
+    let mut filters = Vec::new();
+    if (clip.volume - 1.0).abs() > 0.000_001 {
+        filters.push(format!("volume={}", format_number(clip.volume)));
+    }
+    if (clip.speed - 1.0).abs() > 0.000_001 {
+        let mut remaining = clip.speed;
+        while remaining > 2.0 {
+            filters.push("atempo=2.0".into());
+            remaining /= 2.0;
+        }
+        while remaining < 0.5 {
+            filters.push("atempo=0.5".into());
+            remaining /= 0.5;
+        }
+        filters.push(format!("atempo={}", format_number(remaining)));
+    }
+    filters.push("aresample=48000".into());
+    filters.join(",")
+}
+
+fn probe_has_audio(path: &str) -> Result<bool, ExportError> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "csv=p=0",
+            path,
+        ])
+        .output()
+        .map_err(ExportError::Spawn)?;
+    if !output.status.success() {
+        return Err(ExportError::Ffprobe {
+            path: path.into(),
+            stderr: String::from_utf8_lossy(&output.stderr).trim().into(),
+        });
+    }
+    Ok(!output.stdout.is_empty())
+}
+
+fn run_ffmpeg(args: &[String], context: &str) -> Result<(), ExportError> {
+    let output = Command::new("ffmpeg")
+        .args(args)
+        .output()
+        .map_err(ExportError::Spawn)?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(ExportError::Ffmpeg {
+            context: context.into(),
+            stderr: tail(&String::from_utf8_lossy(&output.stderr), 4000),
+        })
+    }
+}
+
+fn number_param(params: &serde_json::Value, key: &str, default: f64) -> f64 {
+    params
+        .get(key)
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(default)
+}
+
+fn format_number(value: f64) -> String {
+    let mut s = format!("{value:.6}");
+    while s.contains('.') && s.ends_with('0') {
+        s.pop();
+    }
+    if s.ends_with('.') {
+        s.pop();
+    }
+    if s == "-0" { "0".into() } else { s }
+}
+
+fn format_time(value: f64) -> String {
+    format!("{value:.6}")
+}
+
+fn escape_concat_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'")
+}
+
+fn tail(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        text.to_string()
+    } else {
+        text[text.len() - max_bytes..].to_string()
+    }
+}

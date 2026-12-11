@@ -1,0 +1,74 @@
+# rustcut
+
+Clean-room Rust video-editor engine inspired by the architecture reverse-engineered from CapCut. It does not contain or copy ByteDance proprietary code, assets, telemetry, ads, account enforcement, signing keys, or server logic.
+
+## Current state
+
+This is a working first vertical slice, not a finished CapCut replacement.
+
+Implemented:
+
+- versioned JSON project model
+- canvas/fps validation
+- video/audio/text/sticker/adjustment track types in the model
+- clips with timeline/source timing, speed, transform, opacity, volume, effects, keyframes
+- overlap validation
+- transactional commands with undo/redo
+- scalar keyframe interpolation with linear/cubic easing/hold
+- FFmpeg export backend
+  - trims and concatenates clips
+  - fills timeline gaps
+  - normalizes canvas, fps, pixel format, audio rate/channels
+  - applies clip speed, volume, brightness/contrast/saturation/blur/sharpen/fades
+  - renders simple video/image overlays with position/scale/opacity
+- CLI demo that generates source media and exports a real MP4
+
+Not implemented yet:
+
+- full z-order compositor for arbitrary overlapping layers
+- rotation/crop/masks/blend modes
+- animated keyframe rendering
+- transitions
+- text rendering
+- multi-track audio mixing beyond embedded video audio normalization
+- timeline UI/preview
+- hardware encoding
+- crash-recoverable chunked export
+- full CapCut feature parity
+
+## Build and test
+
+```bash
+cargo test
+cargo clippy --all-targets -- -D warnings
+```
+
+## Run the demo
+
+```bash
+cargo run -- demo out/demo.mp4
+```
+
+Expected result:
+
+- `out/demo-src.mp4` generated test source
+- `out/demo.project.json` serialized project
+- `out/demo.mp4` H.264/AAC export, 1280x720 at 30 fps
+
+## Use a project file
+
+```bash
+cargo run -- validate project.json
+cargo run -- export project.json output.mp4
+```
+
+The generated `out/demo.project.json` is the current schema example.
+
+## Architecture documents
+
+- `docs/architecture.md` — implementation architecture and phase plan
+- `docs/capcut-editor-map.md` — reverse-engineered CapCut object/transaction/export model mapped into Rustcut implementation tickets
+
+## Clean-room boundary
+
+Reverse-engineering is used only to understand architecture and feature decomposition. Rustcut must remain an original implementation. Do not copy proprietary assets, binaries, source, API credentials, telemetry behavior, ads, paywall enforcement, or server interoperability logic into this project.

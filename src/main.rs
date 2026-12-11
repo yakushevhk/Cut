@@ -1,0 +1,242 @@
+use rustcut::model::{
+    AssetRef, AssetType, Clip, Effect, EffectKind, KeyframeTrack, Project, Track, TrackKind,
+    Transform,
+};
+use rustcut::render::export_project;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("error: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("validate") => {
+            let path = args.next().ok_or("usage: rustcut validate PROJECT.json")?;
+            let project = Project::load_json(path)?;
+            project.validate()?;
+            println!(
+                "valid project: {} clips, {:.3}s",
+                clip_count(&project),
+                project.duration()
+            );
+        }
+        Some("export") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut export PROJECT.json OUTPUT.mp4")?;
+            let output = args
+                .next()
+                .ok_or("usage: rustcut export PROJECT.json OUTPUT.mp4")?;
+            let project = Project::load_json(project_path)?;
+            let report = export_project(&project, &output)?;
+            println!(
+                "exported {} ({} clips, {} gaps, {:.3}s)",
+                report.output.display(),
+                report.rendered_clips,
+                report.gap_segments,
+                report.duration_seconds
+            );
+        }
+        Some("demo") => {
+            let output = args
+                .next()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("demo-export.mp4"));
+            let project_path = output.with_extension("project.json");
+            let (project, source) = demo_project(&output);
+            ensure_demo_source(&source)?;
+            project.save_json(&project_path)?;
+            let report = export_project(&project, &output)?;
+            println!("project: {}", project_path.display());
+            println!(
+                "exported {} ({} clips, {} gaps, {:.3}s)",
+                report.output.display(),
+                report.rendered_clips,
+                report.gap_segments,
+                report.duration_seconds
+            );
+        }
+        _ => {
+            eprintln!(
+                "rustcut — clean-room Rust video editor vertical slice\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut export PROJECT.json OUTPUT.mp4\n  rustcut demo [OUTPUT.mp4]"
+            );
+            std::process::exit(2);
+        }
+    }
+    Ok(())
+}
+
+fn clip_count(project: &Project) -> usize {
+    project.tracks.iter().map(|track| track.clips.len()).sum()
+}
+
+fn demo_project(output: &Path) -> (Project, PathBuf) {
+    let source = output
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("demo-src.mp4");
+    let mut project = Project::new("demo-project", "Rustcut demo", 1280, 720, 30.0);
+    let mut track = Track {
+        id: "video-main".into(),
+        name: "Main video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        locked: false,
+        clips: Vec::new(),
+    };
+    track.clips.push(make_clip(
+        "clip-a",
+        "Opening",
+        &source,
+        0.0,
+        2.0,
+        0.0,
+        1.0,
+        vec![Effect {
+            id: "fx-fade-in".into(),
+            kind: EffectKind::FadeIn,
+            enabled: true,
+            params: json!({"duration": 0.4}),
+        }],
+    ));
+    track.clips.push(make_clip(
+        "clip-b",
+        "Color pass",
+        &source,
+        3.0,
+        2.0,
+        3.0,
+        1.0,
+        vec![
+            Effect {
+                id: "fx-contrast".into(),
+                kind: EffectKind::Contrast,
+                enabled: true,
+                params: json!({"amount": 1.18}),
+            },
+            Effect {
+                id: "fx-saturation".into(),
+                kind: EffectKind::Saturation,
+                enabled: true,
+                params: json!({"amount": 1.35}),
+            },
+        ],
+    ));
+    track.clips.push(make_clip(
+        "clip-c",
+        "Fast close",
+        &source,
+        5.0,
+        1.5,
+        5.5,
+        1.3,
+        vec![Effect {
+            id: "fx-fade-out".into(),
+            kind: EffectKind::FadeOut,
+            enabled: true,
+            params: json!({"duration": 0.35}),
+        }],
+    ));
+    project.tracks.push(track);
+
+    let mut overlay_clip = make_clip(
+        "overlay-pip",
+        "Picture in picture",
+        &source,
+        3.2,
+        1.8,
+        1.0,
+        1.0,
+        Vec::new(),
+    );
+    overlay_clip.transform.x = 390.0;
+    overlay_clip.transform.y = -210.0;
+    overlay_clip.transform.scale_x = 0.28;
+    overlay_clip.transform.scale_y = 0.28;
+    overlay_clip.opacity = 0.92;
+    project.tracks.push(Track {
+        id: "video-overlay".into(),
+        name: "Overlay video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        locked: false,
+        clips: vec![overlay_clip],
+    });
+    (project, source)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_clip(
+    id: &str,
+    name: &str,
+    source: &Path,
+    timeline_start: f64,
+    duration: f64,
+    source_in: f64,
+    speed: f64,
+    effects: Vec<Effect>,
+) -> Clip {
+    Clip {
+        id: id.into(),
+        name: name.into(),
+        asset: AssetRef {
+            path: source.to_string_lossy().into_owned(),
+            media_type: AssetType::Video,
+        },
+        timeline_start,
+        duration,
+        source_in,
+        speed,
+        transform: Transform::default(),
+        opacity: 1.0,
+        volume: 0.85,
+        effects,
+        keyframes: Vec::<KeyframeTrack>::new(),
+    }
+}
+
+fn ensure_demo_source(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    if path.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let status = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=1280x720:rate=30:duration=8",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=8",
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
+        .arg(path)
+        .status()?;
+    if !status.success() {
+        return Err("failed to generate demo source with ffmpeg".into());
+    }
+    Ok(())
+}
