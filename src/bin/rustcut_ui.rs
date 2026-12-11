@@ -2711,8 +2711,8 @@ fn draw_timeline(
     painter.rect_filled(rect, 4.0, Color32::from_rgb(18, 20, 25));
     let mut commands = Vec::new();
     let duration = project.duration().max(1.0);
-    let content_left = rect.left() + 110.0;
-    let content_width = (rect.width() - 120.0).max(1.0);
+    let content_left = rect.left() + 200.0;
+    let content_width = (rect.width() - 210.0).max(1.0);
     *timeline_zoom = timeline_zoom.clamp(1.0, 24.0);
     let visible_duration = (duration / *timeline_zoom).max(0.05);
     let max_view_start = (duration - visible_duration).max(0.0);
@@ -2872,6 +2872,10 @@ fn draw_timeline(
             Pos2::new(rect.left() + 132.0, top + 24.0),
             Vec2::new(24.0, 14.0),
         );
+        let remove_track_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 160.0, top + 24.0),
+            Vec2::new(24.0, 14.0),
+        );
         let z_down_response = ui.interact(
             z_down_rect,
             ui.id().with(("track-z-down", &track.id)),
@@ -2880,6 +2884,11 @@ fn draw_timeline(
         let z_up_response = ui.interact(
             z_up_rect,
             ui.id().with(("track-z-up", &track.id)),
+            egui::Sense::click(),
+        );
+        let remove_track_response = ui.interact(
+            remove_track_rect,
+            ui.id().with(("track-remove", &track.id)),
             egui::Sense::click(),
         );
         painter.rect_filled(
@@ -2913,6 +2922,14 @@ fn draw_timeline(
             z_up_rect.center(),
             egui::Align2::CENTER_CENTER,
             "z+",
+            egui::FontId::proportional(10.0),
+            Color32::WHITE,
+        );
+        painter.rect_filled(remove_track_rect, 2.0, Color32::from_rgb(110, 50, 50));
+        painter.text(
+            remove_track_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "x",
             egui::FontId::proportional(10.0),
             Color32::WHITE,
         );
@@ -2952,6 +2969,11 @@ fn draw_timeline(
             commands.push(Command::MoveTrack {
                 track_id: track.id.clone(),
                 new_index: track_index + 1,
+            });
+        }
+        if remove_track_response.clicked() {
+            commands.push(Command::RemoveTrack {
+                track_id: track.id.clone(),
             });
         }
         for clip in &track.clips {

@@ -48,6 +48,9 @@ pub enum Command {
         track_id: String,
         new_index: usize,
     },
+    RemoveTrack {
+        track_id: String,
+    },
     AddClip {
         track_id: String,
         clip: Clip,
@@ -286,6 +289,15 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 .find(|track| track.id == *track_id)
                 .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
             track.muted = muted;
+        }
+        Command::RemoveTrack { track_id } => {
+            let index = project
+                .tracks
+                .iter()
+                .position(|track| track.id == track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            ensure_unlocked(track_id.clone(), project.tracks[index].locked)?;
+            project.tracks.remove(index);
         }
         Command::MoveTrack {
             track_id,
