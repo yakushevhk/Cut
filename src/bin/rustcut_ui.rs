@@ -59,6 +59,7 @@ struct RustcutApp {
     selected_clip: Option<String>,
     selected_clips: Vec<String>,
     clipboard: Vec<(Clip, String)>,
+    effects_clipboard: Vec<Effect>,
     paste_insert_mode: bool,
     auto_proxy: bool,
     status: String,
@@ -118,6 +119,7 @@ impl Default for RustcutApp {
             selected_clip: None,
             selected_clips: Vec::new(),
             clipboard: Vec::new(),
+            effects_clipboard: Vec::new(),
             paste_insert_mode: false,
             auto_proxy: true,
             status: "open a project file or start with out/demo.project.json".into(),
@@ -2574,6 +2576,18 @@ impl eframe::App for RustcutApp {
                             ui.separator();
                             ui.horizontal(|ui| {
                                 ui.label("effects");
+                                if ui.small_button("copy").clicked() {
+                                    self.effects_clipboard = clip.effects.clone();
+                                    self.status = format!("copied {} effects", clip.effects.len());
+                                }
+                                if ui.small_button("paste").clicked()
+                                    && !self.effects_clipboard.is_empty()
+                                {
+                                    self.execute(Command::SetEffects {
+                                        clip_id: selected.clone(),
+                                        effects: self.effects_clipboard.clone(),
+                                    });
+                                }
                                 if ui.small_button("save preset").clicked() {
                                     if let Some(path) = rfd::FileDialog::new()
                                         .add_filter("effect preset", &["json"])
