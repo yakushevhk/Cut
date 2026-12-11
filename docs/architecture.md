@@ -64,7 +64,7 @@ rustcut-app (future)
 - Correct z-order compositing semantics and simultaneous overlapping source evaluation.
 - Transform rotation/anchor/crop/rounded masks.
 - Alpha blend modes, opacity keyframes, easing curves.
-- Text/sticker/shape layers.
+- Full text/sticker/shape styling and vector rasterization.
 - CPU reference renderer and wgpu renderer.
 - Effect graph with pass dependencies and intermediate frame caching.
 
@@ -105,4 +105,4 @@ rustcut-app (future)
 
 ## Current correctness boundary
 
-The FFmpeg backend is not yet a full compositor. It evaluates the first unmuted video track as a sequential storyboard, fills gaps, and applies simple overlay clips in a second pass. It does not yet preserve exact z-order interactions between every overlapping primary/upper-layer source, animate keyframes, rotate overlays, render transitions/text/masks, or perform multi-track audio mixing. The validation layer prevents structurally invalid projects but cannot guarantee every codec/container combination supported by a host FFmpeg build.
+The FFmpeg backend is not yet a full compositor. It evaluates the first unmuted video track as a sequential storyboard, fills gaps, and applies simple overlay clips in a second pass. It does not yet preserve exact z-order interactions between every overlapping primary/upper-layer source, animate keyframes, rotate overlays, render transitions/masks, or perform multi-track audio mixing. Basic timed text is rendered through FFmpeg drawtext with limited styling. The validation layer prevents structurally invalid projects but cannot guarantee every codec/container combination supported by a host FFmpeg build.

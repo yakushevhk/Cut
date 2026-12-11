@@ -169,6 +169,29 @@ fn demo_project(output: &Path) -> (Project, PathBuf) {
         locked: false,
         clips: vec![overlay_clip],
     });
+
+    let mut title = make_clip(
+        "text-title",
+        "Title",
+        &source,
+        3.1,
+        2.3,
+        0.0,
+        1.0,
+        Vec::new(),
+    );
+    title.asset.media_type = AssetType::Text;
+    title.asset.path = "RUSTCUT EXPORT".into();
+    title.transform.y = 250.0;
+    title.transform.scale_x = 0.9;
+    project.tracks.push(Track {
+        id: "text-main".into(),
+        name: "Text".into(),
+        kind: TrackKind::Text,
+        muted: false,
+        locked: false,
+        clips: vec![title],
+    });
     (project, source)
 }
 

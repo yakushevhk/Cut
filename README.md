@@ -21,6 +21,7 @@ Implemented:
   - normalizes canvas, fps, pixel format, audio rate/channels
   - applies clip speed, volume, brightness/contrast/saturation/blur/sharpen/fades
   - renders simple video/image overlays with position/scale/opacity
+  - renders basic timed text overlays
 - CLI demo that generates source media and exports a real MP4
 
 Not implemented yet:
@@ -29,7 +30,6 @@ Not implemented yet:
 - rotation/crop/masks/blend modes
 - animated keyframe rendering
 - transitions
-- text rendering
 - multi-track audio mixing beyond embedded video audio normalization
 - timeline UI/preview
 - hardware encoding

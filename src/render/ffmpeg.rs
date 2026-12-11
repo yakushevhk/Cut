@@ -93,10 +93,12 @@ fn export_inner(
         fs::create_dir_all(parent)?;
     }
     let overlay_clips = collect_overlay_clips(project);
-    let base_output = if overlay_clips.is_empty() {
-        output.to_path_buf()
-    } else {
+    let text_clips = collect_text_clips(project);
+    let needs_composite_pass = !overlay_clips.is_empty() || !text_clips.is_empty();
+    let base_output = if needs_composite_pass {
         work.join("base-composite-input.mp4")
+    } else {
+        output.to_path_buf()
     };
     run_ffmpeg(
         &[
@@ -122,8 +124,8 @@ fn export_inner(
         ],
         "primary timeline concatenation",
     )?;
-    if !overlay_clips.is_empty() {
-        apply_overlay_tracks(project, &base_output, output, &overlay_clips)?;
+    if needs_composite_pass {
+        apply_composite_pass(project, &base_output, output, &overlay_clips, &text_clips)?;
     }
 
     Ok(ExportReport {
@@ -157,11 +159,34 @@ fn collect_overlay_clips(project: &Project) -> Vec<Clip> {
     clips
 }
 
-fn apply_overlay_tracks(
+fn collect_text_clips(project: &Project) -> Vec<Clip> {
+    let mut clips = Vec::new();
+    for track in &project.tracks {
+        if track.muted || track.kind != crate::model::TrackKind::Text {
+            continue;
+        }
+        clips.extend(
+            track
+                .ordered_clips()
+                .into_iter()
+                .filter(|clip| clip.asset.media_type == crate::model::AssetType::Text)
+                .cloned(),
+        );
+    }
+    clips.sort_by(|a, b| {
+        a.timeline_start
+            .partial_cmp(&b.timeline_start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    clips
+}
+
+fn apply_composite_pass(
     project: &Project,
     base_input: &Path,
     output: &Path,
     clips: &[Clip],
+    text_clips: &[Clip],
 ) -> Result<(), ExportError> {
     let mut args = vec![
         "-hide_banner".into(),
@@ -226,7 +251,28 @@ fn apply_overlay_tracks(
         ));
         current = output_label;
     }
-    let filter_complex = format!("{};[{}]format=yuv420p[vfinal]", parts.join(";"), current);
+    for clip in text_clips {
+        let output_label = format!("vtext{}", current);
+        let font_size = (52.0 * clip.transform.scale_x.max(0.1)).clamp(8.0, 400.0);
+        let escaped = escape_drawtext(&clip.asset.path);
+        parts.push(format!(
+            "[{}]drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:text='{}':fontsize={}:fontcolor=white:borderw=2:bordercolor=black@0.75:x=(w-text_w)/2+{}:y=(h-text_h)/2+{}:enable='between(t,{},{})'[{}]",
+            current,
+            escaped,
+            format_number(font_size),
+            format_number(clip.transform.x),
+            format_number(clip.transform.y),
+            format_number(clip.timeline_start),
+            format_number(clip.end()),
+            output_label
+        ));
+        current = output_label;
+    }
+    let filter_complex = if parts.is_empty() {
+        "[0:v]format=yuv420p[vfinal]".to_string()
+    } else {
+        format!("{};[{}]format=yuv420p[vfinal]", parts.join(";"), current)
+    };
     args.extend([
         "-filter_complex".into(),
         filter_complex,
@@ -244,7 +290,7 @@ fn apply_overlay_tracks(
         "+faststart".into(),
         output.to_string_lossy().into_owned(),
     ]);
-    run_ffmpeg(&args, "overlay compositing")
+    run_ffmpeg(&args, "video/text compositing")
 }
 
 fn render_clip(project: &Project, clip: &Clip, output: &Path) -> Result<(), ExportError> {
@@ -434,6 +480,24 @@ fn audio_filter_chain(clip: &Clip) -> String {
     }
     filters.push("aresample=48000".into());
     filters.join(",")
+}
+
+fn escape_drawtext(text: &str) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            ':' => out.push_str("\\:"),
+            ',' => out.push_str("\\,"),
+            '%' => out.push_str("\\%"),
+            '[' => out.push_str("\\["),
+            ']' => out.push_str("\\]"),
+            '\n' => out.push_str("\\n"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 fn probe_has_audio(path: &str) -> Result<bool, ExportError> {
