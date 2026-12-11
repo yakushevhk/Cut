@@ -2030,6 +2030,21 @@ impl eframe::App for RustcutApp {
             }) {
                 self.delete_selected();
             }
+            if ctx.input(|input| input.key_pressed(egui::Key::A) && input.modifiers.ctrl) {
+                if let Some(project) = self.project() {
+                    self.selected_clips = project
+                        .tracks
+                        .iter()
+                        .flat_map(|track| track.clips.iter().map(|clip| clip.id.clone()))
+                        .collect();
+                    self.selected_clip = self.selected_clips.first().cloned();
+                    self.status = format!("selected {} clips", self.selected_clips.len());
+                }
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+                self.selected_clip = None;
+                self.selected_clips.clear();
+            }
             if ctx.input(|input| input.key_pressed(egui::Key::M) && !input.modifiers.ctrl) {
                 if let Some(project) = self.project() {
                     self.execute(Command::AddMarker {
@@ -3839,6 +3854,7 @@ impl eframe::App for RustcutApp {
                     ui.label("Delete/Backspace — delete selection");
                     ui.label("Left/Right — frame step; Shift for ten frames");
                     ui.label("Ctrl+S — save; Ctrl+E — export");
+                    ui.label("Ctrl+A — select all clips; Esc — deselect");
                     ui.label("Ctrl+click clips — multi-select; drag selected clip — group move");
                     ui.label("? — toggle this help");
                 });
