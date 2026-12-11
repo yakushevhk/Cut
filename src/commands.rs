@@ -1,9 +1,16 @@
-use crate::model::{Clip, Project, TextStyle, ValidationError};
+use crate::model::{Clip, Project, TextStyle, Track, ValidationError};
 use thiserror::Error;
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum Command {
+    Batch {
+        commands: Vec<Command>,
+    },
+    AddTrack {
+        track: Track,
+        index: Option<usize>,
+    },
     AddClip {
         track_id: String,
         clip: Clip,
@@ -128,6 +135,17 @@ impl CommandEngine {
 
 fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
     match command {
+        Command::Batch { commands } => {
+            for command in commands {
+                apply(project, command.clone())?;
+            }
+        }
+        Command::AddTrack { track, index } => {
+            let position = index
+                .unwrap_or(project.tracks.len())
+                .min(project.tracks.len());
+            project.tracks.insert(position, track.clone());
+        }
         Command::AddClip { track_id, clip } => {
             let track = project
                 .track_mut(&track_id)

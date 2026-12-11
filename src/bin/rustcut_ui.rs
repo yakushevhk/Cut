@@ -2,7 +2,8 @@
 
 use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, Stroke, Vec2};
 use rustcut::commands::{Command, CommandEngine};
-use rustcut::model::{AssetType, Clip, Project};
+use rustcut::media::probe_media;
+use rustcut::model::{AssetRef, AssetType, Clip, Project, Track, TrackKind, Transform};
 use rustcut::render::{ExportReport, export_project};
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
@@ -39,6 +40,7 @@ struct RustcutApp {
     preview_texture: Option<egui::TextureHandle>,
     export_path: String,
     export_task: Option<Receiver<Result<ExportReport, String>>>,
+    import_path: String,
 }
 
 impl Default for RustcutApp {
@@ -53,6 +55,7 @@ impl Default for RustcutApp {
             preview_texture: None,
             export_path: "out/export.mp4".into(),
             export_task: None,
+            import_path: String::new(),
         }
     }
 }
@@ -79,6 +82,163 @@ impl RustcutApp {
                 Err(error) => self.status = format!("edit rejected: {error}"),
             }
         }
+    }
+
+    fn add_text_clip(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let mut commands = Vec::new();
+        let (track_id, existing_track) = if let Some(track) = project
+            .tracks
+            .iter()
+            .find(|track| track.kind == TrackKind::Text && !track.locked)
+        {
+            (track.id.clone(), Some(track.clone()))
+        } else {
+            let track_id = format!("text-track-{}", project.tracks.len() + 1);
+            commands.push(Command::AddTrack {
+                track: Track {
+                    id: track_id.clone(),
+                    name: "Text".into(),
+                    kind: TrackKind::Text,
+                    muted: false,
+                    locked: false,
+                    clips: Vec::new(),
+                },
+                index: None,
+            });
+            (track_id, None)
+        };
+        let duration = 2.0;
+        let start = existing_track
+            .as_ref()
+            .map(|track| find_free_start(track, self.playhead, duration))
+            .unwrap_or(self.playhead);
+        let id = unique_id("text");
+        let transform = Transform {
+            y: 120.0,
+            ..Transform::default()
+        };
+        let clip = Clip {
+            id: id.clone(),
+            name: "New text".into(),
+            asset: AssetRef {
+                path: String::new(),
+                media_type: AssetType::Text,
+            },
+            text_content: Some("New text".into()),
+            text_style: Some(Default::default()),
+            timeline_start: start,
+            duration,
+            source_in: 0.0,
+            speed: 1.0,
+            transform,
+            opacity: 1.0,
+            volume: 1.0,
+            effects: Vec::new(),
+            keyframes: Vec::new(),
+        };
+        commands.push(Command::AddClip { track_id, clip });
+        self.execute(Command::Batch { commands });
+        self.selected_clip = Some(id);
+    }
+
+    fn import_media_clip(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let path = self.import_path.trim().to_owned();
+        if path.is_empty() {
+            self.status = "enter a media path to import".into();
+            return;
+        }
+        let info = match probe_media(&path) {
+            Ok(info) => info,
+            Err(error) => {
+                self.status = format!("media probe failed: {error}");
+                return;
+            }
+        };
+        let media_type = if info.has_video() {
+            AssetType::Video
+        } else if info.has_audio() {
+            AssetType::Audio
+        } else {
+            self.status = "media has neither video nor audio".into();
+            return;
+        };
+        let duration = info.duration.max(0.1);
+        let desired_kind = if media_type == AssetType::Audio {
+            TrackKind::Audio
+        } else {
+            TrackKind::Video
+        };
+        let existing = project.tracks.iter().find(|track| {
+            track.kind == desired_kind
+                && !track.locked
+                && (desired_kind == TrackKind::Audio
+                    || !project
+                        .tracks
+                        .iter()
+                        .any(|track| track.kind == TrackKind::Video))
+        });
+        let mut commands = Vec::new();
+        let (track_id, existing_track) = if let Some(track) = existing {
+            (track.id.clone(), Some(track.clone()))
+        } else {
+            let track_id = format!(
+                "{}-track-{}",
+                desired_kind_label(desired_kind),
+                project.tracks.len() + 1
+            );
+            commands.push(Command::AddTrack {
+                track: Track {
+                    id: track_id.clone(),
+                    name: if desired_kind == TrackKind::Audio {
+                        "Imported audio".into()
+                    } else {
+                        "Imported video".into()
+                    },
+                    kind: desired_kind,
+                    muted: false,
+                    locked: false,
+                    clips: Vec::new(),
+                },
+                index: None,
+            });
+            (track_id, None)
+        };
+        let start = existing_track
+            .as_ref()
+            .map(|track| find_free_start(track, self.playhead, duration))
+            .unwrap_or(self.playhead);
+        let id = unique_id("media");
+        let clip = Clip {
+            id: id.clone(),
+            name: PathBuf::from(&path)
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("imported media")
+                .into(),
+            asset: AssetRef { path, media_type },
+            text_content: None,
+            text_style: None,
+            timeline_start: start,
+            duration,
+            source_in: 0.0,
+            speed: 1.0,
+            transform: Transform::default(),
+            opacity: 1.0,
+            volume: 1.0,
+            effects: Vec::new(),
+            keyframes: Vec::new(),
+        };
+        commands.push(Command::AddClip { track_id, clip });
+        self.execute(Command::Batch { commands });
+        self.selected_clip = Some(id);
     }
 
     fn project(&self) -> Option<&Project> {
@@ -129,7 +289,7 @@ impl eframe::App for RustcutApp {
                 ui.heading("Rustcut");
                 ui.separator();
                 ui.label("project");
-                ui.text_edit_singleline(&mut self.project_path);
+                ui.add(egui::TextEdit::singleline(&mut self.project_path).desired_width(150.0));
                 if ui.button("Open").clicked() {
                     let path = PathBuf::from(self.project_path.clone());
                     self.open_project(path);
@@ -158,7 +318,7 @@ impl eframe::App for RustcutApp {
                 }
                 ui.separator();
                 ui.label("export");
-                ui.text_edit_singleline(&mut self.export_path);
+                ui.add(egui::TextEdit::singleline(&mut self.export_path).desired_width(110.0));
                 let export_button = ui.add_enabled(
                     self.export_task.is_none(),
                     egui::Button::new(if self.export_task.is_some() {
@@ -179,6 +339,17 @@ impl eframe::App for RustcutApp {
                         self.export_task = Some(receiver);
                         self.status = "exporting in background...".into();
                     }
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.button("Add text").clicked() {
+                    self.add_text_clip();
+                }
+                ui.separator();
+                ui.label("media path");
+                ui.add(egui::TextEdit::singleline(&mut self.import_path).desired_width(220.0));
+                if ui.button("Import media").clicked() {
+                    self.import_media_clip();
                 }
             });
         });
@@ -351,6 +522,40 @@ impl eframe::App for RustcutApp {
             }
         });
     }
+}
+
+fn find_free_start(track: &Track, desired: f64, duration: f64) -> f64 {
+    let mut start = desired.max(0.0);
+    loop {
+        let end = start + duration;
+        if let Some(conflict) = track
+            .clips
+            .iter()
+            .find(|clip| start < clip.end() && end > clip.timeline_start)
+        {
+            start = conflict.end();
+        } else {
+            return start;
+        }
+    }
+}
+
+fn desired_kind_label(kind: TrackKind) -> &'static str {
+    match kind {
+        TrackKind::Audio => "audio",
+        TrackKind::Video => "video",
+        TrackKind::Text => "text",
+        TrackKind::Sticker => "sticker",
+        TrackKind::Adjustment => "adjustment",
+    }
+}
+
+fn unique_id(prefix: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("{prefix}-{nanos}")
 }
 
 fn draw_timeline(

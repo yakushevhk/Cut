@@ -156,3 +156,24 @@ fn slip_changes_source_without_moving_timeline() {
     assert_eq!(b.timeline_start, 3.0);
     assert_eq!(b.source_in, 0.75);
 }
+
+#[test]
+fn can_add_track_transactionally() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::AddTrack {
+            track: Track {
+                id: "text-new".into(),
+                name: "Text".into(),
+                kind: TrackKind::Text,
+                muted: false,
+                locked: false,
+                clips: vec![],
+            },
+            index: None,
+        })
+        .unwrap();
+    assert_eq!(engine.project().tracks.len(), 2);
+    assert!(engine.undo());
+    assert_eq!(engine.project().tracks.len(), 1);
+}
