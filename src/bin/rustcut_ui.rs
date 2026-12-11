@@ -1308,6 +1308,12 @@ impl eframe::App for RustcutApp {
             }) {
                 self.delete_selected();
             }
+            if ctx.input(|input| input.key_pressed(egui::Key::Equals)) {
+                self.timeline_zoom = (self.timeline_zoom * 1.25).clamp(1.0, 24.0);
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::Minus)) {
+                self.timeline_zoom = (self.timeline_zoom / 1.25).clamp(1.0, 24.0);
+            }
             let frame_step = self
                 .project()
                 .map(|project| 1.0 / project.frame_rate.max(1.0))
