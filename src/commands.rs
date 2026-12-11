@@ -621,11 +621,13 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             ensure_unlocked(track.id.clone(), track.locked)?;
             let clip = track.clip_mut(&clip_id).expect("checked above");
             let old_start = clip.timeline_start;
-            if new_timeline_start > old_start {
-                clip.source_in += (new_timeline_start - old_start) * clip.speed;
-            } else if new_timeline_start < old_start {
-                clip.source_in =
-                    (clip.source_in - (old_start - new_timeline_start) * clip.speed).max(0.0);
+            if !clip.reverse {
+                if new_timeline_start > old_start {
+                    clip.source_in += (new_timeline_start - old_start) * clip.speed;
+                } else if new_timeline_start < old_start {
+                    clip.source_in =
+                        (clip.source_in - (old_start - new_timeline_start) * clip.speed).max(0.0);
+                }
             }
             clip.timeline_start = new_timeline_start;
             clip.duration = new_end - new_timeline_start;
