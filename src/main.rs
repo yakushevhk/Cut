@@ -1,3 +1,4 @@
+use rustcut::media::probe_media;
 use rustcut::model::{
     AssetRef, AssetType, Clip, Effect, EffectKind, KeyframeTrack, Project, Track, TrackKind,
     Transform,
@@ -24,6 +25,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!(
                 "valid project: {} clips, {:.3}s",
                 clip_count(&project),
+                project.duration()
+            );
+        }
+        Some("inspect") => {
+            let path = args.next().ok_or("usage: rustcut inspect MEDIA")?;
+            let info = probe_media(path)?;
+            println!("{}", serde_json::to_string_pretty(&info)?);
+        }
+        Some("import") => {
+            let media_path = args
+                .next()
+                .ok_or("usage: rustcut import MEDIA PROJECT.json [NAME]")?;
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut import MEDIA PROJECT.json [NAME]")?;
+            let name = args.next().unwrap_or_else(|| "Imported project".into());
+            let project = import_project(Path::new(&media_path), &name)?;
+            project.save_json(&project_path)?;
+            println!(
+                "imported {} clips into {} ({:.3}s)",
+                clip_count(&project),
+                project_path,
                 project.duration()
             );
         }
@@ -65,7 +88,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             eprintln!(
-                "rustcut — clean-room Rust video editor vertical slice\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut export PROJECT.json OUTPUT.mp4\n  rustcut demo [OUTPUT.mp4]"
+                "rustcut — clean-room Rust video editor vertical slice\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut export PROJECT.json OUTPUT.mp4\n  rustcut demo [OUTPUT.mp4]"
             );
             std::process::exit(2);
         }
@@ -75,6 +98,62 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
 fn clip_count(project: &Project) -> usize {
     project.tracks.iter().map(|track| track.clips.len()).sum()
+}
+
+fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error::Error>> {
+    let info = probe_media(path)?;
+    let media_type = if info.has_video() {
+        AssetType::Video
+    } else if info.has_audio() {
+        AssetType::Audio
+    } else {
+        return Err("media has neither video nor audio streams".into());
+    };
+    let mut project = Project::new("imported-project", name, 1280, 720, 30.0);
+    if let (Some(width), Some(height)) = (info.width, info.height) {
+        project.canvas.width = width - width % 2;
+        project.canvas.height = height - height % 2;
+    }
+    if let Some(frame_rate) = info.frame_rate {
+        project.frame_rate = frame_rate;
+    }
+    let clip = Clip {
+        id: "clip-1".into(),
+        name: path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("imported clip")
+            .into(),
+        asset: AssetRef {
+            path: path.to_string_lossy().into_owned(),
+            media_type,
+        },
+        timeline_start: 0.0,
+        duration: info.duration,
+        source_in: 0.0,
+        speed: 1.0,
+        transform: Transform::default(),
+        opacity: 1.0,
+        volume: 1.0,
+        effects: Vec::new(),
+        keyframes: Vec::new(),
+    };
+    let kind = match clip.asset.media_type {
+        AssetType::Video => TrackKind::Video,
+        AssetType::Audio => TrackKind::Audio,
+        AssetType::Image | AssetType::Generated => TrackKind::Video,
+        AssetType::Text => TrackKind::Text,
+    };
+    project.tracks.push(Track {
+        id: "track-1".into(),
+        name: "Imported media".into(),
+        kind,
+        muted: false,
+        locked: false,
+        clips: vec![clip],
+    });
+    project.validate()?;
+    Ok(project)
 }
 
 fn demo_project(output: &Path) -> (Project, PathBuf) {

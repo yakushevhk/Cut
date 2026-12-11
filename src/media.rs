@@ -1,0 +1,153 @@
+use serde::Serialize;
+use serde_json::Value;
+use std::path::Path;
+use std::process::Command;
+use thiserror::Error;
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MediaInfo {
+    pub duration: f64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub frame_rate: Option<f64>,
+    pub video_codec: Option<String>,
+    pub audio_codec: Option<String>,
+    pub audio_sample_rate: Option<u32>,
+    pub audio_channels: Option<u32>,
+}
+
+impl MediaInfo {
+    pub fn has_video(&self) -> bool {
+        self.video_codec.is_some()
+    }
+
+    pub fn has_audio(&self) -> bool {
+        self.audio_codec.is_some()
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum ProbeError {
+    #[error("failed to start ffprobe: {0}")]
+    Start(#[source] std::io::Error),
+    #[error("ffprobe failed: {0}")]
+    Probe(String),
+    #[error("invalid ffprobe JSON: {0}")]
+    Json(#[source] serde_json::Error),
+    #[error("missing media duration")]
+    MissingDuration,
+}
+
+pub fn probe_media(path: impl AsRef<Path>) -> Result<MediaInfo, ProbeError> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
+        .arg(path.as_ref())
+        .output()
+        .map_err(ProbeError::Start)?;
+    if !output.status.success() {
+        return Err(ProbeError::Probe(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
+    }
+    parse_probe_json(&output.stdout)
+}
+
+fn parse_probe_json(bytes: &[u8]) -> Result<MediaInfo, ProbeError> {
+    let json: Value = serde_json::from_slice(bytes).map_err(ProbeError::Json)?;
+    let duration = json
+        .pointer("/format/duration")
+        .and_then(Value::as_str)
+        .and_then(|value| value.parse::<f64>().ok())
+        .ok_or(ProbeError::MissingDuration)?;
+    let video = json
+        .get("streams")
+        .and_then(Value::as_array)
+        .and_then(|streams| {
+            streams
+                .iter()
+                .find(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("video"))
+        });
+    let audio = json
+        .get("streams")
+        .and_then(Value::as_array)
+        .and_then(|streams| {
+            streams
+                .iter()
+                .find(|stream| stream.get("codec_type").and_then(Value::as_str) == Some("audio"))
+        });
+    Ok(MediaInfo {
+        duration,
+        width: video
+            .and_then(|stream| stream.get("width"))
+            .and_then(Value::as_u64)
+            .map(|value| value as u32),
+        height: video
+            .and_then(|stream| stream.get("height"))
+            .and_then(Value::as_u64)
+            .map(|value| value as u32),
+        frame_rate: video
+            .and_then(|stream| stream.get("avg_frame_rate"))
+            .and_then(Value::as_str)
+            .and_then(parse_fraction),
+        video_codec: video
+            .and_then(|stream| stream.get("codec_name"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        audio_codec: audio
+            .and_then(|stream| stream.get("codec_name"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        audio_sample_rate: audio
+            .and_then(|stream| stream.get("sample_rate"))
+            .and_then(Value::as_str)
+            .and_then(|value| value.parse::<u32>().ok()),
+        audio_channels: audio
+            .and_then(|stream| stream.get("channels"))
+            .and_then(Value::as_u64)
+            .map(|value| value as u32),
+    })
+}
+
+fn parse_fraction(value: &str) -> Option<f64> {
+    let (numerator, denominator) = value.split_once('/')?;
+    let numerator = numerator.parse::<f64>().ok()?;
+    let denominator = denominator.parse::<f64>().ok()?;
+    (denominator != 0.0).then_some(numerator / denominator)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ffprobe_shape() {
+        let json = br#"{
+            "streams": [
+                {"codec_type":"video","codec_name":"h264","width":1920,"height":1080,"avg_frame_rate":"30000/1001"},
+                {"codec_type":"audio","codec_name":"aac","sample_rate":"48000","channels":2}
+            ],
+            "format": {"duration":"12.5"}
+        }"#;
+        let info = parse_probe_json(json).unwrap();
+        assert_eq!(info.duration, 12.5);
+        assert_eq!(info.width, Some(1920));
+        assert_eq!(info.height, Some(1080));
+        assert!((info.frame_rate.unwrap() - 29.970_029_970_029_97).abs() < 0.000_001);
+        assert_eq!(info.video_codec.as_deref(), Some("h264"));
+        assert_eq!(info.audio_sample_rate, Some(48000));
+        assert_eq!(info.audio_channels, Some(2));
+    }
+
+    #[test]
+    fn parses_fraction() {
+        assert_eq!(parse_fraction("30/1"), Some(30.0));
+        assert_eq!(parse_fraction("0/0"), None);
+    }
+}

@@ -17,6 +17,7 @@ Implemented:
 - scalar keyframe interpolation with linear/cubic easing/hold
 - CPU reference RGBA compositor primitive with center-relative transforms and source-over alpha blending
 - render-graph node/dependency/cache-invalidation foundation
+- ffprobe-backed media inspection and one-command media import
 - configurable FFmpeg export backend (codec/preset/CRF/audio codec/bitrate/pixel format)
   - trims and concatenates clips
   - fills timeline gaps
@@ -30,7 +31,7 @@ Implemented:
 Not implemented yet:
 
 - full z-order compositor for arbitrary overlapping layers
-- rotation/crop/masks/blend modes
+- arbitrary transform order, crop/masks/blend modes
 - animated keyframe rendering
 - transitions
 - timeline UI/preview
@@ -60,6 +61,8 @@ Expected result:
 ## Use a project file
 
 ```bash
+cargo run -- import input.mp4 project.json "Project name"
+cargo run -- inspect input.mp4
 cargo run -- validate project.json
 cargo run -- export project.json output.mp4
 ```
