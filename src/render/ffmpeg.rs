@@ -685,7 +685,12 @@ fn video_quality_args(config: &ExportConfig) -> Vec<String> {
             config.crf.to_string(),
         ]
     } else if codec.contains("prores") {
-        vec!["-profile:v".into(), "3".into()]
+        let profile = if config.pixel_format.contains("444") {
+            "4"
+        } else {
+            "3"
+        };
+        vec!["-profile:v".into(), profile.into()]
     } else if codec.contains("vpx") {
         vec![
             "-deadline".into(),

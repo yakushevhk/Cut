@@ -32,7 +32,7 @@ Implemented:
 - multitrack audio mixing with pan, fades, clip/track/master automation, sidechain ducking, noise gate, deesser, voice enhancement, noise reduction, pitch shift, reverb, bass/treble/compressor/loudness effects, overlay-video audio, reverse playback audio, and audio-only export
 - text titles, captions/SRT import/export plus optional local whisper.cpp auto-caption transcription and optional Piper/espeak text-to-speech, lower thirds, alignment, font selection, border/shadow/background/line spacing, and animated fade/slide/pop presets
 - social canvas presets, project settings, generated stickers/shapes, freeze-frame image assets, and marker export
-- experimental wgpu media-layer compositor/snapshot path plus FFmpeg export with persistent segment cache/resume, cancellation/progress, ranged export, x264/x265/ProRes/VP9 presets, PCM/AAC/Opus audio, BT.709/BT.2020 metadata, embedded marker chapters, audio-only WAV/MP3/M4A/AAC output, PNG frame sequences, and snapshot export
+- experimental wgpu media-layer compositor/snapshot path plus FFmpeg export with persistent segment cache/resume, cancellation/progress, ranged export, x264/x265/ProRes including alpha/VP9 presets, PCM/AAC/Opus audio, BT.709/BT.2020 metadata, embedded marker chapters, audio-only WAV/MP3/M4A/AAC output, PNG frame sequences, and snapshot export
 - native egui UI with project open/save, keyboard shortcuts/help, media bin, interactive timeline, inspector, mixer, keyframe/effect/mask/transition controls, motion tracking, multicam controls, scopes, preview, and non-blocking export
 
 Remaining gaps versus a finished commercial editor:

@@ -1361,4 +1361,32 @@ fn prores_export_uses_final_codec_after_composite_pass() {
         .unwrap();
     assert!(probe.status.success());
     assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "prores");
+
+    let alpha_output = directory.join("export-alpha.mov");
+    let alpha_config = rustcut::render::ExportConfig {
+        video_codec: "prores_ks".into(),
+        pixel_format: "yuva444p10le".into(),
+        audio_codec: "pcm_s16le".into(),
+        ..rustcut::render::ExportConfig::default()
+    };
+    rustcut::render::export_project_with_config(&project, &alpha_output, &alpha_config).unwrap();
+    let alpha_probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name,pix_fmt",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&alpha_output)
+        .output()
+        .unwrap();
+    assert!(alpha_probe.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&alpha_probe.stdout).trim(),
+        "prores,yuva444p12le"
+    );
 }
