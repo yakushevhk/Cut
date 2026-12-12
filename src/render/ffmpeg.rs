@@ -1218,8 +1218,17 @@ fn final_video_filter(config: &ExportConfig) -> String {
             config.pixel_format
         )
     } else {
+        let hdr_conversion = match config.color_space.as_str() {
+            "bt2020pq" => {
+                "zscale=matrixin=bt709:primariesin=bt709:transferin=bt709:matrix=bt2020nc:primaries=bt2020:transfer=smpte2084:rangein=limited:range=limited,"
+            }
+            "bt2020hlg" => {
+                "zscale=matrixin=bt709:primariesin=bt709:transferin=bt709:matrix=bt2020nc:primaries=bt2020:transfer=arib-std-b67:rangein=limited:range=limited,"
+            }
+            _ => "",
+        };
         format!(
-            "{aspect_filter}{scale_filter}format={}",
+            "{aspect_filter}{scale_filter}{hdr_conversion}format={}",
             config.pixel_format
         )
     }
