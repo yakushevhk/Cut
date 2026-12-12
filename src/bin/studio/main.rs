@@ -92,6 +92,7 @@ struct Studio {
     text_input_clip: Option<String>,
     export_progress: Option<Arc<rustcut::render::ffmpeg::ExportProgress>>,
     export_format: String,
+    scrubbing: bool,
     _text_sub: Subscription,
     playback_anchor: Option<(std::time::Instant, f64)>,
     render_in_flight: bool,
@@ -164,6 +165,7 @@ impl Studio {
             text_input_clip: None,
             export_progress: None,
             export_format: "mp4".into(),
+            scrubbing: false,
             _text_sub: text_sub,
             playback_anchor: None,
             render_in_flight: false,
@@ -613,6 +615,20 @@ impl Studio {
                     self.toggle_keyframe_at_playhead(&clip_id, &property, cx);
                 }
             }
+            "addtrack" => {
+                let kind = match parts.next() {
+                    Some("audio") => rustcut::model::TrackKind::Audio,
+                    _ => rustcut::model::TrackKind::Video,
+                };
+                self.add_track(kind, cx);
+            }
+            "reverse" => {
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    if let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t, c.clone())) {
+                        self.execute(Command::SetReverse { clip_id, reverse: !clip.reverse }, cx);
+                    }
+                }
+            }
             "delete" => {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     self.execute(Command::RemoveClip { clip_id }, cx);
@@ -632,6 +648,35 @@ impl Studio {
             _ => {}
         }
         cx.notify();
+    }
+
+    fn add_track(&mut self, kind: rustcut::model::TrackKind, cx: &mut Context<Self>) {
+        let label = match kind {
+            rustcut::model::TrackKind::Video => "video",
+            rustcut::model::TrackKind::Audio => "audio",
+            _ => "track",
+        };
+        let count = self.project().tracks.len();
+        self.execute(
+            Command::AddTrack {
+                track: rustcut::model::Track {
+                    id: format!("track-{}", uuid_like()),
+                    name: format!("{} {}", label, count + 1),
+                    kind,
+                    muted: false,
+                    visible: true,
+                    solo: false,
+                    locked: false,
+                    volume: 1.0,
+                    volume_keyframes: Vec::new(),
+                    ducking: 0.0,
+                    height: 42.0,
+                    clips: Vec::new(),
+                },
+                index: None,
+            },
+            cx,
+        );
     }
 
     fn step_transform(&mut self, clip_id: &str, field: &str, delta: f64, cx: &mut Context<Self>) {
@@ -1037,6 +1082,24 @@ impl Studio {
                             )),
                     )
                     .child(
+                        Button::new("add-video-track")
+                            .label("+video")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.add_track(rustcut::model::TrackKind::Video, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("add-audio-track")
+                            .label("+audio")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.add_track(rustcut::model::TrackKind::Audio, cx);
+                            })),
+                    )
+                    .child(
                         Button::new("transport-split")
                             .label("split")
                             .ghost()
@@ -1175,6 +1238,53 @@ impl Studio {
                     );
                 }
                 column = column.child(speed_row);
+                let clip_id_er = clip_id.clone();
+                let clip_id_er2 = clip_id.clone();
+                let enabled = clip.enabled;
+                let reversed = clip.reverse;
+                column = column.child(
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .child(
+                            Button::new("clip-enabled")
+                                .label(if enabled { "enabled" } else { "disabled" })
+                                .xsmall()
+                                .when(!enabled, |b| b.primary())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some((_, clip)) =
+                                        this.project().find_clip(&clip_id_er).map(|(t, c)| (t, c.clone()))
+                                    {
+                                        this.execute(
+                                            Command::SetClipEnabled {
+                                                clip_id: clip_id_er.clone(),
+                                                enabled: !clip.enabled,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                })),
+                        )
+                        .child(
+                            Button::new("clip-reverse")
+                                .label(if reversed { "reversed" } else { "reverse" })
+                                .xsmall()
+                                .when(reversed, |b| b.primary())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some((_, clip)) =
+                                        this.project().find_clip(&clip_id_er2).map(|(t, c)| (t, c.clone()))
+                                    {
+                                        this.execute(
+                                            Command::SetReverse {
+                                                clip_id: clip_id_er2.clone(),
+                                                reverse: !clip.reverse,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                })),
+                        ),
+                );
                 // transitions
                 let clip_id_tr = clip_id.clone();
                 let current_transition = clip.transition_out.clone();
@@ -1618,6 +1728,7 @@ impl Studio {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.scrubbing = true;
                     if let Some(bounds) = this.ruler_bounds {
                         let local_x: f32 = (event.position.x - bounds.origin.x).into();
                         this.scrub_to(((local_x + this.timeline_scroll) / px_per_second) as f64, cx);
@@ -1882,6 +1993,16 @@ impl Studio {
                         })
                     })
                     .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                        if this.scrubbing && this.dragging_clip.is_none() && this.trimming_clip.is_none() {
+                            if let Some(bounds) = this.timeline_bounds {
+                                let local_x: f32 = (event.position.x - bounds.origin.x).into();
+                                this.scrub_to(
+                                    ((local_x + this.timeline_scroll) / px_per_second) as f64,
+                                    cx,
+                                );
+                            }
+                            return;
+                        }
                         if let Some((clip_id, side)) = this.trimming_clip.clone() {
                             let Some(bounds) = this.timeline_bounds else {
                                 return;
@@ -1981,6 +2102,7 @@ impl Studio {
                         cx.listener(move |this, _, _, cx| {
                             let ended_drag = this.dragging_clip.take().is_some();
                             let ended_trim = this.trimming_clip.take().is_some();
+                            this.scrubbing = false;
                             if ended_drag || ended_trim {
                                 this.preview_at = -1.0;
                                 this.render_preview_frame(cx);
