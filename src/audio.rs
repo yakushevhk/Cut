@@ -339,6 +339,27 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                     format_number(drive)
                 ));
             }
+            EffectKind::ChannelMapping => {
+                // CapCut soundChannelMapping: pick which input channels feed
+                // the stereo output — both/left/right/swap/mono.
+                let mode = effect
+                    .params
+                    .get("mode")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("stereo");
+                let pan = match mode {
+                    "left" => "pan=stereo|c0=c0|c1=c0",
+                    "right" => "pan=stereo|c0=c1|c1=c1",
+                    "swap" => "pan=stereo|c0=c1|c1=c0",
+                    "mono" => "pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1",
+                    "left_only" => "pan=stereo|c0=c0|c1=0*c1",
+                    "right_only" => "pan=stereo|c0=0*c0|c1=c1",
+                    _ => "",
+                };
+                if !pan.is_empty() {
+                    filters.push(pan.to_string());
+                }
+            }
             EffectKind::VocalRemoval => {
                 // Classic karaoke center cut: everything panned dead center
                 // (typical lead vocals) cancels in the side-only difference.

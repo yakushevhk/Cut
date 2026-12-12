@@ -546,6 +546,7 @@ pub enum EffectKind {
     AudioEcho,
     Bitcrusher,
     StereoWidth,
+    ChannelMapping,
     VideoDenoise,
     Curves,
     ColorBalance,

@@ -22,6 +22,21 @@ for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
             c['transition_out']={'id':f't{i}','kind':random.choice(['dissolve','wipe_left','fade_black','slide_up']),'duration':0.1,'alignment':random.choice(['center','start','end'])}
         if random.random()<0.4:
             c['effects']=[{'id':'fx','kind':random.choice(['brightness','vignette','grayscale','noise','pixelate','camera_shake','emboss','scanlines','mirror','glitch','vhs','old_film','edge_detect','posterize','chromatic_aberration','lens_distortion','skin_smooth','amplify']),'enabled':True,'params':{'amount':0.3,'size':8.0}}]
+        if random.random()<0.5:
+            # keyframed transform animation: scale/rotation/position/opacity
+            dur=c['duration']
+            def kf(prop,points):
+                return {'property':prop,'points':[{'time':a,'value':b,'easing':'linear'} for a,b in points]}
+            c.setdefault('keyframes',[])
+            if random.random()<0.6:
+                c['keyframes'].append(kf('transform.scale_x',[(0.0,random.uniform(0.3,1.0)),(dur,random.uniform(0.7,1.5))]))
+                c['keyframes'].append(kf('transform.scale_y',[(0.0,random.uniform(0.3,1.0)),(dur,random.uniform(0.7,1.5))]))
+            if random.random()<0.4:
+                c['keyframes'].append(kf('transform.rotation_degrees',[(0.0,random.uniform(-90,90)),(dur,random.uniform(-90,90))]))
+            if random.random()<0.4:
+                c['keyframes'].append(kf('transform.x',[(0.0,random.uniform(-200,200)),(dur,random.uniform(-200,200))]))
+            if random.random()<0.4:
+                c['keyframes'].append(kf('opacity',[(0.0,random.uniform(0.0,1.0)),(dur,random.uniform(0.3,1.0))]))
         clips.append(c)
         t+=c['duration']
         if random.random()<0.2 and not has_transition: t+=0.2  # gap

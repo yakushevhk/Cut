@@ -2742,6 +2742,7 @@ fn audio_mix_supports_full_audio_effect_catalog() {
         EffectKind::Distortion,
         EffectKind::ParametricEq,
         EffectKind::StereoWidth,
+        EffectKind::ChannelMapping,
         EffectKind::VocalRemoval,
         EffectKind::VocalIsolation,
         EffectKind::AudioEcho,
