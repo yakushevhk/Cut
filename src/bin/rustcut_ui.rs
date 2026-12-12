@@ -52,6 +52,7 @@ fn main() -> eframe::Result {
 type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>, bool, f64), String>>;
 type BeatTrackReceiver = Receiver<Result<(String, Vec<f64>), String>>;
 type SilenceTrackReceiver = Receiver<Result<(String, Vec<(f64, f64)>), String>>;
+type SceneTrackReceiver = Receiver<Result<(String, Vec<f64>), String>>;
 type AudioSyncReceiver = Receiver<Result<(String, f64), String>>;
 
 struct RustcutApp {
@@ -131,6 +132,8 @@ struct RustcutApp {
     caption_task: Option<Receiver<Result<Vec<Caption>, String>>>,
     beat_task: Option<BeatTrackReceiver>,
     silence_task: Option<SilenceTrackReceiver>,
+    scene_task: Option<SceneTrackReceiver>,
+    scene_threshold: f64,
     audio_sync_task: Option<AudioSyncReceiver>,
     loudness_task: Option<Receiver<Result<f64, String>>>,
     project_loudness: Option<f64>,
@@ -227,6 +230,8 @@ impl Default for RustcutApp {
             caption_task: None,
             beat_task: None,
             silence_task: None,
+            scene_task: None,
+            scene_threshold: 0.28,
             audio_sync_task: None,
             loudness_task: None,
             project_loudness: None,
@@ -1013,53 +1018,71 @@ impl RustcutApp {
             self.status = "select a video clip for scene detection".into();
             return;
         }
-        self.status = "detecting scene changes...".into();
-        let output = ProcessCommand::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-i",
-                &clip.asset.path,
-                "-vf",
-                "select='gt(scene,0.28)',metadata=print",
-                "-an",
-                "-f",
-                "null",
-                "-",
-            ])
-            .output();
-        let Ok(output) = output else {
-            self.status = "scene detection failed to start".into();
+        if self.scene_task.is_some() {
+            self.status = "scene detection already running".into();
             return;
-        };
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let mut times = Vec::new();
-        for line in stderr.lines() {
-            if let Some(position) = line.find("pts_time:") {
-                let value = line[position + 9..]
-                    .split_whitespace()
-                    .next()
-                    .and_then(|value| value.parse::<f64>().ok());
-                if let Some(source_time) = value {
-                    let elapsed = if clip.reverse {
-                        clip.source_out() - source_time
-                    } else {
-                        source_time - clip.source_in
-                    };
-                    let timeline = clip.timeline_start + elapsed / clip.speed.max(0.000_001);
-                    if timeline > clip.timeline_start + 0.05 && timeline < clip.end() - 0.05 {
-                        times.push(timeline);
+        }
+        let threshold = self.scene_threshold.clamp(0.05, 0.9);
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let output = ProcessCommand::new("ffmpeg")
+                    .args([
+                        "-hide_banner",
+                        "-i",
+                        &clip.asset.path,
+                        "-vf",
+                        &format!("select='gt(scene,{threshold})',metadata=print"),
+                        "-an",
+                        "-f",
+                        "null",
+                        "-",
+                    ])
+                    .output()
+                    .map_err(|error| format!("scene detection failed to start: {error}"))?;
+                if !output.status.success() {
+                    return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+                }
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let mut times = Vec::new();
+                for line in stderr.lines() {
+                    if let Some(position) = line.find("pts_time:") {
+                        let value = line[position + 9..]
+                            .split_whitespace()
+                            .next()
+                            .and_then(|value| value.parse::<f64>().ok());
+                        if let Some(source_time) = value {
+                            let elapsed = if clip.reverse {
+                                clip.source_out() - source_time
+                            } else {
+                                source_time - clip.source_in
+                            };
+                            let timeline =
+                                clip.timeline_start + elapsed / clip.speed.max(0.000_001);
+                            if timeline > clip.timeline_start + 0.05 && timeline < clip.end() - 0.05
+                            {
+                                times.push(timeline);
+                            }
+                        }
                     }
                 }
-            }
-        }
-        times.sort_by(f64::total_cmp);
-        times.dedup_by(|left, right| (*left - *right).abs() < 0.1);
+                times.sort_by(f64::total_cmp);
+                times.dedup_by(|left, right| (*left - *right).abs() < 0.1);
+                Ok((selected, times))
+            })();
+            let _ = sender.send(result);
+        });
+        self.scene_task = Some(receiver);
+        self.status = "detecting scene changes in background...".into();
+    }
+
+    fn apply_scene_cuts(&mut self, selected: String, times: Vec<f64>) {
         if times.is_empty() {
             self.status = "no scene cuts detected".into();
             return;
         }
         let mut commands = Vec::new();
-        let mut current_id = selected.clone();
+        let mut current_id = selected;
         for (index, time) in times.iter().enumerate() {
             let unique = unique_id(&format!("scene-{index}"));
             commands.push(Command::SplitClip {
@@ -3528,6 +3551,28 @@ impl eframe::App for RustcutApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
 
+        let mut scene_finished = None;
+        let mut scene_disconnected = false;
+        if let Some(receiver) = &self.scene_task {
+            match receiver.try_recv() {
+                Ok(result) => scene_finished = Some(result),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => scene_disconnected = true,
+            }
+        }
+        if scene_finished.is_some() || scene_disconnected {
+            self.scene_task = None;
+        }
+        if let Some(result) = scene_finished {
+            match result {
+                Ok((clip_id, times)) => self.apply_scene_cuts(clip_id, times),
+                Err(error) => self.status = format!("scene detection failed: {error}"),
+            }
+        }
+        if self.scene_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+
         let mut silence_finished = None;
         let mut silence_disconnected = false;
         if let Some(receiver) = &self.silence_task {
@@ -4798,6 +4843,12 @@ impl eframe::App for RustcutApp {
                                     if ui.small_button("scene split").clicked() {
                                         self.auto_split_selected_at_scenes();
                                     }
+                                    ui.add(
+                                        egui::DragValue::new(&mut self.scene_threshold)
+                                            .range(0.05..=0.9)
+                                            .speed(0.01)
+                                            .prefix("scene "),
+                                    );
                                     if ui.small_button("detach audio").clicked() {
                                         self.detach_selected_audio();
                                     }
