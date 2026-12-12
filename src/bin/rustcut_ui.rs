@@ -5774,6 +5774,34 @@ impl eframe::App for RustcutApp {
                                 });
                             }
 
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("presets");
+                                for preset in ["shake", "punch", "spin", "flash", "vintage", "noir", "dream"] {
+                                    if ui.small_button(preset).clicked() {
+                                        let mut preset_effects = clip.effects.clone();
+                                        let mut preset_keyframes = clip.keyframes.clone();
+                                        apply_clip_preset(
+                                            preset,
+                                            clip,
+                                            &mut preset_effects,
+                                            &mut preset_keyframes,
+                                        );
+                                        self.execute(Command::Batch {
+                                            commands: vec![
+                                                Command::SetEffects {
+                                                    clip_id: selected.clone(),
+                                                    effects: preset_effects,
+                                                },
+                                                Command::SetKeyframes {
+                                                    clip_id: selected.clone(),
+                                                    keyframes: preset_keyframes,
+                                                },
+                                            ],
+                                        });
+                                        self.status = format!("applied {preset} preset");
+                                    }
+                                }
+                            });
                             ui.separator();
                             ui.horizontal(|ui| {
                                 ui.label("keyframes");
@@ -9234,6 +9262,145 @@ fn accumulated_drag(
         active_delta.y,
         total_drag_delta.y,
     )
+}
+
+fn keyframe_track(property: &str, points: Vec<(f64, f64)>) -> KeyframeTrack {
+    KeyframeTrack {
+        property: property.into(),
+        points: points
+            .into_iter()
+            .map(|(time, value)| Keyframe {
+                time,
+                value,
+                easing: Easing::EaseInOut,
+                bezier: None,
+            })
+            .collect(),
+    }
+}
+
+fn replace_keyframe_tracks(existing: &mut Vec<KeyframeTrack>, tracks: Vec<KeyframeTrack>) {
+    for track in tracks {
+        existing.retain(|candidate| candidate.property != track.property);
+        existing.push(track);
+    }
+}
+
+fn push_effect_once(effects: &mut Vec<Effect>, mut effect: Effect) {
+    if !effects
+        .iter()
+        .any(|candidate| candidate.kind == effect.kind)
+    {
+        effect.id = unique_id("preset-effect");
+        effects.push(effect);
+    }
+}
+
+fn apply_clip_preset(
+    preset: &str,
+    clip: &Clip,
+    effects: &mut Vec<Effect>,
+    keyframes: &mut Vec<KeyframeTrack>,
+) {
+    let duration = clip.duration.max(0.2);
+    match preset {
+        "shake" => {
+            let mut x_points = vec![(0.0, clip.transform.x)];
+            let mut y_points = vec![(0.0, clip.transform.y)];
+            let steps = 12;
+            for index in 1..=steps {
+                let time = duration * index as f64 / steps as f64;
+                let decay = 1.0 - index as f64 / (steps as f64 + 1.0);
+                let phase = index as f64 * 2.399_963;
+                x_points.push((time, clip.transform.x + phase.sin() * 12.0 * decay));
+                y_points.push((time, clip.transform.y + phase.cos() * 8.0 * decay));
+            }
+            replace_keyframe_tracks(
+                keyframes,
+                vec![
+                    keyframe_track("transform.x", x_points),
+                    keyframe_track("transform.y", y_points),
+                ],
+            );
+        }
+        "punch" => {
+            replace_keyframe_tracks(
+                keyframes,
+                vec![
+                    keyframe_track(
+                        "transform.scale_x",
+                        vec![
+                            (0.0, clip.transform.scale_x),
+                            (duration * 0.12, clip.transform.scale_x * 1.22),
+                            (duration * 0.28, clip.transform.scale_x * 0.96),
+                            (duration * 0.45, clip.transform.scale_x),
+                        ],
+                    ),
+                    keyframe_track(
+                        "transform.scale_y",
+                        vec![
+                            (0.0, clip.transform.scale_y),
+                            (duration * 0.12, clip.transform.scale_y * 1.22),
+                            (duration * 0.28, clip.transform.scale_y * 0.96),
+                            (duration * 0.45, clip.transform.scale_y),
+                        ],
+                    ),
+                ],
+            );
+        }
+        "spin" => {
+            replace_keyframe_tracks(
+                keyframes,
+                vec![keyframe_track(
+                    "transform.rotation_degrees",
+                    vec![
+                        (0.0, clip.transform.rotation_degrees),
+                        (duration, clip.transform.rotation_degrees + 360.0),
+                    ],
+                )],
+            );
+        }
+        "flash" => {
+            replace_keyframe_tracks(
+                keyframes,
+                vec![keyframe_track(
+                    "opacity",
+                    vec![
+                        (0.0, clip.opacity),
+                        (duration * 0.12, clip.opacity * 0.35),
+                        (duration * 0.24, clip.opacity),
+                        (duration * 0.42, clip.opacity * 0.45),
+                        (duration * 0.56, clip.opacity),
+                    ],
+                )],
+            );
+        }
+        "vintage" => {
+            push_effect_once(effects, make_effect(EffectKind::Sepia));
+            push_effect_once(effects, make_effect(EffectKind::Vignette));
+            let mut noise = make_effect(EffectKind::Noise);
+            noise.params = json!({"strength": 8.0});
+            push_effect_once(effects, noise);
+        }
+        "noir" => {
+            push_effect_once(effects, make_effect(EffectKind::Grayscale));
+            let mut contrast = make_effect(EffectKind::Contrast);
+            contrast.params = json!({"amount": 1.28});
+            push_effect_once(effects, contrast);
+        }
+        "dream" => {
+            let mut brightness = make_effect(EffectKind::Brightness);
+            brightness.params = json!({"amount": 0.04});
+            push_effect_once(effects, brightness);
+            let mut blur = make_effect(EffectKind::Blur);
+            blur.params = json!({"sigma": 1.4});
+            push_effect_once(effects, blur);
+            let mut saturation = make_effect(EffectKind::Saturation);
+            saturation.params = json!({"amount": 1.18});
+            push_effect_once(effects, saturation);
+        }
+        _ => {}
+    }
 }
 
 fn project_has_active_visual_layers(project: &Project, time: f64) -> bool {
