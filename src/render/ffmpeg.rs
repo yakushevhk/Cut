@@ -572,6 +572,9 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
     hash
 }
 
+// Bump whenever render-chain semantics change so stale cached segments are not reused.
+const CACHE_SCHEMA_VERSION: u32 = 2;
+
 fn clip_segment_cache_path(
     cache_dir: &Path,
     project: &Project,
@@ -581,6 +584,7 @@ fn clip_segment_cache_path(
     post_extension: f64,
 ) -> PathBuf {
     let mut hash = 0x1234_5678_9abc_def0;
+    hash = stable_hash_bytes(CACHE_SCHEMA_VERSION.to_string().as_bytes(), hash);
     if let Ok(json) = serde_json::to_vec(clip) {
         hash = stable_hash_bytes(&json, hash);
     }
@@ -3089,6 +3093,10 @@ fn apply_composite_pass(
             final_video_filter(config)
         )
     };
+    if std::env::var_os("RUSTCUT_EXPORT_DEBUG").is_some() {
+        eprintln!("filter_complex: {filter_complex}");
+        eprintln!("args: {}", args.join(" "));
+    }
     args.extend([
         "-filter_complex".into(),
         filter_complex,
@@ -5157,10 +5165,23 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
     if clip.transform.flip_vertical {
         filters.push("vflip".into());
     }
+    let optical_flow_retime =
+        clip.optical_flow && clip.speed < 1.0 && (clip.speed - 1.0).abs() > 0.000_001;
     if (clip.speed - 1.0).abs() > 0.000_001 {
+        if optical_flow_retime {
+            filters.push("tpad=stop_mode=clone:stop=4".into());
+            filters.push(format!(
+                "minterpolate=fps={}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1",
+                format_number(project.frame_rate / clip.speed)
+            ));
+        }
         filters.push(format!("setpts=PTS/{}", format_number(clip.speed)));
     }
     filters.push(format!("fps={}", format_number(project.frame_rate)));
+    if optical_flow_retime {
+        filters.push(format!("trim=end={}", format_number(clip.duration)));
+        filters.push("setpts=PTS-STARTPTS".into());
+    }
     filters.extend(primary_transform_filters(project, clip));
     filters.extend(effect_filters(clip, 0.0, project.frame_rate));
     filters.push(format!("format={}", config.pixel_format));
@@ -5352,6 +5373,9 @@ fn probe_has_audio(path: &str) -> Result<bool, ExportError> {
 }
 
 fn run_ffmpeg(args: &[String], context: &str) -> Result<(), ExportError> {
+    if std::env::var_os("RUSTCUT_FFMPEG_TRACE").is_some() {
+        eprintln!("ffmpeg[{context}]: {}", args.join(" "));
+    }
     let output = Command::new("ffmpeg")
         .args(args)
         .output()

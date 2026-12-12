@@ -390,6 +390,8 @@ pub struct Clip {
     #[serde(default)]
     pub reverse: bool,
     #[serde(default)]
+    pub optical_flow: bool,
+    #[serde(default)]
     pub fit_mode: FitMode,
     #[serde(default)]
     pub crop: Crop,

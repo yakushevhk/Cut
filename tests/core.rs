@@ -22,6 +22,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
         source_in: 0.0,
         speed: 1.0,
         reverse: false,
+        optical_flow: false,
         fit_mode: rustcut::model::FitMode::Fit,
         crop: Crop::default(),
         mask: None,
@@ -3182,4 +3183,46 @@ fn export_survives_randomized_project_shapes() {
             project.duration()
         );
     }
+}
+
+#[test]
+fn export_optical_flow_interpolates_slow_motion() {
+    let unique = format!("rustcut-optflow-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    let clip = &mut project.tracks[0].clips[0];
+    clip.speed = 0.5;
+    clip.duration = 1.0;
+    clip.optical_flow = true;
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 1.0).abs() < 0.35,
+        "optical-flow export duration {duration}"
+    );
+    let frames = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(&output)
+        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .output()
+        .unwrap();
+    let frame_size = 64 * 64 * 3;
+    let data = &frames.stdout;
+    let count = data.len() / frame_size;
+    let distinct = (1..count)
+        .filter(|index| {
+            data[index * frame_size..(index + 1) * frame_size]
+                != data[(index - 1) * frame_size..index * frame_size]
+        })
+        .count();
+    assert!(
+        distinct + 1 >= count * 3 / 4,
+        "slow motion duplicated frames: {distinct} distinct of {count}"
+    );
 }

@@ -2722,6 +2722,7 @@ impl RustcutApp {
                     source_in: 0.0,
                     speed: 1.0,
                     reverse: false,
+                    optical_flow: false,
                     fit_mode: rustcut::model::FitMode::Fit,
                     crop: Crop::default(),
                     mask: None,
@@ -2885,6 +2886,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            optical_flow: false,
             fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
             mask: None,
@@ -2987,6 +2989,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            optical_flow: false,
             fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
             mask: None,
@@ -3065,6 +3068,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            optical_flow: false,
             fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
             mask: None,
@@ -3178,6 +3182,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            optical_flow: false,
             fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
             mask: None,
@@ -3492,6 +3497,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            optical_flow: false,
             fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
             mask: None,
@@ -6106,6 +6112,17 @@ impl eframe::App for RustcutApp {
                                 self.execute(Command::SetReverse {
                                     clip_id: selected.clone(),
                                     reverse,
+                                });
+                            }
+                            let mut optical_flow = clip.optical_flow;
+                            if ui
+                                .checkbox(&mut optical_flow, "smooth slow motion")
+                                .on_hover_text("optical-flow interpolation for speed below 1x")
+                                .changed()
+                            {
+                                self.execute(Command::SetOpticalFlow {
+                                    clip_id: selected.clone(),
+                                    optical_flow,
                                 });
                             }
                             let mut volume = clip.volume;
@@ -10976,6 +10993,7 @@ fn template_text_clip(
         source_in: 0.0,
         speed: 1.0,
         reverse: false,
+        optical_flow: false,
         fit_mode: FitMode::Fit,
         crop: Crop::default(),
         mask: None,
@@ -11551,6 +11569,7 @@ mod tests {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            optical_flow: false,
             fit_mode: FitMode::Fit,
             crop: Crop::default(),
             mask: None,
@@ -11622,6 +11641,7 @@ mod tests {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            optical_flow: false,
             fit_mode: FitMode::Fit,
             crop: Crop::default(),
             mask: None,

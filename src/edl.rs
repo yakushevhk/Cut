@@ -92,6 +92,7 @@ mod tests {
                 source_in: 1.0,
                 speed: 1.0,
                 reverse: false,
+                optical_flow: false,
                 fit_mode: crate::model::FitMode::Fit,
                 crop: Crop::default(),
                 mask: None,
