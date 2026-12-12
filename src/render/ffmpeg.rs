@@ -4924,10 +4924,17 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                 let frames = number_param(&effect.params, "frames", 3.0)
                     .clamp(2.0, 16.0)
                     .round();
-                filters.push(format!("tmix=frames={}", format_number(frames)));
+                filters.push(format!(
+                    "tpad=stop_mode=clone:stop={},tmix=frames={}",
+                    frames as u32,
+                    format_number(frames)
+                ));
             }
             EffectKind::MotionInterpolate => {
-                filters.push("minterpolate=mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1".into());
+                filters.push(
+                    "tpad=stop_mode=clone:stop=4,minterpolate=mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1"
+                        .into(),
+                );
             }
             EffectKind::FadeIn => {
                 let duration =
