@@ -456,6 +456,66 @@ impl Studio {
         .detach();
     }
 
+    fn import_captions(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import captions (.srt/.vtt)".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await {
+                this.update(cx, |this, cx| {
+                    if let Some(path) = paths.iter().next() {
+                        this.add_caption_track(path, cx);
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn add_caption_track(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        let Ok(content) = std::fs::read_to_string(path) else {
+            self.status = "cannot read captions file".into();
+            cx.notify();
+            return;
+        };
+        let captions = if path.extension().map(|e| e == "vtt").unwrap_or(false) {
+            rustcut::captions::parse_vtt(&content)
+        } else {
+            rustcut::captions::parse_srt(&content)
+        };
+        if captions.is_empty() {
+            self.status = "no captions found in file".into();
+            cx.notify();
+            return;
+        }
+        let count = captions.len();
+        self.add_track(rustcut::model::TrackKind::Text, cx);
+        let Some(track_id) = self.project().tracks.last().map(|t| t.id.clone()) else {
+            return;
+        };
+        for caption in captions {
+            let clip = rustcut::model::Clip::new_text(
+                format!("cap-{}", uuid_simple()),
+                caption.text,
+                caption.start,
+                (caption.end - caption.start).max(0.3),
+            );
+            self.execute(
+                Command::AddClip {
+                    track_id: track_id.clone(),
+                    clip,
+                },
+                cx,
+            );
+        }
+        self.status = format!("imported {} captions", count).into();
+        cx.notify();
+    }
+
     fn add_media_at_playhead(&mut self, path: &str, media_type: AssetType, cx: &mut Context<Self>) {
         let track_id = self
             .project()
@@ -653,6 +713,10 @@ impl Studio {
                 self.add_track(kind, cx);
             }
             "addtext" => self.add_text_at_playhead(cx),
+            "captions" => {
+                let path = parts.next().unwrap_or("/tmp/test.srt");
+                self.add_caption_track(std::path::Path::new(path), cx);
+            }
             "reverse" => {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     if let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t, c.clone())) {
@@ -1124,6 +1188,15 @@ impl Studio {
                 .w_full()
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.import_media(window, cx);
+                })),
+        );
+        column = column.child(
+            Button::new("import-captions")
+                .label("Import captions…")
+                .small()
+                .w_full()
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.import_captions(window, cx);
                 })),
         );
         let mut seen = std::collections::HashSet::new();
