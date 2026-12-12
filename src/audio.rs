@@ -122,6 +122,8 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                 let specs = [
                     ("threshold", "threshold", 0.3, 0.01, 1.0),
                     ("ratio", "ratio", 4.0, 1.0, 20.0),
+                    ("attack", "attack", 20.0, 0.01, 2000.0),
+                    ("release", "release", 250.0, 0.01, 9000.0),
                 ];
                 let (sendcmd, instance) = keyframed_asendcmd_multi_prefix(
                     clip,
@@ -142,23 +144,37 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
             }
             EffectKind::Bass => {
                 let gain = number_param(&effect.params, "gain", 0.0).clamp(-24.0, 24.0);
-                let specs = [("gain", "g", 0.0, -24.0, 24.0)];
+                let frequency = number_param(&effect.params, "frequency", 100.0).clamp(20.0, 500.0);
+                let specs = [
+                    ("gain", "g", 0.0, -24.0, 24.0),
+                    ("frequency", "f", 100.0, 20.0, 500.0),
+                ];
                 let (sendcmd, instance) =
                     keyframed_asendcmd_multi_prefix(clip, effect, "bass", &specs, "bass")
                         .map(|(prefix, instance)| (prefix, format!("@{instance}")))
                         .unwrap_or_default();
-                filters.push(format!("{sendcmd}bass{instance}=g={}", format_number(gain)));
+                filters.push(format!(
+                    "{sendcmd}bass{instance}=g={}:f={}",
+                    format_number(gain),
+                    format_number(frequency)
+                ));
             }
             EffectKind::Treble => {
                 let gain = number_param(&effect.params, "gain", 0.0).clamp(-24.0, 24.0);
-                let specs = [("gain", "g", 0.0, -24.0, 24.0)];
+                let frequency =
+                    number_param(&effect.params, "frequency", 3000.0).clamp(1000.0, 12000.0);
+                let specs = [
+                    ("gain", "g", 0.0, -24.0, 24.0),
+                    ("frequency", "f", 3000.0, 1000.0, 12000.0),
+                ];
                 let (sendcmd, instance) =
                     keyframed_asendcmd_multi_prefix(clip, effect, "treble", &specs, "treble")
                         .map(|(prefix, instance)| (prefix, format!("@{instance}")))
                         .unwrap_or_default();
                 filters.push(format!(
-                    "{sendcmd}treble{instance}=g={}",
-                    format_number(gain)
+                    "{sendcmd}treble{instance}=g={}:f={}",
+                    format_number(gain),
+                    format_number(frequency)
                 ));
             }
             EffectKind::NoiseReduction => {
@@ -219,7 +235,11 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                 let threshold = number_param(&effect.params, "threshold", 0.02).clamp(0.0001, 1.0);
                 let attack = number_param(&effect.params, "attack", 12.0).clamp(0.01, 2000.0);
                 let release = number_param(&effect.params, "release", 120.0).clamp(0.01, 9000.0);
-                let specs = [("threshold", "threshold", 0.02, 0.0001, 1.0)];
+                let specs = [
+                    ("threshold", "threshold", 0.02, 0.0001, 1.0),
+                    ("attack", "attack", 12.0, 0.01, 2000.0),
+                    ("release", "release", 120.0, 0.01, 9000.0),
+                ];
                 let (sendcmd, instance) =
                     keyframed_asendcmd_multi_prefix(clip, effect, "noise_gate", &specs, "agate")
                         .map(|(prefix, instance)| (prefix, format!("@{instance}")))

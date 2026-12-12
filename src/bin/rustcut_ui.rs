@@ -6395,7 +6395,16 @@ impl eframe::App for RustcutApp {
                                             .add(egui::Slider::new(&mut gain, -24.0..=24.0).text("gain dB"))
                                             .changed()
                                         {
-                                            effect.params = json!({"gain": gain});
+                                            effect.params["gain"] = json!(gain);
+                                        }
+                                        let default_frequency = if effect.kind == EffectKind::Bass { 100.0 } else { 3000.0 };
+                                        let range = if effect.kind == EffectKind::Bass { 20.0..=500.0 } else { 1000.0..=12000.0 };
+                                        let mut frequency = effect_amount(effect, "frequency", default_frequency);
+                                        if ui
+                                            .add(egui::Slider::new(&mut frequency, range).text("frequency Hz"))
+                                            .changed()
+                                        {
+                                            effect.params["frequency"] = json!(frequency);
                                         }
                                     }
                                     EffectKind::FadeIn | EffectKind::FadeOut => {
@@ -6578,14 +6587,22 @@ impl eframe::App for RustcutApp {
                                     EffectKind::HueRotate => vec![("hue_rotate", "degrees")],
                                     EffectKind::Temperature => vec![("temperature", "kelvin")],
                                     EffectKind::VideoDenoise => vec![("video_denoise", "strength")],
-                                    EffectKind::Bass => vec![("bass", "gain")],
-                                    EffectKind::Treble => vec![("treble", "gain")],
+                                    EffectKind::Bass => vec![("bass", "gain"), ("bass", "frequency")],
+                                    EffectKind::Treble => {
+                                        vec![("treble", "gain"), ("treble", "frequency")]
+                                    }
                                     EffectKind::Compressor => vec![
                                         ("compressor", "threshold"),
                                         ("compressor", "ratio"),
+                                        ("compressor", "attack"),
+                                        ("compressor", "release"),
                                     ],
                                     EffectKind::NoiseReduction => vec![("noise_reduction", "amount")],
-                                    EffectKind::NoiseGate => vec![("noise_gate", "threshold")],
+                                    EffectKind::NoiseGate => vec![
+                                        ("noise_gate", "threshold"),
+                                        ("noise_gate", "attack"),
+                                        ("noise_gate", "release"),
+                                    ],
                                     EffectKind::PitchShift => vec![("pitch_shift", "semitones")],
                                     EffectKind::Blur => vec![("blur", "sigma")],
                                     EffectKind::Vignette => vec![("vignette", "angle")],
@@ -8487,7 +8504,8 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::Compressor => {
             json!({"threshold": 0.3, "ratio": 4.0, "attack": 20.0, "release": 250.0})
         }
-        EffectKind::Bass | EffectKind::Treble => json!({"gain": 0.0}),
+        EffectKind::Bass => json!({"gain": 0.0, "frequency": 100.0}),
+        EffectKind::Treble => json!({"gain": 0.0, "frequency": 3000.0}),
         EffectKind::NoiseReduction => json!({"amount": 12.0}),
         EffectKind::NoiseGate => json!({"threshold": 0.02, "attack": 12.0, "release": 120.0}),
         EffectKind::Deesser => json!({"intensity": 0.45, "frequency": 6000.0}),
