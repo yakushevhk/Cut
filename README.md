@@ -37,7 +37,7 @@ Implemented:
 
 Remaining gaps versus a finished commercial editor:
 
-- no GPU-accelerated incremental compositor or hardware encoding abstraction yet; realtime playback and export are FFmpeg/CPU oriented
+- no GPU-accelerated incremental compositor or hardware encoding abstraction yet, though NVENC exports are preflighted for device availability; realtime playback and export are FFmpeg/CPU oriented
 - polygon mask point insertion/removal remaps indexed deformation tracks, though some pivot semantics are approximations
 - motion tracking is a local template tracker rather than a production point/planar/face/object tracker
 - audio is filtergraph/cached-mix based rather than a fully sample-accurate incremental audio engine

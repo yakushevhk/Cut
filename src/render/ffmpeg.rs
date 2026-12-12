@@ -173,6 +173,7 @@ fn export_project_with_depth(
         return Err(ExportError::Cancelled);
     }
     project.validate()?;
+    preflight_hardware_encoder(config)?;
     let output = output.as_ref().to_path_buf();
     let track = project
         .primary_video_track()
@@ -249,6 +250,40 @@ fn export_project_with_depth(
     };
     let _ = fs::remove_dir_all(&work);
     result
+}
+
+fn preflight_hardware_encoder(config: &ExportConfig) -> Result<(), ExportError> {
+    if !config.video_codec.contains("nvenc") {
+        return Ok(());
+    }
+    let output = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=64x64:d=0.1:r=1",
+            "-frames:v",
+            "1",
+            "-c:v",
+            &config.video_codec,
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .map_err(ExportError::Spawn)?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(ExportError::InvalidInput(format!(
+            "hardware encoder {} is unavailable or no compatible NVIDIA device is initialized: {}",
+            config.video_codec,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
+    }
 }
 
 fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
