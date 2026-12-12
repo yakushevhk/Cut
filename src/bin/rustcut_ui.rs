@@ -1479,6 +1479,81 @@ impl RustcutApp {
         };
     }
 
+    fn cut_silence_selected(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((track, clip)) = project.find_clip(&selected) else {
+            return;
+        };
+        if !matches!(clip.asset.media_type, AssetType::Video | AssetType::Audio) {
+            self.status = "select a video or audio clip to cut silence".into();
+            return;
+        }
+        if clip.reverse || clip.keyframes.iter().any(|track| track.property == "speed") {
+            self.status = "silence cutting currently requires forward constant-speed media".into();
+            return;
+        }
+        let source_duration = clip.source_out() - clip.source_in;
+        if source_duration <= 0.2 {
+            self.status = "clip is too short for silence cutting".into();
+            return;
+        }
+        match detect_silence_intervals(&clip.asset.path, clip.source_in, clip.source_out()) {
+            Ok(silences) if silences.is_empty() => {
+                self.status = "no silence detected at -35 dB for 0.45s".into();
+            }
+            Ok(silences) => {
+                let speed = clip.speed.max(0.000_001);
+                let mut audible = Vec::new();
+                let mut cursor = 0.0f64;
+                for (start, end) in silences {
+                    let start = start.clamp(0.0, source_duration);
+                    let end = end.clamp(0.0, source_duration);
+                    if start > cursor + 0.08 {
+                        audible.push((cursor, start));
+                    }
+                    cursor = cursor.max(end);
+                }
+                if cursor < source_duration - 0.08 {
+                    audible.push((cursor, source_duration));
+                }
+                if audible.is_empty() {
+                    self.status = "the whole clip is silent".into();
+                    return;
+                }
+                let mut commands = vec![Command::RemoveClip {
+                    clip_id: selected.clone(),
+                }];
+                let mut timeline_cursor = clip.timeline_start;
+                for (index, (start, end)) in audible.iter().enumerate() {
+                    let mut segment = clip.clone();
+                    segment.id = unique_id(&format!("silence-cut-{index}"));
+                    segment.name = format!("{} · {}", clip.name, index + 1);
+                    segment.timeline_start = timeline_cursor;
+                    segment.duration = (end - start) / speed;
+                    segment.source_in = clip.source_in + start;
+                    segment.keyframes.clear();
+                    segment.transition_out = None;
+                    segment.mask = segment.mask.clone();
+                    timeline_cursor += segment.duration;
+                    commands.push(Command::AddClip {
+                        track_id: track.id.clone(),
+                        clip: segment,
+                    });
+                }
+                self.execute(Command::Batch { commands });
+                self.selected_clip = None;
+                self.selected_clips.clear();
+                self.status = format!("removed silence into {} concise segments", audible.len());
+            }
+            Err(error) => self.status = format!("silence analysis failed: {error}"),
+        }
+    }
+
     fn auto_white_balance_selected(&mut self) {
         let Some(selected) = self.selected_clip.clone() else {
             return;
@@ -4229,6 +4304,9 @@ impl eframe::App for RustcutApp {
                                     }
                                     if ui.small_button("auto color").clicked() {
                                         self.auto_white_balance_selected();
+                                    }
+                                    if ui.small_button("cut silence").clicked() {
+                                        self.cut_silence_selected();
                                     }
                                     if ui.small_button("motion track").clicked() {
                                         self.start_motion_tracking();
@@ -8055,6 +8133,59 @@ fn track_center_motion(
     ])
 }
 
+fn detect_silence_intervals(
+    path: &str,
+    source_in: f64,
+    source_out: f64,
+) -> Result<Vec<(f64, f64)>, String> {
+    let output = ProcessCommand::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "info",
+            "-i",
+            path,
+            "-af",
+            &format!(
+                "atrim=start={source_in:.6}:end={source_out:.6},asetpts=PTS-STARTPTS,silencedetect=noise=-35dB:d=0.45"
+            ),
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut intervals = Vec::new();
+    let mut current_start: Option<f64> = None;
+    for line in stderr.lines() {
+        if let Some(position) = line.find("silence_start:") {
+            let value = line[position + "silence_start:".len()..]
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<f64>().ok());
+            current_start = value;
+        } else if let Some(position) = line.find("silence_end:") {
+            let value = line[position + "silence_end:".len()..]
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<f64>().ok());
+            if let (Some(start), Some(end)) = (current_start.take(), value) {
+                if end > start {
+                    intervals.push((start, end));
+                }
+            }
+        }
+    }
+    if !output.status.success() {
+        return Err(stderr.trim().to_owned());
+    }
+    if let Some(start) = current_start {
+        intervals.push((start, source_out - source_in));
+    }
+    Ok(intervals)
+}
+
 fn analyze_white_balance(
     path: &str,
     source_time: f64,
@@ -8441,6 +8572,32 @@ mod tests {
         assert_eq!(tracks.len(), 5);
         assert!(tracks[0].points.len() >= 8);
         assert!(tracks[1].points.len() >= 8);
+    }
+
+    #[test]
+    fn silence_detection_finds_quiet_middle() {
+        let media =
+            std::env::temp_dir().join(format!("rustcut-silence-{}.wav", std::process::id()));
+        let status = ProcessCommand::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=3,volume='if(between(t,1,2),0,1)':eval=frame",
+            ])
+            .arg(&media)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let intervals = detect_silence_intervals(&media.to_string_lossy(), 0.0, 3.0).unwrap();
+        assert_eq!(intervals.len(), 1, "{intervals:?}");
+        assert!((intervals[0].0 - 1.0).abs() < 0.2, "{intervals:?}");
+        assert!((intervals[0].1 - 2.0).abs() < 0.25, "{intervals:?}");
+        let _ = std::fs::remove_file(media);
     }
 
     #[test]
