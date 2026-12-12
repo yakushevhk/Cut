@@ -318,14 +318,50 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let output = args
                 .next()
                 .ok_or("usage: rustcut export PROJECT.json OUTPUT.mp4 [START END]")?;
-            let range_start = args.next().and_then(|value| value.parse::<f64>().ok());
-            let range_end = args.next().and_then(|value| value.parse::<f64>().ok());
-            let project = Project::load_json(project_path)?;
-            let config = ExportConfig {
+            let mut positional = Vec::new();
+            let mut codec = None;
+            let mut preset = None;
+            let mut crf = None;
+            let mut size = None;
+            while let Some(value) = args.next() {
+                match value.as_str() {
+                    "--codec" => codec = args.next(),
+                    "--preset" => preset = args.next(),
+                    "--crf" => crf = args.next(),
+                    "--size" => size = args.next(),
+                    _ => positional.push(value),
+                }
+            }
+            let range_start = positional
+                .first()
+                .and_then(|value| value.parse::<f64>().ok());
+            let range_end = positional
+                .get(1)
+                .and_then(|value| value.parse::<f64>().ok());
+            let mut config = ExportConfig {
                 export_start: range_start.filter(|value| *value > 0.0),
                 export_end: range_end,
                 ..ExportConfig::default()
             };
+            if let Some(codec) = codec {
+                config.video_codec = codec.clone();
+                if codec.contains("prores") {
+                    config.audio_codec = "pcm_s16le".into();
+                }
+            }
+            if let Some(preset) = preset {
+                config.preset = preset;
+            }
+            if let Some(crf) = crf.and_then(|value| value.parse::<u8>().ok()) {
+                config.crf = crf;
+            }
+            if let Some(size) = size.and_then(|value| {
+                let (width, height) = value.split_once('x')?;
+                Some((width.parse().ok()?, height.parse().ok()?))
+            }) {
+                config.output_size = Some(size);
+            }
+            let project = Project::load_json(project_path)?;
             let is_gif = std::path::Path::new(&output)
                 .extension()
                 .and_then(|extension| extension.to_str())
