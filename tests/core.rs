@@ -2649,3 +2649,109 @@ fn audio_mix_supports_full_audio_effect_catalog() {
     rustcut::audio::export_audio_mix(&project, &output, "pcm_s16le", "0").unwrap();
     assert!(output.exists());
 }
+
+#[test]
+fn export_chains_full_transition_catalog() {
+    let unique = format!("rustcut-transition-matrix-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=32x32:rate=10:duration=20",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let kinds = [
+        TransitionKind::FadeBlack,
+        TransitionKind::FadeWhite,
+        TransitionKind::Dissolve,
+        TransitionKind::WipeLeft,
+        TransitionKind::WipeRight,
+        TransitionKind::WipeUp,
+        TransitionKind::WipeDown,
+        TransitionKind::SlideLeft,
+        TransitionKind::SlideRight,
+        TransitionKind::SlideUp,
+        TransitionKind::SlideDown,
+        TransitionKind::CircleOpen,
+        TransitionKind::CircleClose,
+        TransitionKind::CircleCrop,
+        TransitionKind::RectCrop,
+        TransitionKind::Distance,
+        TransitionKind::Radial,
+        TransitionKind::SmoothLeft,
+        TransitionKind::SmoothRight,
+        TransitionKind::SmoothUp,
+        TransitionKind::SmoothDown,
+        TransitionKind::VertOpen,
+        TransitionKind::VertClose,
+        TransitionKind::HorzOpen,
+        TransitionKind::HorzClose,
+        TransitionKind::Pixelize,
+        TransitionKind::DiagTl,
+        TransitionKind::DiagTr,
+        TransitionKind::DiagBl,
+        TransitionKind::DiagBr,
+        TransitionKind::HlSlice,
+        TransitionKind::HrSlice,
+        TransitionKind::VuSlice,
+        TransitionKind::VdSlice,
+        TransitionKind::FadeGrays,
+        TransitionKind::WipeTl,
+        TransitionKind::WipeTr,
+        TransitionKind::WipeBl,
+        TransitionKind::WipeBr,
+        TransitionKind::SqueezeH,
+        TransitionKind::SqueezeV,
+        TransitionKind::HBlur,
+    ];
+    let mut project = Project::new("transition-matrix", "matrix", 32, 32, 10.0);
+    let mut clips = Vec::new();
+    let mut cursor = 0.0;
+    for (index, kind) in kinds.iter().enumerate() {
+        let mut clip = clip(&format!("tx{index}"), cursor, 0.4);
+        clip.asset.path = media.to_string_lossy().into_owned();
+        clip.source_in = (index as f64 * 0.3).min(18.0);
+        clip.transition_out = Some(Transition {
+            id: format!("txn{index}"),
+            kind: kind.clone(),
+            duration: 0.2,
+            alignment: rustcut::model::TransitionAlignment::Center,
+        });
+        cursor += 0.4;
+        clips.push(clip);
+    }
+    clips.last_mut().unwrap().transition_out = None;
+    project.tracks.push(Track {
+        id: "video-transitions".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips,
+    });
+    project.validate().unwrap();
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    assert!(output.exists());
+}
