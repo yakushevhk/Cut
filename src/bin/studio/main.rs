@@ -1670,6 +1670,64 @@ impl Studio {
                     );
                 }
                 column = column.child(cr_row);
+                // mask quick add/remove
+                let clip_id_mk = clip_id.clone();
+                let has_mask = clip.mask.is_some();
+                let mut mask_row = h_flex().gap_1().items_center().child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("mask"),
+                );
+                if has_mask {
+                    mask_row = mask_row.child(
+                        Button::new("mask-remove")
+                            .label("remove")
+                            .xsmall()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.execute(
+                                    Command::SetMask {
+                                        clip_id: clip_id_mk.clone(),
+                                        mask: None,
+                                    },
+                                    cx,
+                                );
+                            })),
+                    );
+                } else {
+                    for (label, kind) in [
+                        ("rect", rustcut::model::MaskKind::Rectangle),
+                        ("ellipse", rustcut::model::MaskKind::Ellipse),
+                        ("linear", rustcut::model::MaskKind::Linear),
+                    ] {
+                        let clip_id_m = clip_id_mk.clone();
+                        mask_row = mask_row.child(
+                            Button::new(format!("mask-{}", label))
+                                .label(label)
+                                .xsmall()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.execute(
+                                        Command::SetMask {
+                                            clip_id: clip_id_m.clone(),
+                                            mask: Some(rustcut::model::Mask {
+                                                kind,
+                                                x: 0.25,
+                                                y: 0.25,
+                                                width: 0.5,
+                                                height: 0.5,
+                                                feather: 0.05,
+                                                rotation_degrees: 0.0,
+                                                points: Vec::new(),
+                                                invert: false,
+                                            }),
+                                        },
+                                        cx,
+                                    );
+                                })),
+                        );
+                    }
+                }
+                column = column.child(mask_row);
                 column = column.child(
                     div()
                         .text_xs()
