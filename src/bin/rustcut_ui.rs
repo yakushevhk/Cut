@@ -4752,7 +4752,7 @@ impl eframe::App for RustcutApp {
         }
 
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.heading("Rustcut");
                 ui.separator();
                 ui.label("project");
@@ -4989,7 +4989,7 @@ impl eframe::App for RustcutApp {
                             self.export_color_space = "bt709".into();
                         }
                     });
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
                     ui.label("scale");
                     for scale in [0.25, 0.5, 0.75, 1.0, 1.5, 2.0] {
                         ui.selectable_value(
@@ -4999,7 +4999,7 @@ impl eframe::App for RustcutApp {
                         );
                     }
                 });
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
                     ui.label("size");
                     ui.add(
                         egui::DragValue::new(&mut self.export_width)
@@ -5016,13 +5016,13 @@ impl eframe::App for RustcutApp {
                         self.export_height = 0;
                     }
                 });
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
                     ui.label("aspect");
                     for aspect in ["original", "square", "vertical", "portrait"] {
                         ui.selectable_value(&mut self.export_aspect, aspect.into(), aspect);
                     }
                 });
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
                     ui.label("render threads");
                     for workers in [1usize, 2, 4, 8] {
                         ui.selectable_value(&mut self.export_workers, workers, workers.to_string());
