@@ -181,6 +181,11 @@ impl GpuCompositor {
         ];
         self.clear_texture(&textures[0], width, height);
         self.clear_texture(&textures[1], width, height);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("rustcut-compositor-encoder"),
+            });
         let mut source_index = 0usize;
         for (layer_index, layer) in layers.iter().enumerate() {
             if layer.width == 0
@@ -190,16 +195,20 @@ impl GpuCompositor {
                 return Err(format!("layer {layer_index} has invalid RGBA dimensions"));
             }
             let target_index = 1 - source_index;
-            self.composite_layer(
+            self.encode_composite_layer(
+                &mut encoder,
                 &textures[source_index],
                 &textures[target_index],
                 layer,
                 width,
                 height,
-                layer_index,
-            )?;
+            );
             source_index = target_index;
         }
+        self.queue.submit([encoder.finish()]);
+        self.device
+            .poll(wgpu::PollType::Wait)
+            .map_err(|error| format!("GPU compositing failed: {error}"))?;
         self.read_texture(&textures[source_index], width, height)
     }
 
@@ -226,15 +235,15 @@ impl GpuCompositor {
         );
     }
 
-    fn composite_layer(
+    fn encode_composite_layer(
         &self,
+        encoder: &mut wgpu::CommandEncoder,
         base: &wgpu::Texture,
         target: &wgpu::Texture,
         layer: &GpuLayer,
         canvas_width: u32,
         canvas_height: u32,
-        layer_index: usize,
-    ) -> Result<(), String> {
+    ) {
         let layer_size = wgpu::Extent3d {
             width: layer.width,
             height: layer.height,
@@ -288,11 +297,6 @@ impl GpuCompositor {
             ],
         });
         let target_view = target.create_view(&Default::default());
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("rustcut-compositor-encoder"),
-            });
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("rustcut-compositor-pass"),
@@ -312,11 +316,6 @@ impl GpuCompositor {
             pass.set_bind_group(0, &bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
-        self.queue.submit([encoder.finish()]);
-        self.device
-            .poll(wgpu::PollType::Wait)
-            .map_err(|error| format!("GPU compositing layer {layer_index} failed: {error}"))?;
-        Ok(())
     }
 
     fn read_texture(
