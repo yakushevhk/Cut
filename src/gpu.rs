@@ -907,6 +907,14 @@ fn animated_transform(clip: &Clip, time: f64) -> (f64, f64, f64, f64, f64, f64) 
     )
 }
 
+fn gpu_input_path(clip: &Clip) -> &str {
+    clip.asset
+        .proxy_path
+        .as_deref()
+        .filter(|path| std::path::Path::new(path).exists())
+        .unwrap_or(&clip.asset.path)
+}
+
 fn static_gpu_visual_filters(clip: &Clip, time_origin: f64, time: f64) -> (Vec<String>, f64) {
     let filters = clip_visual_prefilters(clip, time_origin);
     let mut temporal_filters = Vec::new();
@@ -975,7 +983,7 @@ fn decode_primary_layer(
     let (mut prefilters, temporal_opacity) = static_gpu_visual_filters(clip, -local_time, time);
     prefilters.push(fit_filter);
     let pixels = decode_rgba_frame(
-        &clip.asset.path,
+        gpu_input_path(clip),
         (clip.asset.media_type == AssetType::Video).then(|| clip_source_time(clip, time)),
         &prefilters.join(","),
         canvas_width,
@@ -1166,7 +1174,7 @@ fn decode_overlay_layer(
     let (mut prefilters, temporal_opacity) = static_gpu_visual_filters(clip, -local_time, time);
     prefilters.push(format!("scale={decode_width}x{decode_height}"));
     let pixels = decode_rgba_frame(
-        &clip.asset.path,
+        gpu_input_path(clip),
         (clip.asset.media_type == AssetType::Video).then(|| clip_source_time(clip, time)),
         &prefilters.join(","),
         decode_width,
