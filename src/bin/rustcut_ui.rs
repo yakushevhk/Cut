@@ -5712,6 +5712,36 @@ impl eframe::App for RustcutApp {
                                             effect.params = json!({"color": color});
                                         }
                                     }
+                                    EffectKind::SelectiveColor => {
+                                        let mut range = effect_string(effect, "range", "reds");
+                                        egui::ComboBox::from_label("color range")
+                                            .selected_text(&range)
+                                            .show_ui(ui, |ui| {
+                                                for value in [
+                                                    "reds", "yellows", "greens", "cyans", "blues",
+                                                    "magentas", "whites", "neutrals", "blacks",
+                                                ] {
+                                                    ui.selectable_value(&mut range, value.into(), value);
+                                                }
+                                            });
+                                        if range != effect_string(effect, "range", "reds") {
+                                            effect.params["range"] = json!(range);
+                                        }
+                                        for (key, label) in [
+                                            ("cyan", "cyan/red"),
+                                            ("magenta", "magenta/green"),
+                                            ("yellow", "yellow/blue"),
+                                            ("black", "black/white"),
+                                        ] {
+                                            let mut value = effect_amount(effect, key, 0.0);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, -1.0..=1.0).text(label))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
                                     EffectKind::Blur => {
                                         let mut sigma = effect_amount(effect, "sigma", 2.0);
                                         if ui
@@ -6133,6 +6163,7 @@ impl eframe::App for RustcutApp {
                                     ("+video denoise", EffectKind::VideoDenoise),
                                     ("+curves", EffectKind::Curves),
                                     ("+color balance", EffectKind::ColorBalance),
+                                    ("+selective", EffectKind::SelectiveColor),
                                     ("+chroma", EffectKind::ChromaKey),
                                     ("+fade in", EffectKind::FadeIn),
                                     ("+fade out", EffectKind::FadeOut),
@@ -8049,6 +8080,7 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::VideoDenoise => "video denoise",
         EffectKind::Curves => "curves",
         EffectKind::ColorBalance => "color balance",
+        EffectKind::SelectiveColor => "selective color",
         EffectKind::FadeIn => "fade in",
         EffectKind::FadeOut => "fade out",
         EffectKind::ChromaKey => "chroma key",
@@ -8089,6 +8121,9 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::Curves => json!({"shadows": 0.0, "midtones": 0.0, "highlights": 0.0}),
         EffectKind::ColorBalance => {
             json!({"tone": "midtones", "red": 0.0, "green": 0.0, "blue": 0.0})
+        }
+        EffectKind::SelectiveColor => {
+            json!({"range": "reds", "cyan": 0.0, "magenta": 0.0, "yellow": 0.0, "black": 0.0})
         }
         EffectKind::ChromaKey => {
             json!({"color": "green", "similarity": 0.3, "blend": 0.1, "spill": 0.5})

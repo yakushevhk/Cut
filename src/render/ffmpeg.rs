@@ -3607,6 +3607,31 @@ fn eq_effect_filter(
     format!("eq={parameter}='{expression}':eval=frame")
 }
 
+fn selective_color_filter(effect: &crate::model::Effect) -> String {
+    let range = effect
+        .params
+        .get("range")
+        .and_then(|value| value.as_str())
+        .unwrap_or("reds");
+    let range = match range {
+        "yellows" | "greens" | "cyans" | "blues" | "magentas" | "whites" | "neutrals"
+        | "blacks" => range,
+        _ => "reds",
+    };
+    let cyan = number_param(&effect.params, "cyan", 0.0).clamp(-1.0, 1.0);
+    let magenta = number_param(&effect.params, "magenta", 0.0).clamp(-1.0, 1.0);
+    let yellow = number_param(&effect.params, "yellow", 0.0).clamp(-1.0, 1.0);
+    let black = number_param(&effect.params, "black", 0.0).clamp(-1.0, 1.0);
+    let correction = format!(
+        "{} {} {} {}",
+        format_number(cyan),
+        format_number(magenta),
+        format_number(yellow),
+        format_number(black)
+    );
+    format!("selectivecolor=correction_method=relative:{range}='{correction}'")
+}
+
 pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
     let mut filters = Vec::new();
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
@@ -3710,6 +3735,9 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
                     prefix = prefix,
                     channel = channel
                 ));
+            }
+            EffectKind::SelectiveColor => {
+                filters.push(selective_color_filter(effect));
             }
             EffectKind::Blur => {
                 let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
@@ -3876,6 +3904,9 @@ fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
                     prefix = prefix,
                     channel = channel
                 ));
+            }
+            EffectKind::SelectiveColor => {
+                filters.push(selective_color_filter(effect));
             }
             EffectKind::Blur => {
                 let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);

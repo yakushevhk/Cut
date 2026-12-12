@@ -504,6 +504,7 @@ pub enum EffectKind {
     VideoDenoise,
     Curves,
     ColorBalance,
+    SelectiveColor,
     FadeIn,
     FadeOut,
     ChromaKey,
