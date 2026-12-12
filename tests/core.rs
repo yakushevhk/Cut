@@ -2385,7 +2385,12 @@ fn export_animates_audio_pan() {
         .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
         .collect();
     let left: Vec<i64> = samples.iter().step_by(2).map(|v| i64::from(*v)).collect();
-    let right: Vec<i64> = samples.iter().skip(1).step_by(2).map(|v| i64::from(*v)).collect();
+    let right: Vec<i64> = samples
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .map(|v| i64::from(*v))
+        .collect();
     let rate = 48_000usize;
     let rms = |channel: &[i64], start: usize, end: usize| {
         let slice = &channel[start.min(channel.len())..end.min(channel.len())];

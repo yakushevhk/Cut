@@ -1450,6 +1450,7 @@ fn effect_key(kind: &crate::model::EffectKind) -> Option<&'static str> {
         crate::model::EffectKind::Vignette => Some("vignette"),
         crate::model::EffectKind::Pixelate => Some("pixelate"),
         crate::model::EffectKind::CornerPin => Some("corner_pin"),
+        crate::model::EffectKind::ChromaKey => Some("chroma_key"),
         _ => None,
     }
 }

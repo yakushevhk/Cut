@@ -1,6 +1,5 @@
 use crate::animation::{
-    animated_property, ffmpeg_keyframed_expression, master_volume_filter,
-    sample_keyframes,
+    animated_property, ffmpeg_keyframed_expression, master_volume_filter, sample_keyframes,
 };
 use crate::model::{
     BlendMode, Clip, EffectKind, MaskKind, Project, Transition, TransitionKind, ValidationError,
@@ -4937,8 +4936,29 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                 let similarity = number_param(&effect.params, "similarity", 0.3).clamp(0.01, 1.0);
                 let blend = number_param(&effect.params, "blend", 0.1).clamp(0.0, 1.0);
                 let spill = number_param(&effect.params, "spill", 0.5).clamp(0.0, 1.0);
+                let specs = vec![
+                    (
+                        "similarity".into(),
+                        "similarity".into(),
+                        0.3,
+                        0.01,
+                        1.0,
+                        0.01,
+                    ),
+                    ("blend".into(), "blend".into(), 0.1, 0.0, 1.0, 0.01),
+                ];
+                let (sendcmd, instance) = keyframed_sendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "chroma_key",
+                    &specs,
+                    "chromakey",
+                    frame_rate,
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
                 filters.push(format!(
-                    "chromakey={}:{}:{}",
+                    "{sendcmd}chromakey{instance}={}:{}:{}",
                     color,
                     format_number(similarity),
                     format_number(blend)

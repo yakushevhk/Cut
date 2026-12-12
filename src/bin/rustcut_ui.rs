@@ -6587,6 +6587,37 @@ impl eframe::App for RustcutApp {
                                             }
                                         }
                                     }
+                                    EffectKind::ParametricEq => {
+                                        for (key, range, label, default) in [
+                                            ("frequency", 20.0..=20000.0, "frequency", 1000.0),
+                                            ("gain", -24.0..=24.0, "gain db", 0.0),
+                                            ("width", 0.1..=10.0, "q width", 1.0),
+                                        ] {
+                                            let mut value = effect_amount(effect, key, default);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, range).text(label))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
+                                    EffectKind::StereoWidth => {
+                                        for (key, range, label, default) in [
+                                            ("delay", 1.0..=100.0, "delay ms", 20.0),
+                                            ("feedback", 0.0..=0.9, "feedback", 0.3),
+                                            ("crossfeed", 0.0..=0.8, "crossfeed", 0.3),
+                                            ("drymix", 0.0..=1.0, "dry mix", 0.8),
+                                        ] {
+                                            let mut value = effect_amount(effect, key, default);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, range).text(label))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
                                     EffectKind::PitchShift => {
                                         let mut semitones = effect_amount(effect, "semitones", 0.0);
                                         if ui
@@ -6789,6 +6820,8 @@ impl eframe::App for RustcutApp {
                                     ("+tremolo", EffectKind::Tremolo),
                                     ("+vibrato", EffectKind::Vibrato),
                                     ("+distort", EffectKind::Distortion),
+                                    ("+eq band", EffectKind::ParametricEq),
+                                    ("+width", EffectKind::StereoWidth),
                                     ("+video denoise", EffectKind::VideoDenoise),
                                     ("+curves", EffectKind::Curves),
                                     ("+color balance", EffectKind::ColorBalance),
@@ -6938,6 +6971,16 @@ impl eframe::App for RustcutApp {
                                     EffectKind::Distortion => vec![
                                         ("distortion", "drive"),
                                         ("distortion", "threshold"),
+                                    ],
+                                    EffectKind::ParametricEq => vec![
+                                        ("parametric_eq", "frequency"),
+                                        ("parametric_eq", "gain"),
+                                        ("parametric_eq", "width"),
+                                    ],
+                                    EffectKind::StereoWidth => vec![
+                                        ("stereo_width", "feedback"),
+                                        ("stereo_width", "crossfeed"),
+                                        ("stereo_width", "drymix"),
                                     ],
                                     EffectKind::Blur => vec![("blur", "sigma")],
                                     EffectKind::Vignette => vec![("vignette", "angle")],
@@ -8495,6 +8538,8 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
                                 | (EffectKind::NoiseGate, "noise_gate")
                                 | (EffectKind::PitchShift, "pitch_shift")
                                 | (EffectKind::Distortion, "distortion")
+                                | (EffectKind::ParametricEq, "parametric_eq")
+                                | (EffectKind::StereoWidth, "stereo_width")
                                 | (EffectKind::ChromaticAberration, "chromatic_aberration")
                                 | (EffectKind::ColorBalance, "color_balance")
                                 | (EffectKind::Curves, "curves")
@@ -8816,6 +8861,8 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::Tremolo => "tremolo",
         EffectKind::Vibrato => "vibrato",
         EffectKind::Distortion => "distortion",
+        EffectKind::ParametricEq => "parametric eq",
+        EffectKind::StereoWidth => "stereo width",
         EffectKind::VideoDenoise => "video denoise",
         EffectKind::Curves => "curves",
         EffectKind::ColorBalance => "color balance",
@@ -8873,6 +8920,10 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::Tremolo => json!({"frequency": 5.0, "depth": 0.5}),
         EffectKind::Vibrato => json!({"frequency": 5.0, "depth": 0.4}),
         EffectKind::Distortion => json!({"drive": 1.5, "threshold": 0.65}),
+        EffectKind::ParametricEq => json!({"frequency": 1000.0, "gain": 0.0, "width": 1.0}),
+        EffectKind::StereoWidth => {
+            json!({"delay": 20.0, "feedback": 0.3, "crossfeed": 0.3, "drymix": 0.8})
+        }
         EffectKind::VideoDenoise => json!({"strength": 4.0}),
         EffectKind::Curves => json!({"shadows": 0.0, "midtones": 0.0, "highlights": 0.0}),
         EffectKind::ColorBalance => {

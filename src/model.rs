@@ -506,6 +506,8 @@ pub enum EffectKind {
     Tremolo,
     Vibrato,
     Distortion,
+    ParametricEq,
+    StereoWidth,
     VideoDenoise,
     Curves,
     ColorBalance,

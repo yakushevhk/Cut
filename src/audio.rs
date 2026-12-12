@@ -339,6 +339,59 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                     format_number(drive)
                 ));
             }
+            EffectKind::ParametricEq => {
+                let specs = [
+                    ("frequency", "f", 1000.0, 20.0, 20000.0),
+                    ("gain", "g", 0.0, -24.0, 24.0),
+                    ("width", "width", 1.0, 0.1, 10.0),
+                ];
+                let (sendcmd, instance) = keyframed_asendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "parametric_eq",
+                    &specs,
+                    "equalizer",
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
+                let frequency =
+                    number_param(&effect.params, "frequency", 1000.0).clamp(20.0, 20000.0);
+                let gain = number_param(&effect.params, "gain", 0.0).clamp(-24.0, 24.0);
+                let width = number_param(&effect.params, "width", 1.0).clamp(0.1, 10.0);
+                filters.push(format!(
+                    "{sendcmd}equalizer{instance}=f={}:width_type=q:width={}:g={}",
+                    format_number(frequency),
+                    format_number(width),
+                    format_number(gain)
+                ));
+            }
+            EffectKind::StereoWidth => {
+                let specs = [
+                    ("feedback", "feedback", 0.3, 0.0, 0.9),
+                    ("crossfeed", "crossfeed", 0.3, 0.0, 0.8),
+                    ("drymix", "drymix", 0.8, 0.0, 1.0),
+                ];
+                let (sendcmd, instance) = keyframed_asendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "stereo_width",
+                    &specs,
+                    "stereowiden",
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
+                let delay = number_param(&effect.params, "delay", 20.0).clamp(1.0, 100.0);
+                let feedback = number_param(&effect.params, "feedback", 0.3).clamp(0.0, 0.9);
+                let crossfeed = number_param(&effect.params, "crossfeed", 0.3).clamp(0.0, 0.8);
+                let drymix = number_param(&effect.params, "drymix", 0.8).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "{sendcmd}stereowiden{instance}=delay={}:feedback={}:crossfeed={}:drymix={}",
+                    format_number(delay),
+                    format_number(feedback),
+                    format_number(crossfeed),
+                    format_number(drymix)
+                ));
+            }
             EffectKind::LoudnessNormalize => {
                 filters.push("loudnorm=I=-16:TP=-1.5:LRA=11".into());
             }
