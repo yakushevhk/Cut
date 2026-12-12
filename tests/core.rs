@@ -4221,3 +4221,68 @@ fn export_loop_source_repeats_media_to_full_duration() {
         "looped export must reach the full clip duration, got {duration}"
     );
 }
+
+#[test]
+fn fcpxml_roundtrip_preserves_clip_positions() {
+    let mut project = Project::new("rt", "rt", 1280, 720, 30.0);
+    let mut first = clip("fcpx-a", 0.0, 1.5);
+    first.source_in = 0.25;
+    let second = clip("fcpx-b", 1.5, 2.0);
+    project.tracks.push(Track {
+        id: "video-main".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![first, second],
+    });
+    let xml = rustcut::fcpxml::write_fcpxml(&project);
+    let imported = rustcut::fcpxml::read_fcpxml(&xml).expect("fcpxml import");
+    let clips: Vec<_> = imported
+        .tracks
+        .iter()
+        .flat_map(|track| track.clips.iter())
+        .collect();
+    assert_eq!(clips.len(), 2, "imported clips: {}", clips.len());
+    assert!((clips[0].timeline_start - 0.0).abs() < 0.02);
+    assert!((clips[0].duration - 1.5).abs() < 0.02);
+    assert!((clips[1].timeline_start - 1.5).abs() < 0.02);
+    assert!((clips[1].duration - 2.0).abs() < 0.02);
+}
+
+#[test]
+fn otio_roundtrip_preserves_clip_positions() {
+    let mut project = Project::new("rt", "rt", 1280, 720, 30.0);
+    let first = clip("otio-a", 0.0, 1.5);
+    let second = clip("otio-b", 1.5, 2.0);
+    project.tracks.push(Track {
+        id: "video-main".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![first, second],
+    });
+    let json_text = rustcut::otio::write_otio(&project).expect("otio export");
+    let imported = rustcut::otio::read_otio(&json_text).expect("otio import");
+    let clips: Vec<_> = imported
+        .tracks
+        .iter()
+        .flat_map(|track| track.clips.iter())
+        .collect();
+    assert_eq!(clips.len(), 2, "imported clips: {}", clips.len());
+    assert!((clips[0].duration - 1.5).abs() < 0.02);
+    assert!((clips[1].timeline_start - 1.5).abs() < 0.02);
+}
