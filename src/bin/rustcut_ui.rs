@@ -163,7 +163,7 @@ impl Default for RustcutApp {
             status: "open a project file or start with out/demo.project.json".into(),
             preview_time: -1.0,
             preview_scale: 0.5,
-            gpu_preview_enabled: false,
+            gpu_preview_enabled: true,
             show_safe_guides: false,
             preview_texture: None,
             preview_image: None,

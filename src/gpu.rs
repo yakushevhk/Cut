@@ -400,8 +400,16 @@ pub fn render_project_gpu_preview(
     time: f64,
     preview_scale: f64,
 ) -> Result<GpuPreviewFrame, String> {
-    let compositor = GpuCompositor::new()?;
-    render_project_gpu_preview_depth(project, time, preview_scale, 0, &compositor)
+    let compositor = shared_gpu_compositor()?;
+    render_project_gpu_preview_depth(project, time, preview_scale, 0, compositor)
+}
+
+fn shared_gpu_compositor() -> Result<&'static GpuCompositor, String> {
+    static COMPOSITOR: OnceLock<Result<GpuCompositor, String>> = OnceLock::new();
+    COMPOSITOR
+        .get_or_init(GpuCompositor::new)
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 fn render_project_gpu_preview_depth(
