@@ -747,14 +747,26 @@ fn collect_gpu_items(
                 .iter()
                 .find(|clip| clip.enabled && clip.timeline_start <= time && time < clip.end())
         {
-            items.push(GpuPreviewItem::Layer(decode_primary_layer(
-                project,
-                clip,
-                time,
-                canvas_width,
-                canvas_height,
-                scale_factor,
-            )?));
+            let layer = if clip.asset.media_type == AssetType::Text {
+                decode_text_layer(
+                    clip,
+                    time,
+                    canvas_width,
+                    canvas_height,
+                    scale_factor,
+                    project.frame_rate,
+                )?
+            } else {
+                decode_primary_layer(
+                    project,
+                    clip,
+                    time,
+                    canvas_width,
+                    canvas_height,
+                    scale_factor,
+                )?
+            };
+            items.push(GpuPreviewItem::Layer(layer));
         }
     }
     for track in &project.tracks {
