@@ -3585,3 +3585,33 @@ fn export_renders_text_and_generated_clips_on_video_tracks() {
         "export duration {duration}, expected 1.0"
     );
 }
+
+#[test]
+fn export_concat_timeline_is_frame_exact_across_many_clips() {
+    let unique = format!("rustcut-exact-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.frame_rate = 30.0;
+    let template = project.tracks[0].clips[0].clone();
+    project.tracks[0].clips.clear();
+    for index in 0..10 {
+        let mut clip = template.clone();
+        clip.id = format!("exact-{index}");
+        clip.timeline_start = index as f64 * 0.2;
+        clip.duration = 0.2;
+        clip.source_in = 0.0;
+        project.tracks[0].clips.push(clip);
+    }
+    let output = std::env::temp_dir().join(&unique).with_extension("mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .expect("concat export");
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 2.0).abs() < 0.05,
+        "concat of ten 0.2s clips must total 2.0s, got {duration}"
+    );
+}
