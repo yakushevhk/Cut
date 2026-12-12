@@ -4142,6 +4142,14 @@ impl eframe::App for RustcutApp {
                             if let Some(codec) = &info.audio_codec {
                                 details.push_str(&format!(" / {codec}"));
                             }
+                            if let Some(color_space) = &info.color_space {
+                                details.push_str(&format!(" {color_space}"));
+                            }
+                            if let Some(transfer) = &info.color_transfer
+                                && transfer != "bt709"
+                            {
+                                details.push_str(&format!("/{transfer}"));
+                            }
                             ui.label(details);
                         } else if let Some(error) = error {
                             ui.label(format!("probe failed: {error}"));

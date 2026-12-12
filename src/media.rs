@@ -14,6 +14,9 @@ pub struct MediaInfo {
     pub audio_codec: Option<String>,
     pub audio_sample_rate: Option<u32>,
     pub audio_channels: Option<u32>,
+    pub color_space: Option<String>,
+    pub color_transfer: Option<String>,
+    pub color_primaries: Option<String>,
 }
 
 impl MediaInfo {
@@ -173,6 +176,18 @@ fn parse_probe_json(bytes: &[u8]) -> Result<MediaInfo, ProbeError> {
             .and_then(|stream| stream.get("channels"))
             .and_then(Value::as_u64)
             .map(|value| value as u32),
+        color_space: video
+            .and_then(|stream| stream.get("color_space"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        color_transfer: video
+            .and_then(|stream| stream.get("color_transfer"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        color_primaries: video
+            .and_then(|stream| stream.get("color_primaries"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     })
 }
 
@@ -191,7 +206,7 @@ mod tests {
     fn parses_ffprobe_shape() {
         let json = br#"{
             "streams": [
-                {"codec_type":"video","codec_name":"h264","width":1920,"height":1080,"avg_frame_rate":"30000/1001"},
+                {"codec_type":"video","codec_name":"h264","width":1920,"height":1080,"avg_frame_rate":"30000/1001","color_space":"bt709","color_transfer":"bt709","color_primaries":"bt709"},
                 {"codec_type":"audio","codec_name":"aac","sample_rate":"48000","channels":2}
             ],
             "format": {"duration":"12.5"}
@@ -204,6 +219,7 @@ mod tests {
         assert_eq!(info.video_codec.as_deref(), Some("h264"));
         assert_eq!(info.audio_sample_rate, Some(48000));
         assert_eq!(info.audio_channels, Some(2));
+        assert_eq!(info.color_transfer.as_deref(), Some("bt709"));
     }
 
     #[test]
