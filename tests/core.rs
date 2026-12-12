@@ -1,6 +1,6 @@
 use rustcut::model::{
-    AssetRef, AssetType, Clip, Crop, Easing, Effect, EffectKind, Keyframe, KeyframeTrack, Marker, Mask, MaskKind,
-    Project, Track, TrackKind, Transform, Transition, TransitionKind,
+    AssetRef, AssetType, Clip, Crop, Easing, Effect, EffectKind, Keyframe, KeyframeTrack, Marker,
+    Mask, MaskKind, Project, Track, TrackKind, Transform, Transition, TransitionKind,
 };
 use rustcut::{Command, CommandEngine};
 
@@ -992,7 +992,6 @@ fn hdr_export_converts_color_metadata() {
     let _ = std::fs::remove_file(output);
 }
 
-
 #[test]
 fn brightness_amount_effect_changes_exported_video() {
     let unique = format!("rustcut-brightness-{}", std::process::id());
@@ -1061,9 +1060,12 @@ fn brightness_amount_effect_changes_exported_video() {
         .unwrap();
     assert!(frame.status.success());
     assert_eq!(frame.stdout.len(), 64 * 64 * 3);
-    let mean = frame.stdout.iter().map(|byte| *byte as f64).sum::<f64>()
-        / frame.stdout.len() as f64;
-    assert!(mean > 145.0, "brightness effect was not applied: mean {mean}");
+    let mean =
+        frame.stdout.iter().map(|byte| *byte as f64).sum::<f64>() / frame.stdout.len() as f64;
+    assert!(
+        mean > 145.0,
+        "brightness effect was not applied: mean {mean}"
+    );
     let _ = std::fs::remove_file(media);
     let _ = std::fs::remove_file(output);
 }
@@ -2124,6 +2126,89 @@ fn av1_export_uses_av1_codec() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "av1");
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn two_pass_loudness_normalizes_master_export() {
+    let unique = format!("rustcut-loudnorm-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x64:rate=10:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=3",
+            "-filter_complex",
+            "[1:a]volume=0.05[a]",
+            "-map",
+            "0:v",
+            "-map",
+            "[a]",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let mut project = Project::new("loudness-project", "loudness", 64, 64, 10.0);
+    let mut source = clip("loud", 0.0, 3.0);
+    source.asset.path = media.to_string_lossy().into_owned();
+    project.tracks.push(Track {
+        id: "video-loudness".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![source],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    let config = rustcut::render::ExportConfig {
+        normalize_audio: true,
+        ..rustcut::render::ExportConfig::default()
+    };
+    rustcut::render::export_project_with_config(&project, &output, &config).unwrap();
+    let probe = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-i",
+            output.to_str().unwrap(),
+            "-af",
+            "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&probe.stderr);
+    let start = stderr.rfind('{').unwrap();
+    let end = stderr.rfind('}').unwrap();
+    let measured: serde_json::Value = serde_json::from_str(&stderr[start..=end]).unwrap();
+    let input_i = measured["input_i"]
+        .as_str()
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!(
+        (input_i + 16.0).abs() < 1.5,
+        "input_i {input_i}, stderr {stderr}"
+    );
     let _ = std::fs::remove_file(media);
     let _ = std::fs::remove_file(output);
 }

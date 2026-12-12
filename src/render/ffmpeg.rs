@@ -294,9 +294,6 @@ pub fn export_project_gpu_with_config_cancelled(
         "-b:a".into(),
         config.audio_bitrate.clone(),
     ]);
-    if config.normalize_audio {
-        args.extend(["-af".into(), "loudnorm=I=-16:TP=-1.5:LRA=11".into()]);
-    }
     args.extend(["-movflags".into(), "+faststart".into()]);
     args.extend(video_quality_args(config));
     push_color_metadata(&mut args, config);
@@ -514,6 +511,7 @@ fn export_project_with_depth(
     let result = if result.is_ok() && depth == 0 {
         embed_marker_chapters(project, &output, config)
             .and_then(|_| apply_master_volume_export(project, &output, config))
+            .and_then(|_| apply_two_pass_loudness_export(&output, config))
             .and(result)
     } else {
         result
@@ -952,6 +950,136 @@ fn prune_render_cache(cache_dir: &Path, maximum_bytes: u64) {
     }
 }
 
+fn audio_output_codec_args(output: &Path, config: &ExportConfig) -> Vec<String> {
+    if output
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("wav"))
+    {
+        vec!["-c:a".into(), "pcm_s16le".into()]
+    } else {
+        vec![
+            "-c:a".into(),
+            config.audio_codec.clone(),
+            "-b:a".into(),
+            config.audio_bitrate.clone(),
+        ]
+    }
+}
+
+fn apply_two_pass_loudness_export(output: &Path, config: &ExportConfig) -> Result<(), ExportError> {
+    if !config.normalize_audio {
+        return Ok(());
+    }
+    let probe_args = vec![
+        "-hide_banner".into(),
+        "-i".into(),
+        output.to_string_lossy().into_owned(),
+        "-af".into(),
+        "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json".into(),
+        "-f".into(),
+        "null".into(),
+        "-".into(),
+    ];
+    let probe = Command::new("ffmpeg")
+        .args(&probe_args)
+        .output()
+        .map_err(ExportError::Spawn)?;
+    let stderr = String::from_utf8_lossy(&probe.stderr);
+    let Some(json_start) = stderr.rfind('{') else {
+        return Err(ExportError::InvalidInput(
+            "loudness measurement produced no JSON".into(),
+        ));
+    };
+    let Some(json_end) = stderr.rfind('}') else {
+        return Err(ExportError::InvalidInput(
+            "loudness measurement JSON was incomplete".into(),
+        ));
+    };
+    if json_end <= json_start {
+        return Err(ExportError::InvalidInput(
+            "loudness measurement JSON was malformed".into(),
+        ));
+    }
+    let measurement: serde_json::Value = serde_json::from_str(&stderr[json_start..=json_end])
+        .map_err(|error| {
+            ExportError::InvalidInput(format!("loudness measurement JSON parse failed: {error}"))
+        })?;
+    let field = |name: &str| -> Result<String, ExportError> {
+        measurement
+            .get(name)
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                ExportError::InvalidInput(format!("loudness measurement missing {name}"))
+            })
+    };
+    let filter = format!(
+        "loudnorm=I=-16:TP=-1.5:LRA=11:measured_I={}:measured_TP={}:measured_LRA={}:measured_thresh={}:offset={}:linear=true,aresample=48000:ocl=stereo",
+        field("input_i")?,
+        field("input_tp")?,
+        field("input_lra")?,
+        field("input_thresh")?,
+        field("target_offset")?
+    );
+    let extension = output
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("mp4");
+    let mut temporary_name = output
+        .file_name()
+        .unwrap_or_else(|| std::ffi::OsStr::new("export"))
+        .to_os_string();
+    temporary_name.push(format!(".loudnorm-{}.{}", std::process::id(), extension));
+    let temporary = output.with_file_name(temporary_name);
+    let video_probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "csv=p=0",
+            &output.to_string_lossy(),
+        ])
+        .output()
+        .map_err(ExportError::Spawn)?;
+    let has_video = !video_probe.stdout.is_empty();
+    let mut args = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-y".into(),
+        "-i".into(),
+        output.to_string_lossy().into_owned(),
+    ];
+    if has_video {
+        args.extend([
+            "-map".into(),
+            "0:v:0".into(),
+            "-map".into(),
+            "0:a:0".into(),
+            "-c:v".into(),
+            "copy".into(),
+        ]);
+    } else {
+        args.extend(["-map".into(), "0:a:0".into()]);
+    }
+    args.extend(["-af".into(), filter]);
+    args.extend(audio_output_codec_args(output, config));
+    args.extend(["-map_chapters".into(), "0".into()]);
+    args.push(temporary.to_string_lossy().into_owned());
+    let result = run_ffmpeg(&args, "two-pass loudness normalization");
+    if result.is_ok() && temporary.exists() {
+        fs::rename(&temporary, output)?;
+    } else {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
 fn apply_master_volume_export(
     project: &Project,
     output: &Path,
@@ -1216,9 +1344,6 @@ fn trim_export_range(output: &Path, work: &Path, config: &ExportConfig) -> Resul
         "-b:a".into(),
         config.audio_bitrate.clone(),
     ]);
-    if config.normalize_audio {
-        args.extend(["-af".into(), "loudnorm=I=-16:TP=-1.5:LRA=11".into()]);
-    }
     args.extend(["-movflags".into(), "+faststart".into()]);
     args.extend(video_quality_args(config));
     push_color_metadata(&mut args, config);
@@ -1329,9 +1454,6 @@ fn render_primary_concat(
         "-b:a".into(),
         config.audio_bitrate.clone(),
     ];
-    if config.normalize_audio {
-        args.extend(["-af".into(), "loudnorm=I=-16:TP=-1.5:LRA=11".into()]);
-    }
     args.extend(["-movflags".into(), "+faststart".into()]);
     args.extend(video_quality_args(config));
     push_color_metadata(&mut args, config);
@@ -1393,11 +1515,7 @@ fn render_primary_filter(
         video_label,
         final_video_filter(config)
     ));
-    let final_audio_chain = if config.normalize_audio {
-        "loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo"
-    } else {
-        "aformat=sample_rates=48000:channel_layouts=stereo"
-    };
+    let final_audio_chain = "aformat=sample_rates=48000:channel_layouts=stereo";
     filters.push(format!("[{audio_label}]{final_audio_chain}[afinal]"));
     args.extend([
         "-filter_complex".into(),
@@ -2782,11 +2900,7 @@ fn apply_composite_pass(
             final_labels.push("[duckedout]".into());
             final_labels
         };
-        let loudness = if config.normalize_audio {
-            "loudnorm=I=-16:TP=-1.5:LRA=11,"
-        } else {
-            ""
-        };
+        let loudness = "";
         parts.push(format!(
             "{}amix=inputs={}:duration=first:dropout_transition=0,{}alimiter=limit=0.95[aout]",
             final_labels.concat(),
