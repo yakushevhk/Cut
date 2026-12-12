@@ -82,6 +82,10 @@ struct Studio {
     focus_handle: FocusHandle,
     timeline_bounds: Option<Bounds<Pixels>>,
     preview_bounds: Option<Bounds<Pixels>>,
+    preview_img_bounds: Option<Bounds<Pixels>>,
+    preview_dragging: bool,
+    drag_origin: Option<(gpui::Point<gpui::Pixels>, String)>,
+    drag_base_transform: Option<(f64, f64)>,
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
     trimming_clip: Option<(String, TrimSide)>,
@@ -160,6 +164,10 @@ impl Studio {
             focus_handle: cx.focus_handle(),
             timeline_bounds: None,
             preview_bounds: None,
+            preview_img_bounds: None,
+            preview_dragging: false,
+            drag_origin: None,
+            drag_base_transform: None,
             ruler_bounds: None,
             dragging_clip: None,
             trimming_clip: None,
@@ -1154,11 +1162,84 @@ impl Studio {
                     .justify_center()
                     .overflow_hidden()
                     .when_some(self.preview.clone(), |el, image| {
+                        let img_entity = cx.entity();
+                        let canvas_w2 = canvas_w;
+                        let img_w2 = img_w;
                         el.child(
-                            img(image)
-                                .object_fit(ObjectFit::Contain)
+                            div()
+                                .id("preview-canvas")
                                 .w(px(img_w))
-                                .h(px(img_h)),
+                                .h(px(img_h))
+                                .on_prepaint(move |bounds, _window, cx| {
+                                    img_entity.update(cx, |state, _| {
+                                        state.preview_img_bounds = Some(bounds);
+                                    })
+                                })
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                        if let Some(sel) = this.selected_clip.clone() {
+                                            if this
+                                                .project()
+                                                .find_clip(&sel)
+                                                .map(|(_, c)| c.asset.media_type != rustcut::model::AssetType::Audio)
+                                                .unwrap_or(false)
+                                            {
+                                                this.preview_dragging = true;
+                                                this.drag_origin = Some((event.position, sel));
+                                                cx.notify();
+                                            }
+                                        }
+                                    }),
+                                )
+                                .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                                    if !this.preview_dragging {
+                                        return;
+                                    }
+                                    let Some((origin, clip_id)) = this.drag_origin.clone() else {
+                                        return;
+                                    };
+                                    let scale = if canvas_w2 > 0.0 {
+                                        img_w2 / canvas_w2
+                                    } else {
+                                        1.0
+                                    };
+                                    let dx = f32::from(event.position.x - origin.x) / scale.max(0.01);
+                                    let dy = f32::from(event.position.y - origin.y) / scale.max(0.01);
+                                    if let Some((_, clip)) = this.project().find_clip(&clip_id) {
+                                        let mut transform = clip.transform.clone();
+                                        let base = this.drag_base_transform.unwrap_or((transform.x, transform.y));
+                                        if this.drag_base_transform.is_none() {
+                                            this.drag_base_transform = Some((transform.x, transform.y));
+                                        }
+                                        transform.x = base.0 + dx as f64;
+                                        transform.y = base.1 + dy as f64;
+                                        this.execute(
+                                            Command::SetTransform {
+                                                clip_id: clip_id.clone(),
+                                                transform,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                }))
+                                .on_mouse_up(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        if this.preview_dragging {
+                                            this.preview_dragging = false;
+                                            this.drag_origin = None;
+                                            this.drag_base_transform = None;
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
+                                .child(
+                                    img(image)
+                                        .object_fit(ObjectFit::Contain)
+                                        .w(px(img_w))
+                                        .h(px(img_h)),
+                                ),
                         )
                     }),
             )
