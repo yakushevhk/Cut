@@ -4748,6 +4748,39 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                     ));
                 }
             }
+            EffectKind::Glitch => {
+                let amount = number_param(&effect.params, "amount", 0.5).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "rgbashift=rh={}:rv=0:gh=0:gv={}:bh={}:bv=0,noise=alls={}:allf=t+u",
+                    format_number(2.0 + amount * 10.0),
+                    format_number(amount * 5.0),
+                    format_number(-2.0 - amount * 10.0),
+                    format_number(2.0 + amount * 14.0)
+                ));
+            }
+            EffectKind::Vhs => {
+                let amount = number_param(&effect.params, "amount", 0.6).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "pad=iw+8:ih:4:0:color=black,crop=iw-8:ih:'4+{}*sin(2*PI*t*3)':0,noise=alls={}:allf=t,eq=saturation={}:contrast={},rgbashift=rh={}:bv={}",
+                    format_number(1.0 + amount * 2.0),
+                    format_number(2.0 + amount * 8.0),
+                    format_number(0.9 - amount * 0.25),
+                    format_number(1.0 + amount * 0.12),
+                    format_number(1.0 + amount * 2.0),
+                    format_number(-1.0 - amount * 2.0)
+                ));
+            }
+            EffectKind::OldFilm => {
+                let amount = number_param(&effect.params, "amount", 0.6).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "noise=alls={}:allf=t,hue=s={}:h=8,eq=contrast={}:brightness={},vignette=PI/{}",
+                    format_number(3.0 + amount * 10.0),
+                    format_number((1.0 - amount * 0.75).max(0.0)),
+                    format_number(1.0 + amount * 0.1),
+                    format_number(-0.02 * amount),
+                    format_number(4.0 - amount.min(0.8))
+                ));
+            }
             EffectKind::EdgeDetect => {
                 let low = number_param(&effect.params, "low", 0.1).clamp(0.0, 1.0);
                 let high = number_param(&effect.params, "high", 0.4).clamp(0.0, 1.0);

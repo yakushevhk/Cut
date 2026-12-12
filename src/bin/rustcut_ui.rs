@@ -6389,6 +6389,15 @@ impl eframe::App for RustcutApp {
                                             }
                                         }
                                     }
+                                    EffectKind::Glitch | EffectKind::Vhs | EffectKind::OldFilm => {
+                                        let mut amount = effect_amount(effect, "amount", 0.6);
+                                        if ui
+                                            .add(egui::Slider::new(&mut amount, 0.0..=1.0).text("amount"))
+                                            .changed()
+                                        {
+                                            effect.params = json!({"amount": amount});
+                                        }
+                                    }
                                     EffectKind::VideoDenoise => {
                                         let mut strength = effect_amount(effect, "strength", 4.0);
                                         if ui
@@ -6667,6 +6676,9 @@ impl eframe::App for RustcutApp {
                                     ("+lens", EffectKind::LensDistortion),
                                     ("+skin", EffectKind::SkinSmooth),
                                     ("+amplify", EffectKind::Amplify),
+                                    ("+glitch", EffectKind::Glitch),
+                                    ("+vhs", EffectKind::Vhs),
+                                    ("+old film", EffectKind::OldFilm),
                                     ("+edges", EffectKind::EdgeDetect),
                                     ("+posterize", EffectKind::Posterize),
                                     ("+chroma", EffectKind::ChromaKey),
@@ -8683,6 +8695,9 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::LensDistortion => "lens distortion",
         EffectKind::SkinSmooth => "skin smooth",
         EffectKind::Amplify => "amplify",
+        EffectKind::Glitch => "glitch",
+        EffectKind::Vhs => "vhs",
+        EffectKind::OldFilm => "old film",
         EffectKind::EdgeDetect => "edge detect",
         EffectKind::Posterize => "posterize",
         EffectKind::FadeIn => "fade in",
