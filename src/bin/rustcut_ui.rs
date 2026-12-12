@@ -6520,6 +6520,7 @@ impl eframe::App for RustcutApp {
                                     EffectKind::Gamma => vec![("gamma", "amount")],
                                     EffectKind::HueRotate => vec![("hue_rotate", "degrees")],
                                     EffectKind::Temperature => vec![("temperature", "kelvin")],
+                                    EffectKind::VideoDenoise => vec![("video_denoise", "strength")],
                                     EffectKind::Blur => vec![("blur", "sigma")],
                                     EffectKind::Vignette => vec![("vignette", "angle")],
                                     EffectKind::Pixelate => vec![("pixelate", "size")],
@@ -8052,6 +8053,7 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
                                 | (EffectKind::Blur, "blur")
                                 | (EffectKind::Vignette, "vignette")
                                 | (EffectKind::Pixelate, "pixelate")
+                                | (EffectKind::VideoDenoise, "video_denoise")
                                 | (EffectKind::ChromaticAberration, "chromatic_aberration")
                                 | (EffectKind::ColorBalance, "color_balance")
                         )

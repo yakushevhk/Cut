@@ -3953,8 +3953,38 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64)
             }
             EffectKind::VideoDenoise => {
                 let strength = number_param(&effect.params, "strength", 4.0).clamp(0.0, 16.0);
+                let specs = vec![
+                    (
+                        "strength".into(),
+                        "luma_spatial".into(),
+                        4.0,
+                        0.0,
+                        16.0,
+                        1.0,
+                    ),
+                    (
+                        "strength".into(),
+                        "chroma_spatial".into(),
+                        4.0,
+                        0.0,
+                        16.0,
+                        0.75,
+                    ),
+                    ("strength".into(), "luma_tmp".into(), 4.0, 0.0, 24.0, 1.5),
+                    ("strength".into(), "chroma_tmp".into(), 4.0, 0.0, 24.0, 1.5),
+                ];
+                let (sendcmd, instance) = keyframed_sendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "video_denoise",
+                    &specs,
+                    "hqdn3d",
+                    frame_rate,
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
                 filters.push(format!(
-                    "hqdn3d={}:{}:{}:{}",
+                    "{sendcmd}hqdn3d{instance}={}:{}:{}:{}",
                     format_number(strength),
                     format_number(strength * 0.75),
                     format_number(strength * 1.5),
@@ -4290,8 +4320,38 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
             }
             EffectKind::VideoDenoise => {
                 let strength = number_param(&effect.params, "strength", 4.0).clamp(0.0, 16.0);
+                let specs = vec![
+                    (
+                        "strength".into(),
+                        "luma_spatial".into(),
+                        4.0,
+                        0.0,
+                        16.0,
+                        1.0,
+                    ),
+                    (
+                        "strength".into(),
+                        "chroma_spatial".into(),
+                        4.0,
+                        0.0,
+                        16.0,
+                        0.75,
+                    ),
+                    ("strength".into(), "luma_tmp".into(), 4.0, 0.0, 24.0, 1.5),
+                    ("strength".into(), "chroma_tmp".into(), 4.0, 0.0, 24.0, 1.5),
+                ];
+                let (sendcmd, instance) = keyframed_sendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "video_denoise",
+                    &specs,
+                    "hqdn3d",
+                    frame_rate,
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
                 filters.push(format!(
-                    "hqdn3d={}:{}:{}:{}",
+                    "{sendcmd}hqdn3d{instance}={}:{}:{}:{}",
                     format_number(strength),
                     format_number(strength * 0.75),
                     format_number(strength * 1.5),
