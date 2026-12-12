@@ -6513,27 +6513,28 @@ impl eframe::App for RustcutApp {
                                 "mask.rotation".to_string(),
                             ];
                             for effect in &clip.effects {
-                                let effect_name = match effect.kind {
-                                    EffectKind::Brightness => Some("brightness"),
-                                    EffectKind::Contrast => Some("contrast"),
-                                    EffectKind::Saturation => Some("saturation"),
-                                    EffectKind::Gamma => Some("gamma"),
-                                    EffectKind::HueRotate => Some("hue_rotate"),
-                                    EffectKind::Temperature => Some("temperature"),
-                                    EffectKind::Blur => Some("blur"),
-                                    EffectKind::Vignette => Some("vignette"),
-                                    EffectKind::Pixelate => Some("pixelate"),
-                                    _ => None,
+                                let effect_parameters: Vec<(&str, &str)> = match effect.kind {
+                                    EffectKind::Brightness => vec![("brightness", "amount")],
+                                    EffectKind::Contrast => vec![("contrast", "amount")],
+                                    EffectKind::Saturation => vec![("saturation", "amount")],
+                                    EffectKind::Gamma => vec![("gamma", "amount")],
+                                    EffectKind::HueRotate => vec![("hue_rotate", "degrees")],
+                                    EffectKind::Temperature => vec![("temperature", "kelvin")],
+                                    EffectKind::Blur => vec![("blur", "sigma")],
+                                    EffectKind::Vignette => vec![("vignette", "angle")],
+                                    EffectKind::Pixelate => vec![("pixelate", "size")],
+                                    EffectKind::ChromaticAberration => vec![
+                                        ("chromatic_aberration", "horizontal"),
+                                        ("chromatic_aberration", "vertical"),
+                                    ],
+                                    EffectKind::ColorBalance => vec![
+                                        ("color_balance", "red"),
+                                        ("color_balance", "green"),
+                                        ("color_balance", "blue"),
+                                    ],
+                                    _ => Vec::new(),
                                 };
-                                if let Some(effect_name) = effect_name {
-                                    let parameter = match effect_name {
-                                        "hue_rotate" => "degrees",
-                                        "temperature" => "kelvin",
-                                        "blur" => "sigma",
-                                        "vignette" => "angle",
-                                        "pixelate" => "size",
-                                        _ => "amount",
-                                    };
+                                for (effect_name, parameter) in effect_parameters {
                                     properties.push(format!(
                                         "effect.{effect_name}.{parameter}"
                                     ));
@@ -8051,6 +8052,8 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
                                 | (EffectKind::Blur, "blur")
                                 | (EffectKind::Vignette, "vignette")
                                 | (EffectKind::Pixelate, "pixelate")
+                                | (EffectKind::ChromaticAberration, "chromatic_aberration")
+                                | (EffectKind::ColorBalance, "color_balance")
                         )
                     })
                     .and_then(|effect| effect.params.get(parameter))

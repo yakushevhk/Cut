@@ -3649,6 +3649,67 @@ fn keyframed_sendcmd_prefix(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
+fn keyframed_sendcmd_multi_prefix(
+    clip: &Clip,
+    effect: &crate::model::Effect,
+    effect_name: &str,
+    specs: &[(String, String, f64, f64, f64, f64)],
+    filter_name: &str,
+    frame_rate: f64,
+) -> Option<(String, String)> {
+    let animated_specs: Vec<_> = specs
+        .iter()
+        .filter(|(parameter, _, _, _, _, _)| {
+            let property = format!("effect.{effect_name}.{parameter}");
+            clip.keyframes
+                .iter()
+                .any(|track| track.property == property && track.points.len() > 1)
+        })
+        .collect();
+    if animated_specs.is_empty() {
+        return None;
+    }
+    let instance = effect_instance_name(effect);
+    let target = format!("{filter_name}@{instance}");
+    let duration = clip.duration.max(0.001);
+    let step = (1.0 / frame_rate.clamp(1.0, 120.0)).max(duration / 240.0);
+    let steps = (duration / step).ceil().max(1.0) as usize;
+    let mut commands = String::new();
+    for index in 0..=steps {
+        let start = index as f64 * step;
+        let end = ((index + 1) as f64 * step).min(duration.max(step));
+        let mut interval = Vec::new();
+        for (parameter, command_parameter, default, minimum, maximum, scale) in &animated_specs {
+            let property = format!("effect.{effect_name}.{parameter}");
+            let Some(track) = clip
+                .keyframes
+                .iter()
+                .find(|track| track.property == property)
+            else {
+                continue;
+            };
+            let value = sample_keyframes(&track.points, start.min(duration))
+                .unwrap_or_else(|| number_param(&effect.params, parameter, *default))
+                .clamp(*minimum, *maximum)
+                * scale;
+            interval.push(format!(
+                "[enter] {target} {command_parameter} {}",
+                format_number(value)
+            ));
+        }
+        if !interval.is_empty() {
+            commands.push_str(&format!(
+                "{}-{} {};",
+                format_number(start),
+                format_number(end.max(start + 0.000_001)),
+                interval.join(",")
+            ));
+        }
+    }
+    Some((format!("sendcmd='{commands}',"), instance))
+}
+
 fn effect_amount_expression(
     clip: &Clip,
     effect: &crate::model::Effect,
@@ -3826,13 +3887,26 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64)
                     "highlights" => ("h", "h"),
                     _ => ("m", "m"),
                 };
+                let specs = vec![
+                    ("red".into(), format!("r{prefix}"), 0.0, -1.0, 1.0, 1.0),
+                    ("green".into(), format!("g{channel}"), 0.0, -1.0, 1.0, 1.0),
+                    ("blue".into(), format!("b{channel}"), 0.0, -1.0, 1.0, 1.0),
+                ];
+                let (sendcmd, instance) = keyframed_sendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "color_balance",
+                    &specs,
+                    "colorbalance",
+                    frame_rate,
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
                 filters.push(format!(
-                    "colorbalance=r{prefix}={}:g{channel}={}:b{channel}={}",
+                    "{sendcmd}colorbalance{instance}=r{prefix}={}:g{channel}={}:b{channel}={}",
                     format_number(red),
                     format_number(green),
-                    format_number(blue),
-                    prefix = prefix,
-                    channel = channel
+                    format_number(blue)
                 ));
             }
             EffectKind::SelectiveColor => {
@@ -4098,13 +4172,26 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                     "highlights" => ("h", "h"),
                     _ => ("m", "m"),
                 };
+                let specs = vec![
+                    ("red".into(), format!("r{prefix}"), 0.0, -1.0, 1.0, 1.0),
+                    ("green".into(), format!("g{channel}"), 0.0, -1.0, 1.0, 1.0),
+                    ("blue".into(), format!("b{channel}"), 0.0, -1.0, 1.0, 1.0),
+                ];
+                let (sendcmd, instance) = keyframed_sendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "color_balance",
+                    &specs,
+                    "colorbalance",
+                    frame_rate,
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
                 filters.push(format!(
-                    "colorbalance=r{prefix}={}:g{channel}={}:b{channel}={}",
+                    "{sendcmd}colorbalance{instance}=r{prefix}={}:g{channel}={}:b{channel}={}",
                     format_number(red),
                     format_number(green),
-                    format_number(blue),
-                    prefix = prefix,
-                    channel = channel
+                    format_number(blue)
                 ));
             }
             EffectKind::SelectiveColor => {
@@ -4113,8 +4200,24 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
             EffectKind::ChromaticAberration => {
                 let horizontal = number_param(&effect.params, "horizontal", 2.0).clamp(-64.0, 64.0);
                 let vertical = number_param(&effect.params, "vertical", 0.0).clamp(-64.0, 64.0);
+                let specs = vec![
+                    ("horizontal".into(), "rh".into(), 2.0, -64.0, 64.0, 1.0),
+                    ("horizontal".into(), "gh".into(), 2.0, -64.0, 64.0, -1.0),
+                    ("vertical".into(), "rv".into(), 0.0, -64.0, 64.0, 1.0),
+                    ("vertical".into(), "bv".into(), 0.0, -64.0, 64.0, -1.0),
+                ];
+                let (prefix, instance) = keyframed_sendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "chromatic_aberration",
+                    &specs,
+                    "rgbashift",
+                    frame_rate,
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
                 filters.push(format!(
-                    "rgbashift=rh={}:rv={}:gh={}:gv={}:bh={}:bv={}:edge=wrap",
+                    "{prefix}rgbashift{instance}=rh={}:rv={}:gh={}:gv={}:bh={}:bv={}:edge=wrap",
                     format_number(horizontal),
                     format_number(vertical),
                     format_number(-horizontal),
