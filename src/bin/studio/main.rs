@@ -665,6 +665,36 @@ impl Studio {
         }
     }
 
+    fn close_gap_at_playhead(&mut self, cx: &mut Context<Self>) {
+        let time = self.playhead;
+        let mut target = None;
+        for track in &self.project().tracks {
+            let mut intervals: Vec<(f64, f64)> = track
+                .clips
+                .iter()
+                .map(|clip| (clip.timeline_start, clip.timeline_start + clip.duration))
+                .collect();
+            intervals.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            let mut cursor = 0.0_f64;
+            for (start, end) in &intervals {
+                if *start > cursor + 0.001 && time >= cursor - 0.001 && time < *start {
+                    target = Some((track.id.clone(), (cursor + start) / 2.0));
+                    break;
+                }
+                cursor = cursor.max(*end);
+            }
+            if target.is_some() {
+                break;
+            }
+        }
+        if let Some((track_id, at)) = target {
+            self.execute(Command::CloseGap { track_id, at }, cx);
+        } else {
+            self.status = "no gap at playhead".into();
+            cx.notify();
+        }
+    }
+
     fn add_track(&mut self, kind: rustcut::model::TrackKind, cx: &mut Context<Self>) {
         let label = match kind {
             rustcut::model::TrackKind::Video => "video",
@@ -1112,6 +1142,15 @@ impl Studio {
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.add_track(rustcut::model::TrackKind::Audio, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("close-gap")
+                            .label("close gap")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_gap_at_playhead(cx);
                             })),
                     )
                     .child(
