@@ -2550,7 +2550,7 @@ fn export_supports_full_visual_effect_catalog() {
         .enumerate()
         .map(|(index, kind)| Effect {
             id: format!("fx{index}"),
-            kind: kind.clone(),
+            kind: *kind,
             enabled: true,
             params: serde_json::json!({}),
         })
@@ -2627,7 +2627,7 @@ fn audio_mix_supports_full_audio_effect_catalog() {
         .enumerate()
         .map(|(index, kind)| Effect {
             id: format!("afx{index}"),
-            kind: kind.clone(),
+            kind: *kind,
             enabled: true,
             params: serde_json::json!({}),
         })
@@ -2724,7 +2724,7 @@ fn export_chains_full_transition_catalog() {
         clip.source_in = (index as f64 * 0.3).min(18.0);
         clip.transition_out = Some(Transition {
             id: format!("txn{index}"),
-            kind: kind.clone(),
+            kind: *kind,
             duration: 0.2,
             alignment: rustcut::model::TransitionAlignment::Center,
         });
