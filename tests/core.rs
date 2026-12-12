@@ -3064,6 +3064,89 @@ fn tiny_media(unique: &str) -> std::path::PathBuf {
 }
 
 #[test]
+fn overlay_opacity_keyframes_evaluate_clip_local_time() {
+    let unique = format!("rustcut-opacity-anim-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    // black base so brightness is purely overlay-driven
+    let black = std::env::temp_dir().join(format!("{unique}-black")).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=black:size=64x64:rate=10:duration=1",
+            "-pix_fmt", "yuv420p", black.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    project.tracks[0].clips[0].asset.path = black.to_string_lossy().into_owned();
+    // overlay starts at timeline 1.0 (mid-timeline) with clip-local opacity
+    // keyframes 0->1 across its 1s duration. At timeline 1.5 (local 0.5)
+    // opacity must be 0.5 — not the timeline-absolute value.
+    let mut overlay = clip("opaoverlay", 1.0, 1.0);
+    overlay.asset.path = media.to_string_lossy().into_owned();
+    overlay.keyframes.push(KeyframeTrack {
+        property: "opacity".into(),
+        points: vec![
+            Keyframe { time: 0.0, value: 0.0, easing: Easing::Linear, bezier: None },
+            Keyframe { time: 1.0, value: 1.0, easing: Easing::Linear, bezier: None },
+        ],
+    });
+    project.tracks.push(Track {
+        id: "opacity-track".into(),
+        name: "overlay".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![overlay],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project(&project, &output).unwrap();
+    let frame = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner", "-loglevel", "error",
+            "-ss", "1.5", "-i", output.to_str().unwrap(),
+            "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+        ])
+        .output()
+        .unwrap();
+    assert!(frame.status.success());
+    // base testsrc2 frame mean plus half-opacity overlay contribution — the
+    // exact value depends on content, but timeline-absolute evaluation would
+    // show opacity 1.0 while clip-local gives 0.5; compare against a static
+    // opacity 1.0 render of the same project.
+    let mut full = project.clone();
+    full.tracks[1].clips[0].keyframes.clear();
+    full.tracks[1].clips[0].opacity = 1.0;
+    let full_output = std::env::temp_dir().join(format!("{unique}-full")).with_extension("mp4");
+    rustcut::render::export_project(&full, &full_output).unwrap();
+    let full_frame = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner", "-loglevel", "error",
+            "-ss", "1.5", "-i", full_output.to_str().unwrap(),
+            "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+        ])
+        .output()
+        .unwrap();
+    let mean = frame.stdout.iter().map(|b| *b as f64).sum::<f64>() / frame.stdout.len() as f64;
+    let full_mean =
+        full_frame.stdout.iter().map(|b| *b as f64).sum::<f64>() / full_frame.stdout.len() as f64;
+    let ratio = mean / full_mean.max(1.0);
+    assert!(
+        (ratio - 0.5).abs() < 0.18,
+        "clip-local opacity at mid-fade should be half of full opacity: mean={mean} full={full_mean} ratio={ratio}"
+    );
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_file(full_output);
+}
+
+#[test]
 fn export_supports_full_blend_mode_catalog() {
     let unique = format!("rustcut-blend-matrix-{}", std::process::id());
     let media = tiny_media(&unique);

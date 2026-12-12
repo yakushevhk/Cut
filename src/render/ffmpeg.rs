@@ -3127,12 +3127,12 @@ fn append_visual_composite_filters(
                     clip,
                     "transform.rotation_degrees",
                     clip.transform.rotation_degrees,
-                    0.0,
+                    start,
                 )
             );
             let opacity_expression = format!(
                 "min(max({},0),1)",
-                keyframed_time_expression_with_var(clip, "opacity", clip.opacity, 0.0, "T")
+                keyframed_time_expression_with_var(clip, "opacity", clip.opacity, start, "T")
             );
             let mut effect_prefix = Vec::new();
             if let Some(color) = input_color_normalize_filter(clip, config) {
