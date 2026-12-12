@@ -1339,6 +1339,102 @@ impl Studio {
                     );
                 }
                 column = column.child(tf_column);
+                // blend mode cycler
+                let clip_id_bl = clip_id.clone();
+                let current_blend = format!("{:?}", clip.blend_mode);
+                column = column.child(
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("blend"),
+                        )
+                        .child(
+                            Button::new("blend-cycle")
+                                .label(current_blend.to_lowercase())
+                                .xsmall()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some((_, clip)) =
+                                        this.project().find_clip(&clip_id_bl).map(|(t, c)| (t, c.clone()))
+                                    {
+                                        let modes = rustcut::model::BlendMode::all();
+                                        let index = modes
+                                            .iter()
+                                            .position(|mode| *mode == clip.blend_mode)
+                                            .unwrap_or(0);
+                                        let next = modes[(index + 1) % modes.len()];
+                                        this.execute(
+                                            Command::SetBlendMode {
+                                                clip_id: clip_id_bl.clone(),
+                                                blend_mode: next,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                })),
+                        ),
+                );
+                // crop steppers
+                column = column.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("crop"),
+                );
+                let clip_id_cr = clip_id.clone();
+                let crop_rows: [(&str, f64); 4] = [
+                    ("left", clip.crop.left),
+                    ("right", clip.crop.right),
+                    ("top", clip.crop.top),
+                    ("bottom", clip.crop.bottom),
+                ];
+                let mut cr_row = h_flex().gap_1().items_center();
+                for (label, value) in crop_rows {
+                    let clip_id_a = clip_id_cr.clone();
+                    cr_row = cr_row.child(
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("{} {:.0}", label, value)),
+                            )
+                            .child(
+                                Button::new(format!("crop-{}", label))
+                                    .label("+10")
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some((_, clip)) = this
+                                            .project()
+                                            .find_clip(&clip_id_a)
+                                            .map(|(t, c)| (t, c.clone()))
+                                        {
+                                            let mut crop = clip.crop.clone();
+                                            match label {
+                                                "left" => crop.left += 10.0,
+                                                "right" => crop.right += 10.0,
+                                                "top" => crop.top += 10.0,
+                                                _ => crop.bottom += 10.0,
+                                            }
+                                            this.execute(
+                                                Command::SetCrop {
+                                                    clip_id: clip_id_a.clone(),
+                                                    crop,
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                            ),
+                    );
+                }
+                column = column.child(cr_row);
                 column = column.child(
                     div()
                         .text_xs()

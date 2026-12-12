@@ -213,6 +213,27 @@ pub enum BlendMode {
     Subtract,
 }
 
+impl BlendMode {
+    pub fn all() -> Vec<BlendMode> {
+        vec![
+            BlendMode::Normal,
+            BlendMode::Add,
+            BlendMode::Multiply,
+            BlendMode::Screen,
+            BlendMode::Overlay,
+            BlendMode::Darken,
+            BlendMode::Lighten,
+            BlendMode::Difference,
+            BlendMode::Exclusion,
+            BlendMode::HardLight,
+            BlendMode::SoftLight,
+            BlendMode::Burn,
+            BlendMode::Dodge,
+            BlendMode::Subtract,
+        ]
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MaskKind {
