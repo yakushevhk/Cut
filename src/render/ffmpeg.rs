@@ -2637,7 +2637,24 @@ pub fn render_preview_ppm(
     });
     let active_layers: Vec<VisualLayer> = collect_visual_layers(project)
         .into_iter()
-        .filter(|layer| layer.clip.timeline_start <= time && time < layer.clip.end())
+        .filter(|layer| {
+            let (window_start, window_end) = match layer.transition_envelope {
+                Some((start, end, outgoing)) => (
+                    if outgoing {
+                        layer.clip.timeline_start
+                    } else {
+                        layer.clip.timeline_start.min(start)
+                    },
+                    if outgoing {
+                        layer.clip.end().max(end)
+                    } else {
+                        layer.clip.end()
+                    },
+                ),
+                None => (layer.clip.timeline_start, layer.clip.end()),
+            };
+            window_start <= time && time < window_end
+        })
         .collect();
 
     let mut args = vec![
@@ -2747,6 +2764,7 @@ pub fn render_preview_ppm(
     }
     for (visual_index, layer) in active_layers.into_iter().enumerate() {
         let clip = layer.clip;
+        let layer_envelope = layer.transition_envelope;
         match layer.kind {
             VisualLayerKind::Media => {
                 let Some((media_index, _)) = media_inputs
@@ -2765,6 +2783,7 @@ pub fn render_preview_ppm(
                     visual_index,
                     clip,
                     config,
+                    layer_envelope,
                 );
             }
             VisualLayerKind::Text => {
@@ -2849,6 +2868,7 @@ fn push_preview_media_layer(
     index: usize,
     clip: &Clip,
     config: &ExportConfig,
+    transition_envelope: Option<(f64, f64, bool)>,
 ) {
     let overlay_label = format!("pov{index}");
     let output_label = format!("pvout{index}");
@@ -2867,7 +2887,16 @@ fn push_preview_media_layer(
         clip.transform.scale_y,
     )
     .max(0.001);
-    let opacity = animated_property(clip, "opacity", local_time, clip.opacity).clamp(0.0, 1.0);
+    let envelope_opacity = match transition_envelope {
+        Some((start, end, outgoing)) => {
+            let progress = ((time - start) / (end - start).max(0.000_001)).clamp(0.0, 1.0);
+            if outgoing { 1.0 - progress } else { progress }
+        }
+        None => 1.0,
+    };
+    let opacity = (animated_property(clip, "opacity", local_time, clip.opacity)
+        * envelope_opacity)
+        .clamp(0.0, 1.0);
     let x = animated_property(clip, "transform.x", local_time, clip.transform.x);
     let y = animated_property(clip, "transform.y", local_time, clip.transform.y);
     let rotation_degrees = animated_property(
