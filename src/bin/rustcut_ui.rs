@@ -1471,6 +1471,63 @@ impl RustcutApp {
         };
     }
 
+    fn auto_white_balance_selected(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((_, clip)) = project.find_clip(&selected) else {
+            return;
+        };
+        if !matches!(clip.asset.media_type, AssetType::Video | AssetType::Image) {
+            self.status = "select a video or image clip for auto color".into();
+            return;
+        }
+        let source_time = if clip.asset.media_type == AssetType::Video {
+            let elapsed = (self.playhead - clip.timeline_start).max(0.0) * clip.speed;
+            if clip.reverse {
+                clip.source_out() - elapsed
+            } else {
+                clip.source_in + elapsed
+            }
+        } else {
+            0.0
+        };
+        match analyze_white_balance(
+            &clip.asset.path,
+            source_time,
+            clip.asset.media_type == AssetType::Video,
+        ) {
+            Ok((red, green, blue)) => {
+                let mut effects = clip.effects.clone();
+                effects.retain(|effect| {
+                    !matches!(
+                        &effect.kind,
+                        EffectKind::Custom(filter)
+                            if filter.starts_with("colorchannelmixer=rr=")
+                    )
+                });
+                effects.push(Effect {
+                    id: unique_id("auto-color"),
+                    kind: EffectKind::Custom(format!(
+                        "colorchannelmixer=rr={red:.4}:gg={green:.4}:bb={blue:.4}"
+                    )),
+                    enabled: true,
+                    params: json!({}),
+                });
+                self.execute(Command::SetEffects {
+                    clip_id: selected,
+                    effects,
+                });
+                self.status =
+                    format!("auto white balance applied ({red:.2}, {green:.2}, {blue:.2})");
+            }
+            Err(error) => self.status = format!("auto color analysis failed: {error}"),
+        }
+    }
+
     fn normalize_selected_audio(&mut self) {
         let Some(selected) = self.selected_clip.clone() else {
             return;
@@ -4155,6 +4212,9 @@ impl eframe::App for RustcutApp {
                                     }
                                     if ui.small_button("normalize").clicked() {
                                         self.normalize_selected_audio();
+                                    }
+                                    if ui.small_button("auto color").clicked() {
+                                        self.auto_white_balance_selected();
                                     }
                                     if ui.small_button("motion track").clicked() {
                                         self.start_motion_tracking();
@@ -7981,6 +8041,55 @@ fn track_center_motion(
     ])
 }
 
+fn analyze_white_balance(
+    path: &str,
+    source_time: f64,
+    is_video: bool,
+) -> Result<(f64, f64, f64), String> {
+    let mut args = vec![
+        "-hide_banner".to_string(),
+        "-loglevel".to_string(),
+        "error".to_string(),
+    ];
+    if is_video {
+        args.extend(["-ss".to_string(), format!("{source_time:.6}")]);
+    }
+    args.extend([
+        "-i".to_string(),
+        path.to_string(),
+        "-frames:v".to_string(),
+        "1".to_string(),
+        "-vf".to_string(),
+        "scale=64:64".to_string(),
+        "-f".to_string(),
+        "rawvideo".to_string(),
+        "-pix_fmt".to_string(),
+        "rgb24".to_string(),
+        "pipe:1".to_string(),
+    ]);
+    let output = ProcessCommand::new("ffmpeg")
+        .args(args)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    if output.stdout.len() != 64 * 64 * 3 {
+        return Err("white-balance frame size mismatch".into());
+    }
+    let mut sums = [0.0f64; 3];
+    for pixel in output.stdout.as_chunks::<3>().0 {
+        for channel in 0..3 {
+            sums[channel] += f64::from(pixel[channel]);
+        }
+    }
+    let count = (64 * 64) as f64;
+    let means = [sums[0] / count, sums[1] / count, sums[2] / count];
+    let target = (means[0] * 0.299 + means[1] * 0.587 + means[2] * 0.114).max(1.0);
+    let gain = |channel: usize| (target / means[channel].max(1.0)).clamp(0.72, 1.38);
+    Ok((gain(0), gain(1), gain(2)))
+}
+
 fn detect_beat_times(path: &str) -> Result<Vec<f64>, String> {
     let output = ProcessCommand::new("ffmpeg")
         .args([
@@ -8318,6 +8427,35 @@ mod tests {
         assert_eq!(tracks.len(), 5);
         assert!(tracks[0].points.len() >= 8);
         assert!(tracks[1].points.len() >= 8);
+    }
+
+    #[test]
+    fn white_balance_analysis_corrects_color_cast() {
+        let media =
+            std::env::temp_dir().join(format!("rustcut-white-balance-{}.png", std::process::id()));
+        let status = ProcessCommand::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=64x64",
+                "-frames:v",
+                "1",
+            ])
+            .arg(&media)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let (red, green, blue) =
+            analyze_white_balance(&media.to_string_lossy(), 0.0, false).unwrap();
+        assert!(red < 1.0, "red gain {red}");
+        assert!(green > 1.0, "green gain {green}");
+        assert!(blue > 1.0, "blue gain {blue}");
+        let _ = std::fs::remove_file(media);
     }
 
     #[test]
