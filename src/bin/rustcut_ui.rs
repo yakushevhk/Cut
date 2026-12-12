@@ -88,6 +88,7 @@ struct RustcutApp {
     attribute_clipboard: Option<AttributeClipboard>,
     effects_clipboard: Vec<Effect>,
     keyframes_clipboard: Vec<KeyframeTrack>,
+    effect_template_name: String,
     paste_insert_mode: bool,
     speed_rate_stretch: bool,
     auto_proxy: bool,
@@ -195,6 +196,7 @@ impl Default for RustcutApp {
             attribute_clipboard: None,
             effects_clipboard: Vec::new(),
             keyframes_clipboard: Vec::new(),
+            effect_template_name: "template".into(),
             paste_insert_mode: false,
             speed_rate_stretch: true,
             auto_proxy: true,
@@ -1745,6 +1747,87 @@ impl RustcutApp {
         } else {
             "planar tracking primary video for selected overlay...".into()
         };
+    }
+
+    fn save_effect_template(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some((_, clip)) = self
+            .project()
+            .and_then(|project| project.find_clip(&selected))
+        else {
+            return;
+        };
+        let name = sanitize_template_name(&self.effect_template_name);
+        if name.is_empty() {
+            self.status = "template name is empty".into();
+            return;
+        }
+        let template = EffectTemplate {
+            effects: clip.effects.clone(),
+            keyframes: clip
+                .keyframes
+                .iter()
+                .filter(|track| track.property.starts_with("effect."))
+                .cloned()
+                .collect(),
+        };
+        let directory = effect_template_directory();
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            self.status = format!("template directory failed: {error}");
+            return;
+        }
+        let path = directory.join(format!("{name}.json"));
+        match serde_json::to_string_pretty(&template)
+            .map_err(|error| error.to_string())
+            .and_then(|json| std::fs::write(&path, json).map_err(|error| error.to_string()))
+        {
+            Ok(()) => self.status = format!("effect template saved: {name}"),
+            Err(error) => self.status = format!("effect template save failed: {error}"),
+        }
+    }
+
+    fn apply_effect_template(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(clip) = self
+            .project()
+            .and_then(|project| project.find_clip(&selected))
+            .map(|(_, clip)| clip.clone())
+        else {
+            return;
+        };
+        let name = sanitize_template_name(&self.effect_template_name);
+        let path = effect_template_directory().join(format!("{name}.json"));
+        let template = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|json| serde_json::from_str::<EffectTemplate>(&json).ok());
+        let Some(template) = template else {
+            self.status = format!("effect template not found: {name}");
+            return;
+        };
+        let mut keyframes = clip
+            .keyframes
+            .iter()
+            .filter(|track| !track.property.starts_with("effect."))
+            .cloned()
+            .collect::<Vec<_>>();
+        keyframes.extend(template.keyframes);
+        self.execute(Command::Batch {
+            commands: vec![
+                Command::SetEffects {
+                    clip_id: selected.clone(),
+                    effects: template.effects,
+                },
+                Command::SetKeyframes {
+                    clip_id: selected,
+                    keyframes,
+                },
+            ],
+        });
+        self.status = format!("effect template applied: {name}");
     }
 
     fn synchronize_audio_selected(&mut self) {
@@ -6346,6 +6429,19 @@ impl eframe::App for RustcutApp {
                             }
 
                             ui.horizontal_wrapped(|ui| {
+                                ui.label("effect template");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.effect_template_name)
+                                        .desired_width(90.0),
+                                );
+                                if ui.small_button("save").clicked() {
+                                    self.save_effect_template();
+                                }
+                                if ui.small_button("apply").clicked() {
+                                    self.apply_effect_template();
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("presets");
                                 for preset in ["shake", "punch", "spin", "flash", "vintage", "noir", "dream"] {
                                     if ui.small_button(preset).clicked() {
@@ -10015,6 +10111,34 @@ fn push_effect_once(effects: &mut Vec<Effect>, mut effect: Effect) {
         effect.id = unique_id("preset-effect");
         effects.push(effect);
     }
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct EffectTemplate {
+    effects: Vec<Effect>,
+    keyframes: Vec<KeyframeTrack>,
+}
+
+fn sanitize_template_name(name: &str) -> String {
+    name.chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+fn effect_template_directory() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".rustcut")
+        .join("effect-templates")
 }
 
 fn apply_clip_preset(
