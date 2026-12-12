@@ -25,7 +25,7 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as ProcessCommand, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
 fn main() -> eframe::Result {
@@ -6910,11 +6910,13 @@ fn desired_kind_label(kind: TrackKind) -> &'static str {
 }
 
 fn unique_id(prefix: &str) -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    format!("{prefix}-{nanos}")
+    let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}-{nanos}-{sequence}")
 }
 
 #[allow(clippy::too_many_arguments)]
