@@ -400,10 +400,29 @@ fn export_inner(
         progress.set_total(clips.len() + 1);
         progress.set_stage("rendering timeline");
     }
-    let mut segments = Vec::new();
-    let mut rendered_clips = 0usize;
-    let mut gap_segments = 0usize;
+    enum SegmentRenderJob<'a> {
+        Gap {
+            duration: f64,
+        },
+        Clip {
+            clip: &'a Clip,
+            pre_extension: f64,
+            post_extension: f64,
+        },
+        SharedCacheReference,
+    }
+
+    struct SegmentJob<'a> {
+        path: PathBuf,
+        timeline_duration: f64,
+        transition_out: Option<crate::model::Transition>,
+        render_job: SegmentRenderJob<'a>,
+    }
+
+    let mut jobs = Vec::new();
     let mut cursor = 0.0;
+    let mut gap_segments = 0usize;
+    let mut seen_cache_paths = std::collections::HashSet::new();
     let cache_dir = output
         .parent()
         .unwrap_or_else(|| Path::new("."))
@@ -411,19 +430,21 @@ fn export_inner(
     fs::create_dir_all(&cache_dir)?;
 
     for (clip_index, clip) in clips.iter().enumerate() {
-        if export_cancelled(cancelled.as_ref()) {
-            return Err(ExportError::Cancelled);
-        }
         if clip.timeline_start > cursor + 0.000_001 {
             let gap_duration = clip.timeline_start - cursor;
             let gap_path = gap_cache_path(&cache_dir, project, gap_duration, config);
-            render_cached_segment(&gap_path, |path| {
-                render_gap(project, gap_duration, path, config)
-            })?;
-            segments.push(TimelineSegment {
+            let render_job = if seen_cache_paths.insert(gap_path.clone()) {
+                SegmentRenderJob::Gap {
+                    duration: gap_duration,
+                }
+            } else {
+                SegmentRenderJob::SharedCacheReference
+            };
+            jobs.push(SegmentJob {
                 path: gap_path,
                 timeline_duration: gap_duration,
                 transition_out: None,
+                render_job,
             });
             gap_segments += 1;
         }
@@ -445,24 +466,100 @@ fn export_inner(
             pre_extension,
             post_extension,
         );
-        render_cached_segment(&segment_path, |path| {
-            render_clip(project, clip, path, config, pre_extension, post_extension)
-        })?;
-        segments.push(TimelineSegment {
+        let render_job = if seen_cache_paths.insert(segment_path.clone()) {
+            SegmentRenderJob::Clip {
+                clip,
+                pre_extension,
+                post_extension,
+            }
+        } else {
+            SegmentRenderJob::SharedCacheReference
+        };
+        jobs.push(SegmentJob {
             path: segment_path,
             timeline_duration: clip.duration,
             transition_out: clip.transition_out.clone(),
+            render_job,
         });
-        rendered_clips += 1;
         cursor = cursor.max(clip.end());
-        if let Some(progress) = &progress {
-            progress.advance(format!(
-                "rendered clip {} of {}",
-                clip_index + 1,
-                clips.len()
-            ));
-        }
     }
+
+    let rendered_clips = clips.len();
+    let next_job = AtomicUsize::new(0);
+    let failure = Mutex::new(None);
+    let worker_count = jobs.len().min(2);
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            scope.spawn(|| {
+                loop {
+                    if export_cancelled(cancelled.as_ref())
+                        || failure.lock().is_ok_and(|failure| failure.is_some())
+                    {
+                        break;
+                    }
+                    let job_index = next_job.fetch_add(1, Ordering::Relaxed);
+                    let Some(job) = jobs.get(job_index) else {
+                        break;
+                    };
+                    let result = match &job.render_job {
+                        SegmentRenderJob::Gap { duration } => {
+                            render_cached_segment(&job.path, |path| {
+                                render_gap(project, *duration, path, config)
+                            })
+                        }
+                        SegmentRenderJob::Clip {
+                            clip,
+                            pre_extension,
+                            post_extension,
+                        } => render_cached_segment(&job.path, |path| {
+                            render_clip(
+                                project,
+                                clip,
+                                path,
+                                config,
+                                *pre_extension,
+                                *post_extension,
+                            )
+                        }),
+                        SegmentRenderJob::SharedCacheReference => Ok(()),
+                    };
+                    if let Err(error) = result {
+                        if let Ok(mut failure) = failure.lock()
+                            && failure.is_none()
+                        {
+                            *failure = Some(error);
+                        }
+                        break;
+                    }
+                    if matches!(job.render_job, SegmentRenderJob::Clip { .. })
+                        && let Some(progress) = &progress
+                    {
+                        progress.advance(format!(
+                            "rendered clip {} of {}",
+                            job_index + 1,
+                            clips.len()
+                        ));
+                    }
+                }
+            });
+        }
+    });
+    if export_cancelled(cancelled.as_ref()) {
+        return Err(ExportError::Cancelled);
+    }
+    if let Ok(mut failure) = failure.lock()
+        && let Some(error) = failure.take()
+    {
+        return Err(error);
+    }
+    let segments = jobs
+        .into_iter()
+        .map(|job| TimelineSegment {
+            path: job.path,
+            timeline_duration: job.timeline_duration,
+            transition_out: job.transition_out,
+        })
+        .collect::<Vec<_>>();
 
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent)?;
