@@ -10,6 +10,7 @@ use crate::model::{AssetType, Clip, FitMode, Project};
 use crate::render::{adjustment_effect_filters, clip_visual_prefilters};
 use std::collections::HashMap;
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Mutex, OnceLock};
 use wgpu::util::DeviceExt;
 
@@ -1190,8 +1191,10 @@ fn decode_overlay_layer(
     })
 }
 
-fn gpu_frame_cache() -> &'static Mutex<HashMap<String, Vec<u8>>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Vec<u8>>>> = OnceLock::new();
+type GpuFrameCache = Mutex<HashMap<String, (Vec<u8>, u64)>>;
+
+fn gpu_frame_cache() -> &'static GpuFrameCache {
+    static CACHE: OnceLock<GpuFrameCache> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -1228,7 +1231,7 @@ fn decode_rgba_frame(
     if let Ok(cache) = gpu_frame_cache().lock()
         && let Some(pixels) = cache.get(&cache_key)
     {
-        return Ok(pixels.clone());
+        return Ok(pixels.0.clone());
     }
     let mut args = vec![
         "-hide_banner".to_string(),
@@ -1266,10 +1269,19 @@ fn decode_rgba_frame(
         ));
     }
     if let Ok(mut cache) = gpu_frame_cache().lock() {
-        if cache.len() >= 12 {
-            cache.clear();
+        static CACHE_TICK: AtomicU64 = AtomicU64::new(0);
+        // The cache is tiny, so scanning for the oldest stamp is cheaper than
+        // maintaining a second ordered structure.
+        if cache.len() >= 12
+            && let Some(oldest) = cache
+                .iter()
+                .min_by_key(|(_, (_, tick))| *tick)
+                .map(|(key, _)| key.clone())
+        {
+            cache.remove(&oldest);
         }
-        cache.insert(cache_key, output.stdout.clone());
+        let tick = CACHE_TICK.fetch_add(1, AtomicOrdering::Relaxed);
+        cache.insert(cache_key, (output.stdout.clone(), tick));
     }
     Ok(output.stdout)
 }
