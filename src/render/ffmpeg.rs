@@ -1930,6 +1930,93 @@ fn blur_fill_video_graph(
     )
 }
 
+/// Primary clips deserve the same transform animation as overlays: scale,
+/// rotation and position keyframes recompose the rendered frame over the
+/// canvas background inside the segment render itself.
+fn primary_transform_animation_needed(clip: &Clip) -> bool {
+    let nondefault = clip.transform.x.abs() > 0.000_001
+        || clip.transform.y.abs() > 0.000_001
+        || (clip.transform.scale_x - 1.0).abs() > 0.000_001
+        || (clip.transform.scale_y - 1.0).abs() > 0.000_001
+        || clip.transform.rotation_degrees.abs() > 0.000_001
+        || clip.transform.flip_horizontal
+        || clip.transform.flip_vertical;
+    let animated = clip.keyframes.iter().any(|track| {
+        matches!(
+            track.property.as_str(),
+            "transform.x"
+                | "transform.y"
+                | "transform.scale_x"
+                | "transform.scale_y"
+                | "transform.scale"
+                | "transform.rotation"
+                | "transform.rotation_degrees"
+        ) && track.points.len() > 1
+    });
+    nondefault || animated
+}
+
+fn primary_transform_graph(
+    project: &Project,
+    clip: &Clip,
+    input_label: &str,
+    output_label: &str,
+    pre_extension: f64,
+) -> String {
+    let time_origin = pre_extension;
+    let scale_x = keyframed_time_expression(
+        clip,
+        "transform.scale_x",
+        clip.transform.scale_x,
+        time_origin,
+    );
+    let scale_y = keyframed_time_expression(
+        clip,
+        "transform.scale_y",
+        clip.transform.scale_y,
+        time_origin,
+    );
+    let rotation = keyframed_time_expression(
+        clip,
+        "transform.rotation_degrees",
+        clip.transform.rotation_degrees,
+        time_origin,
+    );
+    let x_expression = format!(
+        "{}+(0.5-{})*w",
+        keyframed_time_expression(clip, "transform.x", clip.transform.x, time_origin),
+        format_number(clip.transform.anchor_x)
+    );
+    let y_expression = format!(
+        "{}+(0.5-{})*h",
+        keyframed_time_expression(clip, "transform.y", clip.transform.y, time_origin),
+        format_number(clip.transform.anchor_y)
+    );
+    let flips = format!(
+        "{}{}",
+        if clip.transform.flip_horizontal { ",hflip" } else { "" },
+        if clip.transform.flip_vertical { ",vflip" } else { "" }
+    );
+    let exact_duration = ((clip.duration + pre_extension) * project.frame_rate).round().max(1.0)
+        / project.frame_rate;
+    format!(
+        "[{input}]format=rgba,scale=w='max(2,trunc(iw*({sx})/2)*2)':h='max(2,trunc(ih*({sy})/2)*2)':eval=frame,rotate='{rot}*PI/180':c={bg}{flips}[ptfg];color=c={bg}:size={w}x{h}:rate={fps},format=rgba,trim=end={dur},setpts=PTS-STARTPTS[ptbg];[ptbg][ptfg]overlay=x='(W-w)/2+({xexpr})':y='(H-h)/2+({yexpr})'[{output}]",
+        input = input_label,
+        sx = scale_x,
+        sy = scale_y,
+        rot = rotation,
+        flips = flips,
+        bg = sanitize_color(&project.canvas.background, "black"),
+        w = project.canvas.width,
+        h = project.canvas.height,
+        fps = format_number(project.frame_rate),
+        dur = format_time(exact_duration),
+        xexpr = x_expression,
+        yexpr = y_expression,
+        output = output_label,
+    )
+}
+
 fn final_video_filter(config: &ExportConfig) -> String {
     let aspect_filter = config
         .output_aspect
@@ -3859,10 +3946,11 @@ fn render_clip(
                 + 0.5 / 48000.0
         )
     ));
+    let mut video_map_label = String::new();
     let use_blur_fill = clip.fit_mode == crate::model::FitMode::BlurFill;
-    if use_blur_fill {
-        args.extend([
-            "-filter_complex".into(),
+    let animated_transform = primary_transform_animation_needed(clip);
+    if use_blur_fill || animated_transform {
+        let mut graph = if use_blur_fill {
             blur_fill_video_graph(
                 project,
                 clip,
@@ -3871,8 +3959,20 @@ fn render_clip(
                 missing_post_seconds,
                 pre_extension,
                 post_extension,
-            ),
-        ]);
+            )
+        } else {
+            format!("[0:v]{video_filter}[blurout]")
+        };
+        let output_label = if animated_transform {
+            let transformed = primary_transform_graph(project, clip, "blurout", "ptout", pre_extension);
+            graph.push(';');
+            graph.push_str(&transformed);
+            "[ptout]"
+        } else {
+            "[blurout]"
+        };
+        args.extend(["-filter_complex".into(), graph]);
+        video_map_label = output_label.to_string();
     } else {
         args.extend(["-vf".into(), video_filter]);
     }
@@ -3881,8 +3981,8 @@ fn render_clip(
     }
     args.extend([
         "-map".into(),
-        if use_blur_fill {
-            "[blurout]".into()
+        if use_blur_fill || animated_transform {
+            video_map_label.clone()
         } else {
             "0:v:0".into()
         },

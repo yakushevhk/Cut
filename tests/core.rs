@@ -60,6 +60,91 @@ fn project() -> Project {
 }
 
 #[test]
+fn export_animates_primary_clip_scale_keyframes() {
+    let unique = format!("rustcut-scale-anim-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i",
+            "testsrc=duration=1.0:size=64x64:rate=10",
+            "-pix_fmt", "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("scale-anim", "scale-anim", 64, 64, 10.0);
+    let mut c = clip("scaled", 0.0, 1.0);
+    c.asset.path = media.to_string_lossy().into_owned();
+    for property in ["transform.scale_x", "transform.scale_y"] {
+        c.keyframes.push(KeyframeTrack {
+            property: property.into(),
+            points: vec![
+                Keyframe { time: 0.0, value: 0.3, easing: Easing::Linear, bezier: None },
+                Keyframe { time: 0.5, value: 1.0, easing: Easing::Linear, bezier: None },
+            ],
+        });
+    }
+    project.tracks.push(Track {
+        id: "video-scale".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![c],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project(&project, &output).unwrap();
+    let bbox_area = |time: &str| -> usize {
+        let frame = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner", "-loglevel", "error",
+                "-ss", time, "-i", output.to_str().unwrap(),
+                "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(frame.status.success());
+        assert_eq!(frame.stdout.len(), 64 * 64);
+        let mut min_x = 64usize;
+        let mut max_x = 0usize;
+        let mut min_y = 64usize;
+        let mut max_y = 0usize;
+        for y in 0..64usize {
+            for x in 0..64usize {
+                if frame.stdout[y * 64 + x] > 16 {
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        if max_x <= min_x || max_y <= min_y {
+            return 0;
+        }
+        (max_x - min_x) * (max_y - min_y)
+    };
+    let early = bbox_area("0.05");
+    let late = bbox_area("0.8");
+    assert!(
+        late as f64 > early as f64 * 1.3,
+        "primary scale animation should grow content: early={early} late={late}"
+    );
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn validates_ordered_non_overlapping_timeline() {
     let project = project();
     project.validate().unwrap();

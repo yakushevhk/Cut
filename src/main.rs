@@ -530,6 +530,13 @@ fn parse_edit_operation(
             clip_id: clip_id()?,
             reverse: matches!(arg(args, 2, operation)?.as_str(), "1" | "true" | "on" | "yes"),
         },
+        "animate" => {
+            let clip_id = clip_id()?;
+            let preset_name = arg(args, 2, operation)?;
+            let preset = rustcut::commands::ClipAnimationPreset::from_name(&preset_name)
+                .ok_or_else(|| format!("unknown animation preset: {preset_name}"))?;
+            EditCommand::ApplyClipAnimation { clip_id, preset }
+        }
         "loop" => EditCommand::SetLoopSource {
             clip_id: clip_id()?,
             loop_source: true,

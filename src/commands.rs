@@ -1,8 +1,28 @@
+use serde::{Deserialize, Serialize};
 use crate::model::{
     BlendMode, Clip, Crop, Effect, KeyframeTrack, Marker, Mask, Project, TextStyle, Track,
     Transform, Transition, ValidationError,
 };
 use thiserror::Error;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipAnimationPreset {
+    FadeIn,
+    FadeOut,
+    ZoomIn,
+    ZoomOut,
+    SlideInLeft,
+    SlideInRight,
+    SlideOutLeft,
+    SlideOutRight,
+}
+
+impl ClipAnimationPreset {
+    pub fn from_name(name: &str) -> Option<Self> {
+        serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+    }
+}
 
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
@@ -199,6 +219,10 @@ pub enum Command {
     SetLoopSource {
         clip_id: String,
         loop_source: bool,
+    },
+    ApplyClipAnimation {
+        clip_id: String,
+        preset: ClipAnimationPreset,
     },
     SetOpticalFlow {
         clip_id: String,
@@ -1173,6 +1197,9 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         } => {
             mutate_clip(project, &clip_id, |clip| clip.loop_source = loop_source)?;
         }
+        Command::ApplyClipAnimation { clip_id, preset } => {
+            mutate_clip(project, &clip_id, |clip| apply_clip_animation(clip, preset))?;
+        }
         Command::SetOpticalFlow {
             clip_id,
             optical_flow,
@@ -1314,6 +1341,92 @@ fn take_clip(project: &mut Project, clip_id: &str) -> Result<(String, Clip), Com
         }
     }
     Err(CommandError::ClipNotFound(clip_id.into()))
+}
+
+fn upsert_animation_keyframe(
+    clip: &mut Clip,
+    property: &str,
+    time: f64,
+    value: f64,
+    easing: crate::model::Easing,
+) {
+    let track = clip
+        .keyframes
+        .iter_mut()
+        .find(|track| track.property == property);
+    if let Some(track) = track {
+        if track.points.iter().any(|point| (point.time - time).abs() < 0.000_001) {
+            return;
+        }
+        track.points.push(crate::model::Keyframe {
+            time,
+            value,
+            easing,
+            bezier: None,
+        });
+        track.points.sort_by(|a, b| a.time.total_cmp(&b.time));
+    } else {
+        clip.keyframes.push(crate::model::KeyframeTrack {
+            property: property.to_string(),
+            points: vec![crate::model::Keyframe {
+                time,
+                value,
+                easing,
+                bezier: None,
+            }],
+        });
+    }
+}
+
+/// Entrance/exit animations are synthesized as ordinary keyframes so they
+/// stay editable in the curve editor and need no render pipeline support.
+fn apply_clip_animation(clip: &mut Clip, preset: ClipAnimationPreset) {
+    let span = (clip.duration * 0.25).clamp(0.2, 1.0);
+    let end = clip.duration;
+    let ease_in = crate::model::Easing::EaseOut;
+    let ease_out = crate::model::Easing::EaseIn;
+    match preset {
+        ClipAnimationPreset::FadeIn => {
+            upsert_animation_keyframe(clip, "opacity", 0.0, 0.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "opacity", span, 1.0, ease_in);
+        }
+        ClipAnimationPreset::FadeOut => {
+            upsert_animation_keyframe(clip, "opacity", end - span, 1.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "opacity", end, 0.0, ease_out);
+        }
+        ClipAnimationPreset::ZoomIn => {
+            for property in ["transform.scale_x", "transform.scale_y"] {
+                upsert_animation_keyframe(clip, property, 0.0, 0.3, crate::model::Easing::Linear);
+                upsert_animation_keyframe(clip, property, span, 1.0, ease_in);
+            }
+            upsert_animation_keyframe(clip, "opacity", 0.0, 0.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "opacity", span * 0.6, 1.0, ease_in);
+        }
+        ClipAnimationPreset::ZoomOut => {
+            for property in ["transform.scale_x", "transform.scale_y"] {
+                upsert_animation_keyframe(clip, property, end - span, 1.0, crate::model::Easing::Linear);
+                upsert_animation_keyframe(clip, property, end, 0.3, ease_out);
+            }
+            upsert_animation_keyframe(clip, "opacity", end - span * 0.6, 1.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "opacity", end, 0.0, ease_out);
+        }
+        ClipAnimationPreset::SlideInLeft => {
+            upsert_animation_keyframe(clip, "transform.x", 0.0, clip.transform.x - 400.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "transform.x", span, clip.transform.x, ease_in);
+        }
+        ClipAnimationPreset::SlideInRight => {
+            upsert_animation_keyframe(clip, "transform.x", 0.0, clip.transform.x + 400.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "transform.x", span, clip.transform.x, ease_in);
+        }
+        ClipAnimationPreset::SlideOutLeft => {
+            upsert_animation_keyframe(clip, "transform.x", end - span, clip.transform.x, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "transform.x", end, clip.transform.x - 400.0, ease_out);
+        }
+        ClipAnimationPreset::SlideOutRight => {
+            upsert_animation_keyframe(clip, "transform.x", end - span, clip.transform.x, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "transform.x", end, clip.transform.x + 400.0, ease_out);
+        }
+    }
 }
 
 fn mutate_clip(

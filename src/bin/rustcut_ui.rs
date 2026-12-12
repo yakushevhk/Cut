@@ -6168,6 +6168,27 @@ impl eframe::App for RustcutApp {
                                     loop_source,
                                 });
                             }
+                            ui.horizontal(|ui| {
+                                for (label, preset) in [
+                                    ("in", rustcut::commands::ClipAnimationPreset::FadeIn),
+                                    ("out", rustcut::commands::ClipAnimationPreset::FadeOut),
+                                    ("zoom+", rustcut::commands::ClipAnimationPreset::ZoomIn),
+                                    ("zoom-", rustcut::commands::ClipAnimationPreset::ZoomOut),
+                                    ("sl<", rustcut::commands::ClipAnimationPreset::SlideInLeft),
+                                    ("sl>", rustcut::commands::ClipAnimationPreset::SlideOutRight),
+                                ] {
+                                    if ui
+                                        .small_button(label)
+                                        .on_hover_text("apply entrance/exit animation as editable keyframes")
+                                        .clicked()
+                                    {
+                                        self.execute(Command::ApplyClipAnimation {
+                                            clip_id: selected.clone(),
+                                            preset,
+                                        });
+                                    }
+                                }
+                            });
                             let mut optical_flow = clip.optical_flow;
                             if ui
                                 .checkbox(&mut optical_flow, "smooth slow motion")
