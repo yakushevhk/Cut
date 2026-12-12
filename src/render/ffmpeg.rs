@@ -1710,17 +1710,83 @@ fn render_primary_filter(
     config: &ExportConfig,
     frame_rate: f64,
 ) -> Result<(), ExportError> {
+    // ffmpeg 4.4 xfade corrupts its transition timing when acrossfade shares
+    // the filtergraph: the audio branch scheduling makes xfade flush the
+    // transition at the first input's EOF boundary instead of completing the
+    // mix (verified against standalone xfade reproductions). Audio is
+    // therefore composed in a separate pass and muxed into the video pass.
+    let has_any_transition = segments.iter().any(|segment| segment.transition_out.is_some());
+    let audio_mix = if has_any_transition && segments.len() > 1 {
+        let mix_path = output.with_extension("transitionmix.wav");
+        let mut audio_args = vec!["-hide_banner".into(), "-y".into()];
+        for segment in segments {
+            audio_args.extend(["-i".into(), segment.path.to_string_lossy().into_owned()]);
+        }
+        let mut filters = Vec::new();
+        for index in 0..segments.len() {
+            filters.push(format!("[{index}:a]asetpts=PTS-STARTPTS[sa{index}]"));
+        }
+        let mut audio_label = "sa0".to_string();
+        let mut accumulated = segments
+            .first()
+            .map(|segment| segment.timeline_duration)
+            .unwrap_or(0.0);
+        for index in 1..segments.len() {
+            let output_audio = format!("xa{index}");
+            if let Some(transition) = segments[index - 1].transition_out.as_ref() {
+                let duration = quantize_frames(
+                    transition.duration.min(accumulated).max(0.01),
+                    frame_rate,
+                );
+                filters.push(format!(
+                    "[{audio_label}][sa{index}]acrossfade=d={}:c1=tri:c2=tri[{output_audio}]",
+                    format_number(duration),
+                ));
+            } else {
+                filters.push(format!(
+                    "[{audio_label}][sa{index}]concat=n=2:v=0:a=1[{output_audio}]",
+                ));
+            }
+            accumulated += segments[index].timeline_duration;
+            audio_label = output_audio;
+        }
+        filters.push(format!(
+            "[{audio_label}]aformat=sample_rates=48000:channel_layouts=stereo[afinal]"
+        ));
+        audio_args.extend([
+            "-filter_complex".into(),
+            filters.join(";"),
+            "-map".into(),
+            "[afinal]".into(),
+            "-c:a".into(),
+            "pcm_s16le".into(),
+            mix_path.to_string_lossy().into_owned(),
+        ]);
+        run_ffmpeg(&audio_args, "primary timeline transition audio composition")?;
+        Some(mix_path)
+    } else {
+        None
+    };
+
     let mut args = vec!["-hide_banner".into(), "-y".into()];
     for segment in segments {
         args.extend(["-i".into(), segment.path.to_string_lossy().into_owned()]);
     }
+    let audio_input_index = if let Some(mix) = &audio_mix {
+        args.extend(["-i".into(), mix.to_string_lossy().into_owned()]);
+        Some(segments.len())
+    } else {
+        None
+    };
 
     let mut filters = Vec::new();
     for index in 0..segments.len() {
         filters.push(format!(
             "[{index}:v]settb=1/1000000,setpts=PTS-STARTPTS[sv{index}]"
         ));
-        filters.push(format!("[{index}:a]asetpts=PTS-STARTPTS[sa{index}]"));
+        if audio_input_index.is_none() {
+            filters.push(format!("[{index}:a]asetpts=PTS-STARTPTS[sa{index}]"));
+        }
     }
     let mut video_label = "sv0".to_string();
     let mut audio_label = "sa0".to_string();
@@ -1746,36 +1812,52 @@ fn render_primary_filter(
                 format_number(duration),
                 format_number(offset),
             ));
-            filters.push(format!(
-                "[{audio_label}][sa{index}]acrossfade=d={}:c1=tri:c2=tri[{output_audio}]",
-                format_number(duration),
-            ));
+            if audio_input_index.is_none() {
+                filters.push(format!(
+                    "[{audio_label}][sa{index}]acrossfade=d={}:c1=tri:c2=tri[{output_audio}]",
+                    format_number(duration),
+                ));
+                audio_label = output_audio;
+            }
             // Transition overlap consumes media handles outside the nominal clip range,
             // so the timeline position of the next cut does not move.
             current_timeline_duration += segments[index].timeline_duration;
         } else {
-            filters.push(format!(
-                "[{video_label}][{audio_label}][sv{index}][sa{index}]concat=n=2:v=1:a=1[{output_video}][{output_audio}]",
-            ));
+            if audio_input_index.is_none() {
+                filters.push(format!(
+                    "[{video_label}][{audio_label}][sv{index}][sa{index}]concat=n=2:v=1:a=1[{output_video}][{output_audio}]",
+                ));
+                audio_label = output_audio;
+            } else {
+                filters.push(format!(
+                    "[{video_label}][sv{index}]concat=n=2:v=1:a=0[{output_video}]",
+                ));
+            }
             current_timeline_duration += segments[index].timeline_duration;
         }
         video_label = output_video;
-        audio_label = output_audio;
     }
     filters.push(format!(
         "[{}]{}[vfinal]",
         video_label,
         final_video_filter(config)
     ));
-    let final_audio_chain = "aformat=sample_rates=48000:channel_layouts=stereo";
-    filters.push(format!("[{audio_label}]{final_audio_chain}[afinal]"));
+    args.extend(["-filter_complex".into(), filters.join(";")]);
+    args.extend(["-map".into(), "[vfinal]".into()]);
+    if let Some(audio_index) = audio_input_index {
+        args.extend(["-map".into(), format!("{audio_index}:a")]);
+    } else {
+        let final_audio_chain = "aformat=sample_rates=48000:channel_layouts=stereo";
+        // Audio branches were already part of the filtergraph above.
+        args.extend(["-map".into(), "[afinal]".into()]);
+        // Append the final audio chain into the graph.
+        if let Some(pos) = args.iter().position(|arg| arg == "-filter_complex") {
+            let mut graph = args[pos + 1].clone();
+            graph.push_str(&format!(";[{audio_label}]{final_audio_chain}[afinal]"));
+            args[pos + 1] = graph;
+        }
+    }
     args.extend([
-        "-filter_complex".into(),
-        filters.join(";"),
-        "-map".into(),
-        "[vfinal]".into(),
-        "-map".into(),
-        "[afinal]".into(),
         "-c:v".into(),
         config.video_codec.clone(),
         "-c:a".into(),
@@ -1792,7 +1874,11 @@ fn render_primary_filter(
     // media boundary, so clamp the composition to the exact timeline length.
     args.extend(["-t".into(), format_time(current_timeline_duration)]);
     args.push(output.to_string_lossy().into_owned());
-    run_ffmpeg(&args, "primary timeline transition composition")
+    let result = run_ffmpeg(&args, "primary timeline transition composition");
+    if let Some(mix) = &audio_mix {
+        let _ = std::fs::remove_file(mix);
+    }
+    result
 }
 
 struct ClipHandleTiming {
