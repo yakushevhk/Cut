@@ -1,0 +1,62 @@
+import json, random, subprocess, os, sys
+
+base=json.load(open(sys.argv[1] if len(sys.argv)>1 else '/tmp/inner.json'))
+fails=[]
+for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
+    random.seed(seed+1000)
+    d=json.loads(json.dumps(base))
+    d['name']=f'fuzz{seed}'
+    clips=[]
+    n=random.randint(1,5)
+    t=0.0
+    for i in range(n):
+        c=json.loads(json.dumps(base['tracks'][0]['clips'][0]))
+        c['id']=f'c{i}'
+        c['timeline_start']=t
+        c['duration']=round(random.uniform(0.2,1.0),2)
+        c['source_in']=0.0
+        c['speed']=random.choice([0.5,1.0,1.0,2.0,4.0])
+        if random.random()<0.3: c['reverse']=True
+        has_transition = random.random()<0.4 and i<n-1
+        if has_transition:
+            c['transition_out']={'id':f't{i}','kind':random.choice(['dissolve','wipe_left','fade_black','slide_up']),'duration':0.1,'alignment':random.choice(['center','start','end'])}
+        if random.random()<0.4:
+            c['effects']=[{'id':'fx','kind':random.choice(['brightness','vignette','grayscale','noise','pixelate','camera_shake','emboss','scanlines','mirror','glitch','vhs','old_film','edge_detect','posterize','chromatic_aberration','lens_distortion','skin_smooth','amplify']),'enabled':True,'params':{'amount':0.3,'size':8.0}}]
+        clips.append(c)
+        t+=c['duration']
+        if random.random()<0.2 and not has_transition: t+=0.2  # gap
+    d['tracks'][0]['clips']=clips
+    if random.random()<0.7:
+        ov=json.loads(json.dumps(base['tracks'][0]))
+        ov['id']='ov'+str(seed)
+        ovc=json.loads(json.dumps(base['tracks'][0]['clips'][0]))
+        ovc['id']='ovc'+str(seed)
+        ovc['timeline_start']=0.0; ovc['duration']=0.6; ovc['source_in']=0.0; ovc['speed']=1.0; ovc['reverse']=False
+        ovc.pop('transition_out',None)
+        if random.random()<0.5:
+            ovc['asset']={'id':'im','name':'im','path':'/tmp/white.png','type':'image'}
+        if random.random()<0.5:
+            ovc['mask']={'kind':random.choice(['ellipse','rectangle','linear']),'x':0.2,'y':0.2,'width':0.5,'height':0.5,'feather':0.1,'invert':False,'rotation_degrees':0.0,'points':[]}
+        if random.random()<0.5:
+            ovc['blend_mode']=random.choice(['screen','multiply','overlay','add','darken'])
+        ov['clips']=[ovc]
+        d['tracks'].append(ov)
+    p=f'/tmp/fz{seed}.json'
+    json.dump(d, open(p,'w'))
+    out=f'/tmp/fz{seed}.mp4'
+    r=subprocess.run(['cargo','run','--quiet','--','export',p,out],cwd='/home/ubuntu/repos/rustcut',capture_output=True,timeout=280,env={**os.environ})
+    ok = r.returncode==0
+    dur=None
+    if ok:
+        pr=subprocess.run(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',out],capture_output=True)
+        try: dur=float(pr.stdout.decode().strip())
+        except: dur=None
+    # expected duration: last clip end (since no clip) — gaps included
+    expected=max(c['timeline_start']+c['duration'] for c in clips)
+    status='ok' if ok and dur and abs(dur-expected)<0.35 else 'MISMATCH'
+    if not ok: status='FAIL'
+    print(f'seed{seed}: {status} expected={expected:.2f} got={dur}')
+    if status!='ok':
+        fails.append((seed, r.stderr.decode()[-200:] if not ok else f'dur {dur} vs {expected}'))
+print('FAILURES:', len(fails))
+for f in fails: print(f)
