@@ -213,6 +213,16 @@ pub fn export_project_gpu_with_config(
     output: impl AsRef<Path>,
     config: &ExportConfig,
 ) -> Result<ExportReport, ExportError> {
+    export_project_gpu_with_config_cancelled(project, output, config, None, None)
+}
+
+pub fn export_project_gpu_with_config_cancelled(
+    project: &Project,
+    output: impl AsRef<Path>,
+    config: &ExportConfig,
+    cancelled: Option<Arc<AtomicBool>>,
+    progress: Option<Arc<ExportProgress>>,
+) -> Result<ExportReport, ExportError> {
     project.validate()?;
     preflight_hardware_encoder(config)?;
     let output = output.as_ref().to_path_buf();
@@ -234,6 +244,9 @@ pub fn export_project_gpu_with_config(
     let height = project.canvas.height.max(2);
     let frame_rate = project.frame_rate.max(1.0);
     let frames = (export_duration * frame_rate).ceil().max(1.0) as u64;
+    if let Some(progress) = &progress {
+        progress.set_total(frames as usize);
+    }
     let cache_dir = output
         .parent()
         .unwrap_or_else(|| Path::new("."))
@@ -306,22 +319,46 @@ pub fn export_project_gpu_with_config(
         .take()
         .ok_or_else(|| ExportError::InvalidInput("failed to open ffmpeg raw-video stdin".into()))?;
     let mut write_error = None;
+    let mut cancelled_during_render = false;
     for frame_index in 0..frames {
+        if export_cancelled(cancelled.as_ref()) {
+            cancelled_during_render = true;
+            break;
+        }
         let time = start + (frame_index as f64 + 0.5) / frame_rate;
-        let frame = crate::gpu::render_project_gpu_preview(project, time, 1.0)
-            .map_err(ExportError::InvalidInput)?;
+        let frame = match crate::gpu::render_project_gpu_preview(project, time, 1.0) {
+            Ok(frame) => frame,
+            Err(error) => {
+                write_error = Some(std::io::Error::other(error));
+                break;
+            }
+        };
         if frame.width != width || frame.height != height {
-            return Err(ExportError::InvalidInput(
-                "GPU compositor returned unexpected frame dimensions".into(),
+            write_error = Some(std::io::Error::other(
+                "GPU compositor returned unexpected frame dimensions",
             ));
+            break;
         }
         if let Err(error) = stdin.write_all(&frame.rgba) {
             write_error = Some(error);
             break;
         }
+        if let Some(progress) = &progress {
+            progress.advance(format!(
+                "GPU compositing frame {}/{}",
+                frame_index + 1,
+                frames
+            ));
+        }
     }
     drop(stdin);
+    if cancelled_during_render {
+        let _ = child.kill();
+    }
     let status = child.wait().map_err(ExportError::Spawn)?;
+    if cancelled_during_render {
+        return Err(ExportError::Cancelled);
+    }
     let stderr = stderr_reader
         .join()
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())

@@ -16,7 +16,8 @@ use rustcut::model::{
 };
 use rustcut::render::{
     ExportConfig, ExportProgress, ExportReport, PreviewStream,
-    export_project_with_config_cancelled, render_preview_ppm, start_primary_preview_stream,
+    export_project_gpu_with_config_cancelled, export_project_with_config_cancelled,
+    render_preview_ppm, start_primary_preview_stream,
 };
 use serde_json::json;
 use std::collections::hash_map::Entry;
@@ -85,6 +86,7 @@ struct RustcutApp {
     export_color_space: String,
     export_normalize_audio: bool,
     export_tone_map_hdr: bool,
+    gpu_export: bool,
     export_preset: String,
     export_crf: u8,
     export_audio_codec: String,
@@ -186,6 +188,7 @@ impl Default for RustcutApp {
             export_color_space: "bt709".into(),
             export_normalize_audio: false,
             export_tone_map_hdr: true,
+            gpu_export: false,
             export_preset: "veryfast".into(),
             export_crf: 20,
             export_audio_codec: "aac".into(),
@@ -750,6 +753,7 @@ impl RustcutApp {
             let thread_cancelled = cancelled.clone();
             let progress = Arc::new(ExportProgress::default());
             let thread_progress = progress.clone();
+            let gpu_export = self.gpu_export;
             std::thread::spawn(move || {
                 let audio_only = PathBuf::from(&output)
                     .extension()
@@ -781,6 +785,15 @@ impl RustcutApp {
                         gap_segments: 0,
                         duration_seconds: project.duration(),
                     })
+                    .map_err(|error| error.to_string())
+                } else if gpu_export {
+                    export_project_gpu_with_config_cancelled(
+                        &project,
+                        &output,
+                        &config,
+                        Some(thread_cancelled),
+                        Some(thread_progress),
+                    )
                     .map_err(|error| error.to_string())
                 } else {
                     export_project_with_config_cancelled(
@@ -4054,6 +4067,7 @@ impl eframe::App for RustcutApp {
                 );
                 ui.checkbox(&mut self.export_normalize_audio, "normalize");
                 ui.checkbox(&mut self.export_tone_map_hdr, "tone map");
+                ui.checkbox(&mut self.gpu_export, "GPU export");
                 egui::ComboBox::from_label("color")
                     .selected_text(self.export_color_space.clone())
                     .show_ui(ui, |ui| {
