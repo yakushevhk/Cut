@@ -3462,19 +3462,35 @@ fn render_clip(
     let source_duration = (actual_source_end - actual_source_start).max(0.001);
     let missing_pre_seconds = ((actual_source_start - desired_source_start) / clip.speed).max(0.0);
     let missing_post_seconds = ((desired_source_end - actual_source_end) / clip.speed).max(0.0);
+    let is_text_clip = matches!(clip.asset.media_type, crate::model::AssetType::Text);
     let mut args = vec!["-hide_banner".into(), "-y".into()];
-    if matches!(clip.asset.media_type, crate::model::AssetType::Image) {
-        args.push("-loop".into());
-        args.push("1".into());
+    if is_text_clip {
+        args.push("-f".into());
+        args.push("lavfi".into());
+        args.push("-t".into());
+        args.push(format_time(source_duration));
+        args.push("-i".into());
+        args.push(format!(
+            "color=c={}:size={}x{}:rate={}",
+            sanitize_color(&project.canvas.background, "black"),
+            project.canvas.width,
+            project.canvas.height,
+            format_number(project.frame_rate)
+        ));
     } else {
-        args.push("-ss".into());
-        args.push(format_time(actual_source_start));
+        if matches!(clip.asset.media_type, crate::model::AssetType::Image) {
+            args.push("-loop".into());
+            args.push("1".into());
+        } else {
+            args.push("-ss".into());
+            args.push(format_time(actual_source_start));
+        }
+        args.push("-t".into());
+        args.push(format_time(source_duration));
+        args.push("-i".into());
+        args.push(clip.asset.path.clone());
     }
-    args.push("-t".into());
-    args.push(format_time(source_duration));
-    args.push("-i".into());
-    args.push(clip.asset.path.clone());
-    let has_audio = probe_has_audio(&clip.asset.path)?;
+    let has_audio = !is_text_clip && probe_has_audio(&clip.asset.path)?;
     if !has_audio {
         args.extend([
             "-f".into(),
@@ -3486,7 +3502,7 @@ fn render_clip(
         ]);
     }
 
-    let video_filter = padded_video_filter(
+    let mut video_filter = padded_video_filter(
         project,
         clip,
         config,
@@ -3495,6 +3511,26 @@ fn render_clip(
         pre_extension,
         post_extension,
     );
+    if is_text_clip {
+        let style = clip.text_style.clone().unwrap_or_default();
+        let content = clip.text_content.as_deref().unwrap_or("");
+        let font_file = style
+            .font_file
+            .as_deref()
+            .unwrap_or("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+        video_filter.push_str(&format!(
+            ",drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:line_spacing={}:x=(w-text_w)/2+{}:y=(h-text_h)/2+{}",
+            escape_drawtext(font_file),
+            escape_drawtext(content),
+            format_number(style.font_size.clamp(8.0, 400.0)),
+            sanitize_color(&style.color, "white"),
+            format_number(style.border_width),
+            sanitize_color(&style.border_color, "black@0.75"),
+            format_number(style.line_spacing),
+            format_number(clip.transform.x),
+            format_number(clip.transform.y)
+        ));
+    }
     let mut audio_filter = audio_filter_chain(clip);
     if missing_pre_seconds > 0.000_001 {
         if !audio_filter.is_empty() {

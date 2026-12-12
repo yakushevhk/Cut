@@ -3347,3 +3347,26 @@ fn export_image_clips_hold_full_duration() {
         "image clip duration {duration}, expected 1.5"
     );
 }
+
+#[test]
+fn export_text_only_project_renders_caption() {
+    let unique = format!("rustcut-textonly-{}", std::process::id());
+    let mut project = matrix_project_with_media(std::path::Path::new("/dev/null"));
+    let clip = &mut project.tracks[0].clips[0];
+    clip.asset.media_type = AssetType::Text;
+    clip.asset.path = String::new();
+    clip.text_content = Some("Title".into());
+    clip.duration = 1.0;
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 1.0).abs() < 0.3,
+        "text-only duration {duration}, expected 1.0"
+    );
+}
