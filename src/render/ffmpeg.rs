@@ -2250,11 +2250,7 @@ fn apply_composite_pass(
         "-c:v".into(),
         config.video_codec.clone(),
         "-c:a".into(),
-        if audible_inputs.is_empty() {
-            "copy".into()
-        } else {
-            config.audio_codec.clone()
-        },
+        config.audio_codec.clone(),
         "-movflags".into(),
         "+faststart".into(),
     ]);

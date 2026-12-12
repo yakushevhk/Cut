@@ -1389,4 +1389,32 @@ fn prores_export_uses_final_codec_after_composite_pass() {
         String::from_utf8_lossy(&alpha_probe.stdout).trim(),
         "prores,yuva444p12le"
     );
+
+    let vp9_alpha_output = directory.join("export-alpha.webm");
+    let vp9_alpha_config = rustcut::render::ExportConfig {
+        video_codec: "libvpx-vp9".into(),
+        pixel_format: "yuva420p".into(),
+        audio_codec: "libopus".into(),
+        ..rustcut::render::ExportConfig::default()
+    };
+    rustcut::render::export_project_with_config(&project, &vp9_alpha_output, &vp9_alpha_config)
+        .unwrap();
+    let vp9_probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name,pix_fmt:stream_tags=alpha_mode",
+            "-of",
+            "default=noprint_wrappers=1",
+        ])
+        .arg(&vp9_alpha_output)
+        .output()
+        .unwrap();
+    assert!(vp9_probe.status.success());
+    let vp9_info = String::from_utf8_lossy(&vp9_probe.stdout);
+    assert!(vp9_info.contains("codec_name=vp9"), "{vp9_info}");
+    assert!(vp9_info.contains("TAG:alpha_mode=1"), "{vp9_info}");
 }
