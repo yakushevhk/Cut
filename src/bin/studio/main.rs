@@ -517,23 +517,43 @@ impl Studio {
     }
 
     fn add_media_at_playhead(&mut self, path: &str, media_type: AssetType, cx: &mut Context<Self>) {
+        // first compatible track with room at the playhead; if everything
+        // is occupied, a fresh track — inserting never fails with overlaps
+        let playhead = self.playhead;
+        let duration = rustcut::media::probe_media_lenient(path)
+            .map(|info| info.duration)
+            .unwrap_or(5.0)
+            .max(0.5);
+        let want_audio = media_type == AssetType::Audio;
         let track_id = self
             .project()
             .tracks
             .iter()
+            .rev()
             .find(|track| {
-                track
-                    .clips
-                    .first()
-                    .map(|c| c.asset.media_type == media_type)
-                    .unwrap_or(false)
+                (track.kind == rustcut::model::TrackKind::Audio) == want_audio
+                    && !track.clips.iter().any(|c| {
+                        playhead < c.timeline_start + c.duration
+                            && playhead + duration > c.timeline_start
+                    })
             })
-            .or_else(|| self.project().tracks.first())
             .map(|track| track.id.clone());
-        let Some(track_id) = track_id else {
-            self.status = "no track".into();
-            cx.notify();
-            return;
+        let track_id = match track_id {
+            Some(id) => id,
+            None => {
+                self.add_track(
+                    if want_audio {
+                        rustcut::model::TrackKind::Audio
+                    } else {
+                        rustcut::model::TrackKind::Video
+                    },
+                    cx,
+                );
+                match self.project().tracks.last() {
+                    Some(t) => t.id.clone(),
+                    None => return,
+                }
+            }
         };
         self.execute(
             Command::AddClip {
@@ -543,7 +563,7 @@ impl Studio {
                     path.to_string(),
                     media_type,
                     self.playhead,
-                    5.0,
+                    duration,
                 ),
             },
             cx,
@@ -562,6 +582,10 @@ impl Studio {
             return;
         };
         let start = self.duration();
+        let duration = rustcut::media::probe_media_lenient(path)
+            .map(|info| info.duration)
+            .unwrap_or(5.0)
+            .max(0.5);
         let clip_id = format!("clip-{}", uuid_like());
         self.execute(
             Command::AddClip {
@@ -571,7 +595,7 @@ impl Studio {
                     media_path,
                     rustcut::model::AssetType::Video,
                     start,
-                    5.0,
+                    duration,
                 ),
             },
             cx,
@@ -2636,7 +2660,21 @@ impl Studio {
                             } else {
                                 snapped
                             };
-                            let track_id = clip_track(this, &clip_id);
+                            // vertical position picks the target track row;
+                            // only type-compatible tracks are eligible
+                            let local_y: f32 = (event.position.y - bounds.origin.y).into();
+                            let row_index = (local_y / 44.0).floor().max(0.0) as usize;
+                            let clip_is_audio = clip.asset.media_type == rustcut::model::AssetType::Audio;
+                            let current_track = clip_track(this, &clip_id);
+                            let track_id = this
+                                .project()
+                                .tracks
+                                .get(row_index)
+                                .filter(|t| {
+                                    (t.kind == rustcut::model::TrackKind::Audio) == clip_is_audio
+                                })
+                                .map(|t| t.id.clone())
+                                .unwrap_or(current_track);
                             this.execute(
                                 Command::MoveClip {
                                     clip_id: clip_id.clone(),
