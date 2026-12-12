@@ -824,7 +824,7 @@ fn parse_edit_operation(
         },
         _ => {
             return Err(format!(
-                "unknown edit operation {operation}; expected split/move/trim-start/trim-end/opacity/volume/pan/rename/remove/duplicate/ripple-delete/slip/speed/reverse/optical-flow/enable/disable/fit-mode/close-gap/ripple-insert/add-clip/add-text"
+                "unknown edit operation {operation}; expected split/move/trim-start/trim-end/opacity/volume/pan/rename/remove/duplicate/ripple-delete/slip/speed/reverse/optical-flow/enable/disable/fit-mode/close-gap/ripple-insert/add-clip/add-text/transition/effect/effect-clear/keyframe/keyframe-clear/freeze/animate/roll-edit/slide-edit"
             )
             .into())
         }
