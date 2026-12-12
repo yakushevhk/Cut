@@ -5116,6 +5116,7 @@ impl eframe::App for RustcutApp {
                                                 id: unique_id("transition"),
                                                 kind,
                                                 duration: 0.5,
+                                                alignment: rustcut::model::TransitionAlignment::Center,
                                             });
                                         }
                                     }
@@ -5126,6 +5127,29 @@ impl eframe::App for RustcutApp {
                                         egui::Slider::new(&mut value.duration, 0.01..=max_duration)
                                             .text("duration"),
                                     );
+                                    egui::ComboBox::from_label("alignment")
+                                        .selected_text(match value.alignment {
+                                            rustcut::model::TransitionAlignment::Center => "center",
+                                            rustcut::model::TransitionAlignment::Start => "start",
+                                            rustcut::model::TransitionAlignment::End => "end",
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            for alignment in [
+                                                rustcut::model::TransitionAlignment::Center,
+                                                rustcut::model::TransitionAlignment::Start,
+                                                rustcut::model::TransitionAlignment::End,
+                                            ] {
+                                                ui.selectable_value(
+                                                    &mut value.alignment,
+                                                    alignment,
+                                                    match alignment {
+                                                        rustcut::model::TransitionAlignment::Center => "center",
+                                                        rustcut::model::TransitionAlignment::Start => "start",
+                                                        rustcut::model::TransitionAlignment::End => "end",
+                                                    },
+                                                );
+                                            }
+                                        });
                                 }
                                 if transition != original_transition {
                                     self.execute(Command::SetTransitionOut {

@@ -605,6 +605,7 @@ fn persistent_preview_stream_supports_xfade_transitions() {
         id: "stream-transition".into(),
         kind: TransitionKind::Dissolve,
         duration: 0.2,
+        alignment: rustcut::model::TransitionAlignment::Center,
     });
     let mut second = clip("second", 0.6, 0.6);
     second.asset.path = media.to_string_lossy().into_owned();
@@ -678,6 +679,7 @@ fn chained_transitions_preserve_timeline_duration() {
                 id: format!("chain-transition-{index}"),
                 kind: TransitionKind::Dissolve,
                 duration: 0.2,
+                alignment: rustcut::model::TransitionAlignment::Center,
             });
         }
         clips.push(item);
@@ -1259,6 +1261,27 @@ fn duplicate_places_copy_after_source_without_overlap() {
 }
 
 #[test]
+fn transition_alignment_controls_handle_distribution() {
+    let mut transition = Transition {
+        id: "aligned".into(),
+        kind: TransitionKind::Dissolve,
+        duration: 0.8,
+        alignment: rustcut::model::TransitionAlignment::Center,
+    };
+    assert_eq!(transition.incoming_handle(), 0.4);
+    assert_eq!(transition.outgoing_handle(), 0.4);
+    assert_eq!(transition.offset_within_outgoing(2.0), 1.6);
+    transition.alignment = rustcut::model::TransitionAlignment::Start;
+    assert_eq!(transition.incoming_handle(), 0.0);
+    assert_eq!(transition.outgoing_handle(), 0.8);
+    assert_eq!(transition.offset_within_outgoing(2.0), 2.0);
+    transition.alignment = rustcut::model::TransitionAlignment::End;
+    assert_eq!(transition.incoming_handle(), 0.8);
+    assert_eq!(transition.outgoing_handle(), 0.0);
+    assert_eq!(transition.offset_within_outgoing(2.0), 1.2);
+}
+
+#[test]
 fn validates_adjacent_transition_constraints() {
     let mut project = project();
     project.tracks[0].clips[1].timeline_start = 2.0;
@@ -1266,6 +1289,7 @@ fn validates_adjacent_transition_constraints() {
         id: "transition".into(),
         kind: TransitionKind::FadeBlack,
         duration: 0.5,
+        alignment: rustcut::model::TransitionAlignment::Center,
     });
     project.validate().unwrap();
 
@@ -1293,6 +1317,7 @@ fn project_graph_contains_transition_and_output_nodes() {
         id: "transition".into(),
         kind: TransitionKind::FadeBlack,
         duration: 0.5,
+        alignment: rustcut::model::TransitionAlignment::Center,
     });
     let graph = rustcut::graph::build_project_graph(&project).unwrap();
     assert!(graph.len() >= 10);

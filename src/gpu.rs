@@ -621,10 +621,9 @@ fn collect_gpu_items(
             if !outgoing_clip.enabled || !incoming_clip.enabled {
                 continue;
             }
-            let half_duration = transition.duration / 2.0;
             let cut = incoming_clip.timeline_start;
-            let start = cut - half_duration;
-            let end = cut + half_duration;
+            let start = cut - transition.incoming_handle();
+            let end = start + transition.duration;
             if time < start || time >= end {
                 continue;
             }

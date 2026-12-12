@@ -23,7 +23,7 @@ Implemented:
 - media bin with ffprobe metadata, thumbnails, waveform extraction/caching, filtering, drag-and-drop import, proxy generation, insert/ripple-insert/overwrite workflows, and loudness measurement
 - cubic Bezier/hold/eased scalar keyframes for transforms, opacity, volume, speed, masks, color and text properties
 - rectangle, ellipse, linear, mirror, rounded, star, and editable polygon masks with feather/invert/rotation and CPU-compositor reference semantics
-- 42 FFmpeg xfade transition types using centered handle-aware timing that preserves timeline cuts, including chained transitions and transition handles for speed-ramped clips
+- 42 FFmpeg xfade transition types using center/start/end-aligned handle-aware timing that preserves timeline cuts, including chained transitions and transition handles for speed-ramped clips
 - transforms with anchors, rotation, flips, crop, fit/fill/stretch/blurred-background fill, blend modes, opacity, adjustment layers, chroma key with spill suppression, auto white balance, LUTs, curves, color balance, temperature/tint, blur/sharpen/noise/pixelate/vignette/denoise, motion blur/interpolation, echo, and custom FFmpeg filter chains
 - two-pass vidstab stabilization and center/template motion tracking; adaptive-template rotation-aware tracking can stabilize/auto-reframe the primary clip or attach overlay/text/mask motion to primary-video movement, with a clickable tracking reference point
 - multicam angle grouping and live angle cutting with keyboard number keys

@@ -501,12 +501,12 @@ fn export_inner(
         let pre_extension = clip_index
             .checked_sub(1)
             .and_then(|previous| clips[previous].transition_out.as_ref())
-            .map(|transition| transition.duration / 2.0)
+            .map(|transition| transition.incoming_handle())
             .unwrap_or(0.0);
         let post_extension = clip
             .transition_out
             .as_ref()
-            .map(|transition| transition.duration / 2.0)
+            .map(|transition| transition.outgoing_handle())
             .unwrap_or(0.0);
         let segment_path = clip_segment_cache_path(
             &cache_dir,
@@ -1133,7 +1133,7 @@ fn render_primary_filter(
         let output_audio = format!("xa{index}");
         if let Some(transition) = segments[index - 1].transition_out.as_ref() {
             let duration = transition.duration.min(current_timeline_duration).max(0.01);
-            let offset = (current_timeline_duration - duration / 2.0).max(0.0);
+            let offset = transition.offset_within_outgoing(current_timeline_duration);
             filters.push(format!(
                 "[{video_label}][sv{index}]xfade=transition={}:duration={}:offset={}[{output_video}]",
                 xfade_transition_name(transition),
@@ -1432,12 +1432,12 @@ pub fn start_primary_preview_stream(
         let pre_extension = clip_index
             .checked_sub(1)
             .and_then(|previous| clips[previous].transition_out.as_ref())
-            .map(|transition| transition.duration / 2.0)
+            .map(|transition| transition.incoming_handle())
             .unwrap_or(0.0);
         let post_extension = clip
             .transition_out
             .as_ref()
-            .map(|transition| transition.duration / 2.0)
+            .map(|transition| transition.outgoing_handle())
             .unwrap_or(0.0);
         segments.push(Segment::Clip {
             clip,
@@ -1570,7 +1570,7 @@ pub fn start_primary_preview_stream(
             };
             if let Some(transition) = transition {
                 let duration = transition.duration.min(current_duration).max(0.01);
-                let offset = (current_duration - duration / 2.0).max(0.0);
+                let offset = transition.offset_within_outgoing(current_duration);
                 filters.push(format!(
                     "[{current}][{next_label}]xfade=transition={}:duration={}:offset={}[{output_label}]",
                     xfade_transition_name(transition),

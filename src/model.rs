@@ -244,11 +244,49 @@ impl Default for Mask {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionAlignment {
+    #[default]
+    Center,
+    Start,
+    End,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Transition {
     pub id: String,
     pub kind: TransitionKind,
     pub duration: Seconds,
+    #[serde(default)]
+    pub alignment: TransitionAlignment,
+}
+
+impl Transition {
+    pub fn incoming_handle(&self) -> Seconds {
+        match self.alignment {
+            TransitionAlignment::Center => self.duration / 2.0,
+            TransitionAlignment::Start => 0.0,
+            TransitionAlignment::End => self.duration,
+        }
+    }
+
+    pub fn outgoing_handle(&self) -> Seconds {
+        match self.alignment {
+            TransitionAlignment::Center => self.duration / 2.0,
+            TransitionAlignment::Start => self.duration,
+            TransitionAlignment::End => 0.0,
+        }
+    }
+
+    pub fn offset_within_outgoing(&self, outgoing_duration: Seconds) -> Seconds {
+        match self.alignment {
+            TransitionAlignment::Center => outgoing_duration - self.duration / 2.0,
+            TransitionAlignment::Start => outgoing_duration,
+            TransitionAlignment::End => outgoing_duration - self.duration,
+        }
+        .max(0.0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
