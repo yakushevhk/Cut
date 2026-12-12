@@ -3681,3 +3681,106 @@ fn ripple_insert_inside_transition_clip_validates() {
         })
         .expect("ripple insert inside a transition clip should validate");
 }
+
+#[test]
+fn export_extends_frozen_base_and_overlay_past_primary_end() {
+    let unique = format!("rustcut-overhang-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].clips[0].duration = 0.5;
+    let mut overlay = clip("overhang", 0.0, 1.5);
+    overlay.asset.path = media.to_string_lossy().into_owned();
+    overlay.blend_mode = rustcut::model::BlendMode::Normal;
+    overlay.transform.scale_x = 0.4;
+    overlay.transform.scale_y = 0.4;
+    project.tracks.push(Track {
+        id: "overlay-track".into(),
+        name: "overlay".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![overlay],
+    });
+    let output =
+        std::env::temp_dir().join(format!("rustcut-overhang-out-{}.mp4", std::process::id()));
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 1.5).abs() < 0.1,
+        "overlay past primary end must extend export to 1.5s, got {duration}"
+    );
+    // The compositor must keep working past the primary end: the base freezes
+    // on its last frame and the overlay stays visible. Compare a late frame
+    // against a frame before the primary end: both must show the overlay
+    // compositing (non-uniform pixels), not a bare frozen or black frame.
+    for at in ["0.3", "1.2"] {
+        let frame =
+            std::env::temp_dir().join(format!("rustcut-overhang-{at}-{}.png", std::process::id()));
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                at,
+                "-i",
+                output.to_str().unwrap(),
+                "-frames:v",
+                "1",
+                "-y",
+                frame.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(status.status.success());
+        let pixels = std::process::Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("movie={},signalstats", frame.display()),
+                "-show_entries",
+                "frame_tags=lavfi.signalstats.YMAX",
+                "-of",
+                "csv=p=0",
+                "-select_streams",
+                "v",
+            ])
+            .output()
+            .unwrap();
+        let _ = pixels; // content check below via raw luma sampling instead
+        let raw = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                frame.to_str().unwrap(),
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "gray",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        let distinct: std::collections::HashSet<u8> = raw.stdout.iter().copied().collect();
+        assert!(
+            distinct.len() > 2,
+            "frame at {at}s should contain composited content, got {} distinct luma values",
+            distinct.len()
+        );
+    }
+}

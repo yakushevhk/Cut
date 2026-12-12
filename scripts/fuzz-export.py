@@ -26,7 +26,8 @@ for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
         t+=c['duration']
         if random.random()<0.2 and not has_transition: t+=0.2  # gap
     d['tracks'][0]['clips']=clips
-    if random.random()<0.7:
+    has_overlay=random.random()<0.7
+    if has_overlay:
         ov=json.loads(json.dumps(base['tracks'][0]))
         ov['id']='ov'+str(seed)
         ovc=json.loads(json.dumps(base['tracks'][0]['clips'][0]))
@@ -53,6 +54,8 @@ for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
         except: dur=None
     # expected duration: last clip end (since no clip) — gaps included
     expected=max(c['timeline_start']+c['duration'] for c in clips)
+    if has_overlay:
+        expected=max(expected,0.6)  # overlay track clip always spans 0..0.6
     status='ok' if ok and dur and abs(dur-expected)<0.35 else 'MISMATCH'
     if not ok: status='FAIL'
     print(f'seed{seed}: {status} expected={expected:.2f} got={dur}')

@@ -3116,7 +3116,26 @@ fn apply_composite_pass(
     }
 
     let mut parts = Vec::new();
-    let current = "0:v".to_string();
+    // Extend the base video with frozen frames when overlay or audio content
+    // reaches past the end of the primary timeline. Without this the filter
+    // graph terminates at the primary end and either truncates the export or
+    // emits frozen frames without the overlay composition.
+    let total_duration = project.duration();
+    let primary_duration = project
+        .primary_video_track()
+        .map(|track| track.clips.iter().map(Clip::end).fold(0.0, f64::max))
+        .unwrap_or(0.0);
+    let pad_seconds = (total_duration - primary_duration).max(0.0);
+    let current = if pad_seconds > 0.000_001 {
+        let pad_frames = (pad_seconds * project.frame_rate).ceil().max(1.0) as u32 + 1;
+        parts.push(format!(
+            "[0:v]tpad=stop_mode=clone:stop={pad_frames},trim=end={},setpts=PTS-STARTPTS[basepad]",
+            format_time(total_duration)
+        ));
+        "basepad".to_string()
+    } else {
+        "0:v".to_string()
+    };
     let current =
         append_visual_composite_filters(project, &mut parts, current, visual_layers, 1, config);
     for (input_index, clip, _) in &audible_inputs {
@@ -3180,7 +3199,7 @@ fn apply_composite_pass(
         };
         let loudness = "";
         parts.push(format!(
-            "{}amix=inputs={}:duration=first:dropout_transition=0,{}alimiter=limit=0.95[aout]",
+            "{}amix=inputs={}:duration=longest:dropout_transition=0,{}alimiter=limit=0.95[aout]",
             final_labels.concat(),
             final_labels.len(),
             loudness
@@ -3213,6 +3232,10 @@ fn apply_composite_pass(
     ]);
     args.extend(video_quality_args(config));
     push_color_metadata(&mut args, config);
+    // Guard against looped or over-long inputs extending the export past the
+    // project end: the composite output is always clamped to the project
+    // duration.
+    args.extend(["-t".into(), format_time(total_duration)]);
     args.push(output.to_string_lossy().into_owned());
     run_ffmpeg(&args, "video/text compositing")
 }
