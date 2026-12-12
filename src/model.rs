@@ -549,6 +549,7 @@ pub enum EffectKind {
     ChannelMapping,
     Lut,
     Dehaze,
+    DropShadow,
     VideoDenoise,
     Curves,
     ColorBalance,

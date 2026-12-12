@@ -2657,6 +2657,7 @@ fn export_supports_full_visual_effect_catalog() {
         EffectKind::Levels,
         EffectKind::LiftGammaGain,
         EffectKind::Dehaze,
+        EffectKind::DropShadow,
         EffectKind::Stroke,
         EffectKind::Vibrance,
         EffectKind::Deinterlace,

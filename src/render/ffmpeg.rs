@@ -3195,11 +3195,55 @@ fn append_visual_composite_filters(
                 keyframed_time_expression(clip, "transform.y", clip.transform.y, start),
                 format_number(position_anchor_y)
             );
+            let drop_shadow = clip.effects.iter().find(|effect| {
+                effect.enabled && matches!(effect.kind, crate::model::EffectKind::DropShadow)
+            });
             if clip.blend_mode == BlendMode::Normal {
+                let base_input = if let Some(shadow) = drop_shadow {
+                    let dx = number_param(&shadow.params, "x", 6.0).clamp(-512.0, 512.0);
+                    let dy = number_param(&shadow.params, "y", 6.0).clamp(-512.0, 512.0);
+                    let softness = number_param(&shadow.params, "softness", 6.0).clamp(0.0, 128.0);
+                    let shadow_opacity = number_param(&shadow.params, "opacity", 0.6).clamp(0.0, 1.0);
+                    let shadow_src = format!("{}shsrc", overlay_label);
+                    let shadow_main = format!("{}main", overlay_label);
+                    let shadow_dark = format!("{}dark", overlay_label);
+                    let shadowed = format!("{}shbase", overlay_label);
+                    parts.push(format!(
+                        "[{}]split=2[{}][{}]",
+                        overlay_label, shadow_main, shadow_src
+                    ));
+                    parts.push(format!(
+                        "[{}]colorchannelmixer=rr=0:gg=0:bb=0,gblur=sigma={},colorchannelmixer=aa={}[{}]",
+                        shadow_src,
+                        format_number(softness.max(0.4)),
+                        format_number(shadow_opacity),
+                        shadow_dark
+                    ));
+                    parts.push(format!(
+                        "[{}][{}]overlay=x='(W-w)/2+{}+{}':y='(H-h)/2+{}+{}':enable='between(t,{},{})'[{}]",
+                        current,
+                        shadow_dark,
+                        x_expression,
+                        format_number(dx),
+                        y_expression,
+                        format_number(dy),
+                        format_number(start),
+                        format_number(end),
+                        shadowed
+                    ));
+                    shadowed
+                } else {
+                    current.clone()
+                };
+                let overlay_input = if drop_shadow.is_some() {
+                    format!("{}main", overlay_label)
+                } else {
+                    overlay_label.clone()
+                };
                 parts.push(format!(
                     "[{}][{}]overlay=x='(W-w)/2+{}':y='(H-h)/2+{}':enable='between(t,{},{})'[{}]",
-                    current,
-                    overlay_label,
+                    base_input,
+                    overlay_input,
                     x_expression,
                     y_expression,
                     format_number(start),
