@@ -49,7 +49,7 @@ fn main() -> eframe::Result {
     )
 }
 
-type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>, bool), String>>;
+type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>, bool, f64), String>>;
 type BeatTrackReceiver = Receiver<Result<(String, Vec<f64>), String>>;
 type SilenceTrackReceiver = Receiver<Result<(String, Vec<(f64, f64)>), String>>;
 
@@ -1475,7 +1475,7 @@ impl RustcutApp {
                 base_rotation,
                 invert,
             )
-            .map(|tracks| (clip_id, tracks, track_mask));
+            .map(|(tracks, confidence)| (clip_id, tracks, track_mask, confidence));
             let _ = sender.send(result);
         });
         self.motion_track_tasks.insert(selected, receiver);
@@ -3095,7 +3095,7 @@ impl eframe::App for RustcutApp {
         for (clip_id, result) in motion_finished {
             self.motion_track_tasks.remove(&clip_id);
             match result {
-                Ok((tracked_clip, tracked_keyframes, track_mask)) => {
+                Ok((tracked_clip, tracked_keyframes, track_mask, confidence)) => {
                     if let Some(clip) = self
                         .project()
                         .and_then(|project| project.find_clip(&tracked_clip))
@@ -3166,7 +3166,10 @@ impl eframe::App for RustcutApp {
                                 clip_id: tracked_clip,
                                 keyframes,
                             });
-                            self.status = "motion tracking applied to mask keyframes".into();
+                            self.status = format!(
+                                "motion tracking applied to mask keyframes (confidence {:.0}%)",
+                                confidence * 100.0
+                            );
                         } else {
                             keyframes.retain(|track_keyframes| {
                                 !matches!(
@@ -3183,7 +3186,10 @@ impl eframe::App for RustcutApp {
                                 clip_id: tracked_clip,
                                 keyframes,
                             });
-                            self.status = "motion tracking applied to transform keyframes".into();
+                            self.status = format!(
+                                "motion tracking applied to transform keyframes (confidence {:.0}%)",
+                                confidence * 100.0
+                            );
                         }
                     }
                 }
@@ -7963,7 +7969,7 @@ fn track_center_motion(
     base_scale: f64,
     base_rotation: f64,
     invert: bool,
-) -> Result<Vec<KeyframeTrack>, String> {
+) -> Result<(Vec<KeyframeTrack>, f64), String> {
     let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
     let source_width = info.width.ok_or("video width unavailable")?;
     let source_height = info.height.ok_or("video height unavailable")?;
@@ -8076,6 +8082,8 @@ fn track_center_motion(
     let mut scale_x_points = Vec::new();
     let mut scale_y_points = Vec::new();
     let mut rotation_points = Vec::new();
+    let mut confidence_total = 0.0;
+    let mut confidence_count = 0usize;
     let x_scale = canvas_width as f64 / width as f64;
     let y_scale = canvas_height as f64 / height as f64;
     for frame_index in 0..frame_count {
@@ -8186,6 +8194,8 @@ fn track_center_motion(
                 }
             }
             let confidence = 1.0 - best_error;
+            confidence_total += confidence.clamp(0.0, 1.0);
+            confidence_count += 1;
             if confidence >= 0.35 {
                 smooth_rotation = (smooth_rotation * 0.7 + best_rotation * 0.3).clamp(-45.0, 45.0);
                 smooth_x = smooth_x * 0.55 + best_x as f64 * 0.45;
@@ -8238,28 +8248,36 @@ fn track_center_motion(
             });
         }
     }
-    Ok(vec![
-        KeyframeTrack {
-            property: "transform.x".into(),
-            points: x_points,
-        },
-        KeyframeTrack {
-            property: "transform.y".into(),
-            points: y_points,
-        },
-        KeyframeTrack {
-            property: "transform.scale_x".into(),
-            points: scale_x_points,
-        },
-        KeyframeTrack {
-            property: "transform.scale_y".into(),
-            points: scale_y_points,
-        },
-        KeyframeTrack {
-            property: "transform.rotation_degrees".into(),
-            points: rotation_points,
-        },
-    ])
+    let average_confidence = if confidence_count == 0 {
+        1.0
+    } else {
+        confidence_total / confidence_count as f64
+    };
+    Ok((
+        vec![
+            KeyframeTrack {
+                property: "transform.x".into(),
+                points: x_points,
+            },
+            KeyframeTrack {
+                property: "transform.y".into(),
+                points: y_points,
+            },
+            KeyframeTrack {
+                property: "transform.scale_x".into(),
+                points: scale_x_points,
+            },
+            KeyframeTrack {
+                property: "transform.scale_y".into(),
+                points: scale_y_points,
+            },
+            KeyframeTrack {
+                property: "transform.rotation_degrees".into(),
+                points: rotation_points,
+            },
+        ],
+        average_confidence,
+    ))
 }
 
 fn remap_polygon_point_keyframes_after_insertion(
@@ -8783,11 +8801,12 @@ mod tests {
             keyframes: Vec::new(),
             group_id: None,
         };
-        let tracks =
+        let (tracks, confidence) =
             track_center_motion(&clip, 12.0, 320, 180, None, 0.0, 0.0, 1.0, 0.0, true).unwrap();
         assert_eq!(tracks.len(), 5);
         assert!(tracks[0].points.len() >= 8);
         assert!(tracks[1].points.len() >= 8);
+        assert!((0.0..=1.0).contains(&confidence));
     }
 
     #[test]
