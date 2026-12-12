@@ -49,7 +49,7 @@ fn main() -> eframe::Result {
     )
 }
 
-type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>), String>>;
+type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>, bool), String>>;
 
 struct RustcutApp {
     engine: Option<CommandEngine>,
@@ -118,6 +118,7 @@ struct RustcutApp {
     tts_task: Option<Receiver<Result<String, String>>>,
     motion_pick_enabled: bool,
     motion_center: Option<(f64, f64)>,
+    motion_track_mask: bool,
     media_info_cache: HashMap<String, MediaInfo>,
     media_info_errors: HashMap<String, String>,
     navigation_stack: Vec<PathBuf>,
@@ -194,6 +195,7 @@ impl Default for RustcutApp {
             tts_task: None,
             motion_pick_enabled: false,
             motion_center: None,
+            motion_track_mask: false,
             media_info_cache: HashMap::new(),
             media_info_errors: HashMap::new(),
             navigation_stack: Vec::new(),
@@ -1390,6 +1392,11 @@ impl RustcutApp {
         let base_scale = target_clip.transform.scale_x;
         let base_rotation = target_clip.transform.rotation_degrees;
         let invert = target_is_primary;
+        let track_mask = self.motion_track_mask;
+        if track_mask && target_clip.mask.is_none() {
+            self.status = "selected clip has no mask to track".into();
+            return;
+        }
         std::thread::spawn(move || {
             let center = self_motion_center;
             let result = track_center_motion(
@@ -1404,7 +1411,7 @@ impl RustcutApp {
                 base_rotation,
                 invert,
             )
-            .map(|tracks| (clip_id, tracks));
+            .map(|tracks| (clip_id, tracks, track_mask));
             let _ = sender.send(result);
         });
         self.motion_track_tasks.insert(selected, receiver);
@@ -2841,28 +2848,96 @@ impl eframe::App for RustcutApp {
         for (clip_id, result) in motion_finished {
             self.motion_track_tasks.remove(&clip_id);
             match result {
-                Ok((tracked_clip, tracked_keyframes)) => {
+                Ok((tracked_clip, tracked_keyframes, track_mask)) => {
                     if let Some(clip) = self
                         .project()
                         .and_then(|project| project.find_clip(&tracked_clip))
                         .map(|(_, clip)| clip.clone())
                     {
                         let mut keyframes = clip.keyframes.clone();
-                        keyframes.retain(|track_keyframes| {
-                            !matches!(
-                                track_keyframes.property.as_str(),
-                                "transform.x"
-                                    | "transform.y"
-                                    | "transform.scale_x"
-                                    | "transform.scale_y"
-                            )
-                        });
-                        keyframes.extend(tracked_keyframes);
-                        self.execute(Command::SetKeyframes {
-                            clip_id: tracked_clip,
-                            keyframes,
-                        });
-                        self.status = "motion tracking applied to transform keyframes".into();
+                        if track_mask {
+                            let Some(mask) = clip.mask.clone() else {
+                                self.status = "selected clip no longer has a mask".into();
+                                continue;
+                            };
+                            let Some(project) = self.project().cloned() else {
+                                continue;
+                            };
+                            let base_rotation = clip.transform.rotation_degrees;
+                            let mut converted = Vec::new();
+                            for track in tracked_keyframes {
+                                match track.property.as_str() {
+                                    "transform.x" => converted.push(KeyframeTrack {
+                                        property: "mask.x".into(),
+                                        points: track
+                                            .points
+                                            .into_iter()
+                                            .map(|mut point| {
+                                                point.value = mask.x
+                                                    + (point.value - clip.transform.x)
+                                                        / project.canvas.width.max(1) as f64;
+                                                point
+                                            })
+                                            .collect(),
+                                    }),
+                                    "transform.y" => converted.push(KeyframeTrack {
+                                        property: "mask.y".into(),
+                                        points: track
+                                            .points
+                                            .into_iter()
+                                            .map(|mut point| {
+                                                point.value = mask.y
+                                                    + (point.value - clip.transform.y)
+                                                        / project.canvas.height.max(1) as f64;
+                                                point
+                                            })
+                                            .collect(),
+                                    }),
+                                    "transform.rotation_degrees" => converted.push(KeyframeTrack {
+                                        property: "mask.rotation".into(),
+                                        points: track
+                                            .points
+                                            .into_iter()
+                                            .map(|mut point| {
+                                                point.value = mask.rotation_degrees + point.value
+                                                    - base_rotation;
+                                                point
+                                            })
+                                            .collect(),
+                                    }),
+                                    _ => {}
+                                }
+                            }
+                            keyframes.retain(|track_keyframes| {
+                                !matches!(
+                                    track_keyframes.property.as_str(),
+                                    "mask.x" | "mask.y" | "mask.rotation"
+                                )
+                            });
+                            keyframes.extend(converted);
+                            self.execute(Command::SetKeyframes {
+                                clip_id: tracked_clip,
+                                keyframes,
+                            });
+                            self.status = "motion tracking applied to mask keyframes".into();
+                        } else {
+                            keyframes.retain(|track_keyframes| {
+                                !matches!(
+                                    track_keyframes.property.as_str(),
+                                    "transform.x"
+                                        | "transform.y"
+                                        | "transform.scale_x"
+                                        | "transform.scale_y"
+                                        | "transform.rotation_degrees"
+                                )
+                            });
+                            keyframes.extend(tracked_keyframes);
+                            self.execute(Command::SetKeyframes {
+                                clip_id: tracked_clip,
+                                keyframes,
+                            });
+                            self.status = "motion tracking applied to transform keyframes".into();
+                        }
                     }
                 }
                 Err(error) => self.status = format!("motion tracking failed: {error}"),
@@ -3957,6 +4032,7 @@ impl eframe::App for RustcutApp {
                                     if ui.small_button("motion track").clicked() {
                                         self.start_motion_tracking();
                                     }
+                                    ui.checkbox(&mut self.motion_track_mask, "mask");
                                     if ui.small_button("cut silence").clicked() {
                                         self.cut_selected_silences();
                                     }
