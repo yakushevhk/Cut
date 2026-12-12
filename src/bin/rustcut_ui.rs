@@ -8084,9 +8084,13 @@ fn track_center_motion(
     let mut rotation_points = Vec::new();
     let mut confidence_total = 0.0;
     let mut confidence_count = 0usize;
+    let mut frame_confidences = Vec::new();
     let x_scale = canvas_width as f64 / width as f64;
     let y_scale = canvas_height as f64 / height as f64;
     for frame_index in 0..frame_count {
+        if frame_index == 0 {
+            frame_confidences.push(1.0);
+        }
         if frame_index > 0 {
             let frame_offset = frame_index * frame_size;
             let guess_x = smooth_x.round() as isize;
@@ -8196,6 +8200,7 @@ fn track_center_motion(
             let confidence = 1.0 - best_error;
             confidence_total += confidence.clamp(0.0, 1.0);
             confidence_count += 1;
+            frame_confidences.push(confidence.clamp(0.0, 1.0));
             if confidence >= 0.35 {
                 smooth_rotation = (smooth_rotation * 0.7 + best_rotation * 0.3).clamp(-45.0, 45.0);
                 smooth_x = smooth_x * 0.55 + best_x as f64 * 0.45;
@@ -8206,7 +8211,14 @@ fn track_center_motion(
                 radius = (radius + 6).min(48);
             }
         }
-        if frame_index % 2 == 0 || frame_index + 1 == frame_count {
+        let tracked_frame = frame_confidences
+            .get(frame_index)
+            .copied()
+            .unwrap_or_default()
+            >= 0.35;
+        if (frame_index % 2 == 0 || frame_index + 1 == frame_count)
+            && (tracked_frame || frame_index + 1 == frame_count)
+        {
             let time = (frame_index as f64 / fps / clip.speed.max(0.000_001)).min(clip.duration);
             let dx = (smooth_x - center_x) * x_scale;
             let dy = (smooth_y - center_y) * y_scale;
