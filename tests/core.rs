@@ -1680,3 +1680,71 @@ fn prores_export_uses_final_codec_after_composite_pass() {
     assert!(vp9_info.contains("codec_name=vp9"), "{vp9_info}");
     assert!(vp9_info.contains("TAG:alpha_mode=1"), "{vp9_info}");
 }
+
+#[test]
+fn gif_export_writes_palette_animation() {
+    let unique = format!("rustcut-gif-export-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=0.6:size=96x64:rate=10",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("gif-project", "gif", 96, 64, 10.0);
+    let mut item = clip("gif", 0.0, 0.6);
+    item.asset.path = media.to_string_lossy().into_owned();
+    project.tracks.push(Track {
+        id: "video-gif".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![item],
+    });
+    project.validate().unwrap();
+    let output = std::env::temp_dir().join(&unique).with_extension("gif");
+    let report = rustcut::render::export_gif_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    assert_eq!(report.output, output);
+    assert!(std::fs::metadata(&output).unwrap().len() > 1_000);
+    let probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "csv=p=0",
+            output.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "gif");
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}

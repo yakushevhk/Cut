@@ -727,7 +727,14 @@ impl RustcutApp {
                             "wav" | "mp3" | "m4a" | "aac"
                         )
                     });
-                let result = if audio_only {
+                let is_gif = PathBuf::from(&output)
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("gif"));
+                let result = if is_gif {
+                    rustcut::render::export_gif_with_config(&project, &output, &config)
+                        .map_err(|error| error.to_string())
+                } else if audio_only {
                     export_audio_mix_with_options(
                         &project,
                         &output,
@@ -4063,6 +4070,16 @@ impl eframe::App for RustcutApp {
                             self.export_crf = 20;
                             self.export_audio_codec = "aac".into();
                             self.export_audio_bitrate = "192k".into();
+                        }
+                        if ui.selectable_label(false, "gif").clicked() {
+                            self.export_path = replace_extension(&self.export_path, "gif");
+                            self.export_video_codec = "libx264".into();
+                            self.export_pixel_format = "yuv420p".into();
+                            self.export_preset = "veryfast".into();
+                            self.export_crf = 20;
+                            self.export_audio_codec = "aac".into();
+                            self.export_audio_bitrate = "128k".into();
+                            self.export_color_space = "bt709".into();
                         }
                         if ui.selectable_label(false, "small file").clicked() {
                             self.export_video_codec = "libx264".into();

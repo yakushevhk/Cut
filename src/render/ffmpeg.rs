@@ -149,6 +149,52 @@ pub fn export_project_with_config(
     export_project_with_depth(project, output, config, 0, None, None)
 }
 
+pub fn export_gif_with_config(
+    project: &Project,
+    output: impl AsRef<Path>,
+    config: &ExportConfig,
+) -> Result<ExportReport, ExportError> {
+    let output = output.as_ref().to_path_buf();
+    let mut temporary_name = output
+        .file_name()
+        .unwrap_or_else(|| std::ffi::OsStr::new("export.gif"))
+        .to_os_string();
+    temporary_name.push(format!(".intermediate-{}.mp4", std::process::id()));
+    let temporary = output.with_file_name(temporary_name);
+    let mut video_config = config.clone();
+    video_config.video_codec = "libx264".into();
+    video_config.pixel_format = "yuv420p".into();
+    video_config.color_space = "bt709".into();
+    video_config.audio_codec = "aac".into();
+    video_config.audio_bitrate = "128k".into();
+    let mut report = export_project_with_config(project, &temporary, &video_config)?;
+    let fps = project.frame_rate.clamp(5.0, 20.0);
+    let filter = format!(
+        "[0:v]fps={},split[gifsource][gifpalette];[gifpalette]palettegen=stats_mode=diff[palette];[gifsource][palette]paletteuse=dither=bayer:bayer_scale=4[gifout]",
+        format_number(fps)
+    );
+    let args = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-y".into(),
+        "-i".into(),
+        temporary.to_string_lossy().into_owned(),
+        "-filter_complex".into(),
+        filter,
+        "-map".into(),
+        "[gifout]".into(),
+        "-loop".into(),
+        "0".into(),
+        output.to_string_lossy().into_owned(),
+    ];
+    let result = run_ffmpeg(&args, "GIF palette conversion");
+    let _ = fs::remove_file(&temporary);
+    result?;
+    report.output = output;
+    Ok(report)
+}
+
 pub fn export_project_with_config_cancelled(
     project: &Project,
     output: impl AsRef<Path>,
