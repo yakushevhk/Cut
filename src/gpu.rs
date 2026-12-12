@@ -425,10 +425,60 @@ fn render_project_gpu_preview_depth(
     let Some(primary_track) = project.primary_video_track() else {
         return Err("GPU preview requires a primary video track".into());
     };
-    if let Some(clip) = primary_track
-        .clips
-        .iter()
-        .find(|clip| clip.enabled && clip.timeline_start <= time && time < clip.end())
+    let ordered_primary = primary_track.ordered_clips();
+    let mut transition_rendered = false;
+    for (index, outgoing_clip) in ordered_primary.iter().enumerate() {
+        let Some(transition) = &outgoing_clip.transition_out else {
+            continue;
+        };
+        let Some(incoming_clip) = ordered_primary.get(index + 1).copied() else {
+            continue;
+        };
+        if !outgoing_clip.enabled || !incoming_clip.enabled {
+            continue;
+        }
+        let half_duration = transition.duration / 2.0;
+        let cut = incoming_clip.timeline_start;
+        let start = cut - half_duration;
+        let end = cut + half_duration;
+        if time < start || time >= end {
+            continue;
+        }
+        let progress = ((time - start) / transition.duration).clamp(0.0, 1.0);
+        let mut outgoing = decode_primary_layer(
+            project,
+            outgoing_clip,
+            time,
+            canvas_width,
+            canvas_height,
+            scale_factor,
+        )?;
+        let mut incoming = decode_primary_layer(
+            project,
+            incoming_clip,
+            time,
+            canvas_width,
+            canvas_height,
+            scale_factor,
+        )?;
+        apply_gpu_transition(
+            &mut outgoing,
+            &mut incoming,
+            transition,
+            progress,
+            canvas_width,
+            canvas_height,
+        );
+        items.push(GpuPreviewItem::Layer(outgoing));
+        items.push(GpuPreviewItem::Layer(incoming));
+        transition_rendered = true;
+        break;
+    }
+    if !transition_rendered
+        && let Some(clip) = primary_track
+            .clips
+            .iter()
+            .find(|clip| clip.enabled && clip.timeline_start <= time && time < clip.end())
     {
         items.push(GpuPreviewItem::Layer(decode_primary_layer(
             project,
@@ -496,6 +546,51 @@ fn render_project_gpu_preview_depth(
         height: canvas_height,
         rgba,
     })
+}
+
+fn apply_gpu_transition(
+    outgoing: &mut GpuLayer,
+    incoming: &mut GpuLayer,
+    transition: &crate::model::Transition,
+    progress: f64,
+    canvas_width: u32,
+    canvas_height: u32,
+) {
+    let progress = progress.clamp(0.0, 1.0) as f32;
+    match transition.kind {
+        crate::model::TransitionKind::FadeBlack | crate::model::TransitionKind::FadeWhite => {
+            if progress < 0.5 {
+                outgoing.opacity *= 1.0 - progress * 2.0;
+                incoming.opacity = 0.0;
+            } else {
+                outgoing.opacity = 0.0;
+                incoming.opacity *= (progress - 0.5) * 2.0;
+            }
+        }
+        crate::model::TransitionKind::SlideLeft | crate::model::TransitionKind::SmoothLeft => {
+            outgoing.x -= canvas_width as f32 * progress;
+            incoming.x += canvas_width as f32 * (1.0 - progress);
+            incoming.opacity = incoming.opacity.max(0.01);
+        }
+        crate::model::TransitionKind::SlideRight | crate::model::TransitionKind::SmoothRight => {
+            outgoing.x += canvas_width as f32 * progress;
+            incoming.x -= canvas_width as f32 * (1.0 - progress);
+            incoming.opacity = incoming.opacity.max(0.01);
+        }
+        crate::model::TransitionKind::SlideUp | crate::model::TransitionKind::SmoothUp => {
+            outgoing.y -= canvas_height as f32 * progress;
+            incoming.y += canvas_height as f32 * (1.0 - progress);
+            incoming.opacity = incoming.opacity.max(0.01);
+        }
+        crate::model::TransitionKind::SlideDown | crate::model::TransitionKind::SmoothDown => {
+            outgoing.y += canvas_height as f32 * progress;
+            incoming.y -= canvas_height as f32 * (1.0 - progress);
+            incoming.opacity = incoming.opacity.max(0.01);
+        }
+        _ => {
+            incoming.opacity *= progress;
+        }
+    }
 }
 
 fn composite_gpu_items(
@@ -639,6 +734,50 @@ fn animated_transform(clip: &Clip, time: f64) -> (f64, f64, f64, f64, f64, f64) 
     )
 }
 
+fn static_gpu_visual_filters(clip: &Clip, time_origin: f64, time: f64) -> (Vec<String>, f64) {
+    let filters = clip_visual_prefilters(clip, time_origin);
+    let mut temporal_filters = Vec::new();
+    let mut opacity = 1.0;
+    let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
+    for effect in clip.effects.iter().filter(|effect| effect.enabled) {
+        match effect.kind {
+            crate::model::EffectKind::FadeIn => {
+                let duration = effect
+                    .params
+                    .get("duration")
+                    .and_then(|value| value.as_f64())
+                    .unwrap_or(0.5)
+                    .clamp(0.01, clip.duration);
+                temporal_filters.push(format!("fade=t=in:st=0:d={duration}"));
+                opacity *= (local_time / duration).clamp(0.0, 1.0);
+            }
+            crate::model::EffectKind::FadeOut => {
+                let duration = effect
+                    .params
+                    .get("duration")
+                    .and_then(|value| value.as_f64())
+                    .unwrap_or(0.5)
+                    .clamp(0.01, clip.duration);
+                let start = (clip.duration - duration).max(0.0);
+                temporal_filters.push(format!("fade=t=out:st={start}:d={duration}"));
+                opacity *= if local_time <= start {
+                    1.0
+                } else {
+                    (1.0 - (local_time - start) / duration).clamp(0.0, 1.0)
+                };
+            }
+            _ => {}
+        }
+    }
+    (
+        filters
+            .into_iter()
+            .filter(|filter| !temporal_filters.iter().any(|temporal| filter == temporal))
+            .collect(),
+        opacity,
+    )
+}
+
 fn decode_primary_layer(
     project: &Project,
     clip: &Clip,
@@ -660,7 +799,7 @@ fn decode_primary_layer(
         ),
     };
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
-    let mut prefilters = clip_visual_prefilters(clip, -local_time);
+    let (mut prefilters, temporal_opacity) = static_gpu_visual_filters(clip, -local_time, time);
     prefilters.push(fit_filter);
     let pixels = decode_rgba_frame(
         &clip.asset.path,
@@ -682,7 +821,7 @@ fn decode_primary_layer(
         anchor_x: clip.transform.anchor_x as f32,
         anchor_y: clip.transform.anchor_y as f32,
         rotation_degrees: rotation as f32,
-        opacity: opacity as f32,
+        opacity: (opacity * temporal_opacity) as f32,
         blend_mode: clip.blend_mode,
     })
 }
@@ -764,7 +903,7 @@ fn decode_text_layer(
         style.line_spacing
     );
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
-    let visual_filters = clip_visual_prefilters(clip, -local_time);
+    let (visual_filters, temporal_opacity) = static_gpu_visual_filters(clip, -local_time, time);
     let filter = if visual_filters.is_empty() {
         filter
     } else {
@@ -783,7 +922,7 @@ fn decode_text_layer(
         anchor_x: clip.transform.anchor_x as f32,
         anchor_y: clip.transform.anchor_y as f32,
         rotation_degrees: rotation as f32,
-        opacity: opacity as f32,
+        opacity: (opacity * temporal_opacity) as f32,
         blend_mode: clip.blend_mode,
     })
 }
@@ -851,7 +990,7 @@ fn decode_overlay_layer(
     let decode_width = (source_width * decode_scale).round().max(2.0) as u32;
     let decode_height = (source_height * decode_scale).round().max(2.0) as u32;
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
-    let mut prefilters = clip_visual_prefilters(clip, -local_time);
+    let (mut prefilters, temporal_opacity) = static_gpu_visual_filters(clip, -local_time, time);
     prefilters.push(format!("scale={decode_width}x{decode_height}"));
     let pixels = decode_rgba_frame(
         &clip.asset.path,
@@ -874,7 +1013,7 @@ fn decode_overlay_layer(
         anchor_x: clip.transform.anchor_x as f32,
         anchor_y: clip.transform.anchor_y as f32,
         rotation_degrees: rotation as f32,
-        opacity: opacity as f32,
+        opacity: (opacity * temporal_opacity) as f32,
         blend_mode: clip.blend_mode,
     })
 }
