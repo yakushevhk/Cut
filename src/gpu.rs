@@ -396,6 +396,18 @@ pub fn render_project_gpu_preview(
     time: f64,
     preview_scale: f64,
 ) -> Result<GpuPreviewFrame, String> {
+    render_project_gpu_preview_depth(project, time, preview_scale, 0)
+}
+
+fn render_project_gpu_preview_depth(
+    project: &Project,
+    time: f64,
+    preview_scale: f64,
+    depth: usize,
+) -> Result<GpuPreviewFrame, String> {
+    if depth >= 5 {
+        return Err("compound GPU preview nesting exceeds five levels".into());
+    }
     let scale_factor = preview_scale.clamp(0.1, 1.0);
     let canvas_width = ((project.canvas.width as f64) * scale_factor)
         .round()
@@ -457,9 +469,15 @@ pub fn render_project_gpu_preview(
                         -local_time,
                     ));
                 }
+                AssetType::Compound => items.push(GpuPreviewItem::Layer(decode_compound_layer(
+                    clip,
+                    time,
+                    scale_factor,
+                    depth,
+                )?)),
                 _ => {
                     return Err(
-                        "experimental GPU preview does not yet support compound layers; use FFmpeg preview"
+                        "experimental GPU preview does not support this layer type; use FFmpeg preview"
                             .into(),
                     );
                 }
@@ -648,6 +666,38 @@ fn decode_primary_layer(
         pixels,
         x: (x * scale_factor) as f32,
         y: (y * scale_factor) as f32,
+        scale_x: scale_x as f32,
+        scale_y: scale_y as f32,
+        rotation_degrees: rotation as f32,
+        opacity: opacity as f32,
+        blend_mode: clip.blend_mode,
+    })
+}
+
+fn decode_compound_layer(
+    clip: &Clip,
+    time: f64,
+    preview_scale: f64,
+    depth: usize,
+) -> Result<GpuLayer, String> {
+    let nested = Project::load_json(&clip.asset.path)
+        .map_err(|error| format!("compound project load failed: {error}"))?;
+    let local = (time - clip.timeline_start).max(0.0);
+    let elapsed = speed_ramp_source_offset(clip, local);
+    let nested_time = if clip.reverse {
+        clip.source_out() - elapsed
+    } else {
+        clip.source_in + elapsed
+    }
+    .clamp(0.0, nested.duration().max(0.0));
+    let frame = render_project_gpu_preview_depth(&nested, nested_time, preview_scale, depth + 1)?;
+    let (x, y, scale_x, scale_y, rotation, opacity) = animated_transform(clip, time);
+    Ok(GpuLayer {
+        width: frame.width,
+        height: frame.height,
+        pixels: frame.rgba,
+        x: (x * preview_scale) as f32,
+        y: (y * preview_scale) as f32,
         scale_x: scale_x as f32,
         scale_y: scale_y as f32,
         rotation_degrees: rotation as f32,
