@@ -612,6 +612,30 @@ impl Studio {
         cx.notify();
     }
 
+    fn step_transform(&mut self, clip_id: &str, field: &str, delta: f64, cx: &mut Context<Self>) {
+        let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t, c.clone())) else {
+            return;
+        };
+        let mut transform = clip.transform.clone();
+        match field {
+            "x" => transform.x += delta,
+            "y" => transform.y += delta,
+            "scale" => {
+                transform.scale_x = (transform.scale_x + delta).max(0.05);
+                transform.scale_y = (transform.scale_y + delta).max(0.05);
+            }
+            "rotation" => transform.rotation_degrees += delta,
+            _ => {}
+        }
+        self.execute(
+            Command::SetTransform {
+                clip_id: clip_id.to_string(),
+                transform,
+            },
+            cx,
+        );
+    }
+
     fn toggle_keyframe_at_playhead(&mut self, clip_id: &str, property: &str, cx: &mut Context<Self>) {
         let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t, c.clone())) else {
             return;
@@ -1227,6 +1251,63 @@ impl Studio {
                     );
                 }
                 column = column.child(kf_column);
+                // transform steppers: position / scale / rotation
+                column = column.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("transform"),
+                );
+                let clip_id_tf = clip_id.clone();
+                let transform_rows: [(&str, f64, f64); 4] = [
+                    ("x", clip.transform.x, 10.0),
+                    ("y", clip.transform.y, 10.0),
+                    ("scale", clip.transform.scale_x, 0.1),
+                    ("rotation", clip.transform.rotation_degrees, 5.0),
+                ];
+                let mut tf_column = v_flex().gap_1();
+                for (label, value, step) in transform_rows {
+                    let clip_id_a = clip_id_tf.clone();
+                    let clip_id_b = clip_id_tf.clone();
+                    tf_column = tf_column.child(
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(
+                                div()
+                                    .w(px(52.0))
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(label),
+                            )
+                            .child(
+                                Button::new(format!("tf-{}-down", label))
+                                    .icon(IconName::Minus)
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.step_transform(&clip_id_a, label, -step, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .w(px(56.0))
+                                    .text_xs()
+                                    .text_color(theme.foreground)
+                                    .child(format!("{value:.1}")),
+                            )
+                            .child(
+                                Button::new(format!("tf-{}-up", label))
+                                    .icon(IconName::Plus)
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.step_transform(&clip_id_b, label, step, cx);
+                                    })),
+                            ),
+                    );
+                }
+                column = column.child(tf_column);
                 column = column.child(
                     div()
                         .text_xs()
