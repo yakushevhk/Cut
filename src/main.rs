@@ -8,7 +8,7 @@ use rustcut::model::{
     AssetRef, AssetType, Clip, Crop, Effect, EffectKind, KeyframeTrack, Project, Track, TrackKind,
     Transform,
 };
-use rustcut::otio::write_otio;
+use rustcut::otio::{read_otio, write_otio};
 use rustcut::render::{ExportConfig, export_project_with_config, render_preview_ppm};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -186,6 +186,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let project = Project::load_json(project_path)?;
             std::fs::write(&output, write_fcpxml(&project))?;
             println!("fcpxml exported: {output}");
+        }
+        Some("otio-import") => {
+            let input = args
+                .next()
+                .ok_or("usage: rustcut otio-import INPUT.otio PROJECT.json")?;
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut otio-import INPUT.otio PROJECT.json")?;
+            let json = std::fs::read_to_string(input)?;
+            let project = read_otio(&json).map_err(std::io::Error::other)?;
+            project.save_json(&project_path)?;
+            println!("otio imported: {project_path}");
         }
         Some("otio-export") => {
             let project_path = args
