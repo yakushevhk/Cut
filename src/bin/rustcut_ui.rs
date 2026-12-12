@@ -165,6 +165,8 @@ struct RustcutApp {
     tts_task: Option<Receiver<Result<String, String>>>,
     motion_pick_enabled: bool,
     motion_center: Option<(f64, f64)>,
+    planar_width: f64,
+    planar_height: f64,
     motion_track_mask: bool,
     motion_position_only: bool,
     silence_threshold_db: f64,
@@ -272,6 +274,8 @@ impl Default for RustcutApp {
             tts_task: None,
             motion_pick_enabled: false,
             motion_center: None,
+            planar_width: 0.36,
+            planar_height: 0.36,
             motion_track_mask: false,
             motion_position_only: false,
             silence_threshold_db: -35.0,
@@ -1729,8 +1733,9 @@ impl RustcutApp {
         let clip_id = selected.clone();
         let frame_rate = project.frame_rate;
         let center = self.motion_center;
+        let planar_size = (self.planar_width, self.planar_height);
         std::thread::spawn(move || {
-            let result = track_planar_motion(&source_clip, frame_rate, center)
+            let result = track_planar_motion(&source_clip, frame_rate, center, planar_size)
                 .map(|(tracks, confidence)| (clip_id, tracks, false, true, confidence));
             let _ = sender.send(result);
         });
@@ -5131,6 +5136,19 @@ impl eframe::App for RustcutApp {
                                     }
                                     ui.checkbox(&mut self.motion_track_mask, "mask");
                                     ui.checkbox(&mut self.motion_position_only, "reframe x/y");
+                                    ui.label("plane");
+                                    ui.add(
+                                        egui::DragValue::new(&mut self.planar_width)
+                                            .speed(0.01)
+                                            .range(0.08..=0.9)
+                                            .prefix("w "),
+                                    );
+                                    ui.add(
+                                        egui::DragValue::new(&mut self.planar_height)
+                                            .speed(0.01)
+                                            .range(0.08..=0.9)
+                                            .prefix("h "),
+                                    );
                                     if ui.small_button("speech").clicked() {
                                         self.start_text_to_speech();
                                     }
@@ -10198,6 +10216,7 @@ fn track_planar_motion(
     clip: &Clip,
     frame_rate: f64,
     center: Option<(f64, f64)>,
+    planar_size: (f64, f64),
 ) -> Result<(Vec<KeyframeTrack>, f64), String> {
     let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
     let source_width = info.width.ok_or("video width unavailable")?;
@@ -10246,8 +10265,16 @@ fn track_planar_motion(
     let frames = &output.stdout[..frame_count * frame_size];
     let center_x = center.map(|(x, _)| x).unwrap_or(0.5).clamp(0.2, 0.8);
     let center_y = center.map(|(_, y)| y).unwrap_or(0.5).clamp(0.2, 0.8);
-    let quad_width = 0.36f64.min(center_x * 1.6).min((1.0 - center_x) * 1.6);
-    let quad_height = 0.36f64.min(center_y * 1.6).min((1.0 - center_y) * 1.6);
+    let quad_width = planar_size
+        .0
+        .clamp(0.08, 0.9)
+        .min(center_x * 1.6)
+        .min((1.0 - center_x) * 1.6);
+    let quad_height = planar_size
+        .1
+        .clamp(0.08, 0.9)
+        .min(center_y * 1.6)
+        .min((1.0 - center_y) * 1.6);
     if quad_width < 0.08 || quad_height < 0.08 {
         return Err("planar tracking reference is too close to the frame edge".into());
     }
@@ -10503,7 +10530,8 @@ mod tests {
         assert!(tracks[0].points.len() >= 8);
         assert!(tracks[1].points.len() >= 8);
         assert!((0.0..=1.0).contains(&confidence));
-        let (planar_tracks, planar_confidence) = track_planar_motion(&clip, 12.0, None).unwrap();
+        let (planar_tracks, planar_confidence) =
+            track_planar_motion(&clip, 12.0, None, (0.36, 0.36)).unwrap();
         assert_eq!(planar_tracks.len(), 8);
         assert!(planar_tracks.iter().all(|track| track.points.len() >= 8));
         assert!(planar_confidence > 0.12);
