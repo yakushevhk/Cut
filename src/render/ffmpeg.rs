@@ -114,6 +114,7 @@ pub struct ExportConfig {
     pub normalize_audio: bool,
     pub tone_map_hdr: bool,
     pub embed_subtitles: bool,
+    pub watermark_text: Option<String>,
 }
 
 impl Default for ExportConfig {
@@ -137,6 +138,7 @@ impl Default for ExportConfig {
             normalize_audio: false,
             tone_map_hdr: true,
             embed_subtitles: false,
+            watermark_text: None,
         }
     }
 }
@@ -606,6 +608,7 @@ fn clip_segment_cache_path(
         config.normalize_audio.to_string(),
         config.tone_map_hdr.to_string(),
         config.embed_subtitles.to_string(),
+        config.watermark_text.clone().unwrap_or_default(),
         pre_extension.to_string(),
         post_extension.to_string(),
     ] {
@@ -882,6 +885,7 @@ fn export_inner(
             normalize_audio: false,
             tone_map_hdr: true,
             embed_subtitles: false,
+            watermark_text: None,
         };
         &intermediate_config
     } else {
@@ -1781,6 +1785,18 @@ fn final_video_filter(config: &ExportConfig) -> String {
     } else {
         String::new()
     };
+    let watermark_filter = config
+        .watermark_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| {
+            format!(
+                "drawtext=text='{}':x=w-tw-24:y=h-th-24:fontsize='max(16,h/24)':fontcolor=white@0.55:borderw=2:bordercolor=black@0.4,",
+                escape_drawtext(text)
+            )
+        })
+        .unwrap_or_default();
     {
         let hdr_conversion = match config.color_space.as_str() {
             "bt2020pq" => {
@@ -1792,7 +1808,7 @@ fn final_video_filter(config: &ExportConfig) -> String {
             _ => "",
         };
         format!(
-            "{aspect_filter}{scale_filter}{hdr_conversion}format={}",
+            "{aspect_filter}{scale_filter}{watermark_filter}{hdr_conversion}format={}",
             config.pixel_format
         )
     }

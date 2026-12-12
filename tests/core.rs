@@ -2411,3 +2411,78 @@ fn export_animates_audio_pan() {
         "late pan should favor right: {late_r} vs {late_l}"
     );
 }
+
+#[test]
+fn export_burns_configured_watermark() {
+    let unique = format!("rustcut-watermark-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:size=128x64:rate=10:duration=1",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let mut project = Project::new("watermark-project", "watermark", 128, 64, 10.0);
+    let mut source = clip("watermark-source", 0.0, 1.0);
+    source.asset.path = media.to_string_lossy().into_owned();
+    project.tracks.push(Track {
+        id: "video-watermark".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![source],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig {
+            watermark_text: Some("WM".into()),
+            ..rustcut::render::ExportConfig::default()
+        },
+    )
+    .unwrap();
+    let frame = std::env::temp_dir().join(&unique).with_extension("raw");
+    let decoded = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            output.to_str().unwrap(),
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "gray",
+            frame.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(decoded.status.success());
+    let pixels = std::fs::read(&frame).unwrap();
+    let lit = pixels.iter().filter(|value| **value > 80).count();
+    assert!(
+        lit > 20,
+        "watermark text should draw bright pixels on black background, got {lit}"
+    );
+}
