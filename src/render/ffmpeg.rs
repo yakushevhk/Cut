@@ -3093,10 +3093,6 @@ fn apply_composite_pass(
             final_video_filter(config)
         )
     };
-    if std::env::var_os("RUSTCUT_EXPORT_DEBUG").is_some() {
-        eprintln!("filter_complex: {filter_complex}");
-        eprintln!("args: {}", args.join(" "));
-    }
     args.extend([
         "-filter_complex".into(),
         filter_complex,
