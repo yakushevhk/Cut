@@ -6298,7 +6298,7 @@ impl eframe::App for RustcutApp {
                     ui.label("Left/Right — frame step; Shift for ten frames");
                     ui.label("Ctrl+S — save; Ctrl+E — export");
                     ui.label("Ctrl+A — select all clips; Esc — deselect; Alt+arrows — nudge clip");
-                    ui.label("Ctrl+click clips — multi-select; drag selected clip — group move; drag preview — move selected layer");
+                    ui.label("Ctrl+click clips — multi-select; drag selected clip — group move; drag preview — move layer; wheel — scale; Shift+wheel — rotate");
                     ui.label("? — toggle this help");
                 });
         }
@@ -6364,6 +6364,7 @@ impl eframe::App for RustcutApp {
                     let size = Vec2::new(width, width / image_aspect);
                     let mut clicked_motion_center = None;
                     let mut dragged_canvas_delta = None;
+                    let mut preview_wheel = None;
                     ui.centered_and_justified(|ui| {
                         let response = ui.image((texture.id(), size));
                         if !self.motion_pick_enabled && response.dragged() {
@@ -6375,6 +6376,13 @@ impl eframe::App for RustcutApp {
                                     f64::from(delta.y) * project.canvas.height as f64
                                         / response.rect.height().max(1.0) as f64,
                                 ));
+                            }
+                        }
+                        if response.hovered() && !self.motion_pick_enabled {
+                            let scroll = ui.input(|input| input.smooth_scroll_delta.y);
+                            if scroll.abs() > 0.01 {
+                                let rotate = ui.input(|input| input.modifiers.shift);
+                                preview_wheel = Some((scroll, rotate));
                             }
                         }
                         if self.motion_pick_enabled && response.clicked() {
@@ -6443,6 +6451,36 @@ impl eframe::App for RustcutApp {
                             );
                         }
                     });
+                    if let Some((scroll, rotate)) = preview_wheel {
+                        if let Some(selected) = self.selected_clip.clone()
+                            && let Some((_, clip)) = project.find_clip(&selected)
+                            && matches!(
+                                clip.asset.media_type,
+                                AssetType::Video
+                                    | AssetType::Image
+                                    | AssetType::Generated
+                                    | AssetType::Compound
+                            )
+                        {
+                            let mut transform = clip.transform.clone();
+                            if rotate {
+                                transform.rotation_degrees += f64::from(scroll) * 0.15;
+                            } else {
+                                let factor = (1.0 + f64::from(scroll) * 0.002).clamp(0.9, 1.1);
+                                transform.scale_x = (transform.scale_x * factor).clamp(0.01, 20.0);
+                                transform.scale_y = (transform.scale_y * factor).clamp(0.01, 20.0);
+                            }
+                            self.execute(Command::SetTransform {
+                                clip_id: selected,
+                                transform,
+                            });
+                            self.status = if rotate {
+                                "rotated selected layer in preview".into()
+                            } else {
+                                "scaled selected layer in preview".into()
+                            };
+                        }
+                    }
                     if let Some((dx, dy)) = dragged_canvas_delta {
                         if let Some(selected) = self.selected_clip.clone()
                             && let Some((_, clip)) = project.find_clip(&selected)
