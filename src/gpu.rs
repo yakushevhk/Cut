@@ -4,7 +4,7 @@
 //! decoded RGBA layers on GPU with canvas-space translation, scale, rotation,
 //! opacity, and the main blend modes used by the editor model.
 
-use crate::animation::{animated_property, speed_ramp_source_offset};
+use crate::animation::{animated_property, sample_keyframes, speed_ramp_source_offset};
 use crate::media::probe_media;
 use crate::model::{AssetType, Clip, FitMode, Project};
 use crate::render::{adjustment_effect_filters, clip_visual_prefilters};
@@ -1014,16 +1014,81 @@ fn gpu_input_path(clip: &Clip) -> &str {
         .unwrap_or(&clip.asset.path)
 }
 
+fn effect_key(kind: &crate::model::EffectKind) -> Option<&'static str> {
+    match kind {
+        crate::model::EffectKind::Brightness => Some("brightness"),
+        crate::model::EffectKind::Contrast => Some("contrast"),
+        crate::model::EffectKind::Saturation => Some("saturation"),
+        crate::model::EffectKind::Gamma => Some("gamma"),
+        crate::model::EffectKind::HueRotate => Some("hue_rotate"),
+        crate::model::EffectKind::CornerPin => Some("corner_pin"),
+        _ => None,
+    }
+}
+
+fn bake_animated_gpu_filters(clip: &Clip, local_time: f64) -> Clip {
+    let mut baked = clip.clone();
+    for track in &clip.keyframes {
+        let Some(value) = sample_keyframes(&track.points, local_time) else {
+            continue;
+        };
+        if let Some(property) = track.property.strip_prefix("effect.") {
+            let mut parts = property.split('.');
+            let effect_name = parts.next().unwrap_or("");
+            let parameter = parts.next().unwrap_or("amount");
+            for effect in &mut baked.effects {
+                if effect_key(&effect.kind) == Some(effect_name) {
+                    if !effect.params.is_object() {
+                        effect.params = serde_json::json!({});
+                    }
+                    if let Some(params) = effect.params.as_object_mut() {
+                        params.insert(parameter.to_string(), serde_json::json!(value));
+                    }
+                }
+            }
+        } else if let Some(property) = track.property.strip_prefix("mask.")
+            && let Some(mask) = &mut baked.mask
+        {
+            match property {
+                "x" => mask.x = value,
+                "y" => mask.y = value,
+                "width" => mask.width = value,
+                "height" => mask.height = value,
+                "feather" => mask.feather = value,
+                "rotation" => mask.rotation_degrees = value,
+                _ => {
+                    if let Some(point_property) = property.strip_prefix("point.")
+                        && let Some((index, axis)) = point_property.split_once('.')
+                        && let Ok(index) = index.parse::<usize>()
+                        && let Some(point) = mask.points.get_mut(index)
+                    {
+                        match axis {
+                            "x" => point[0] = value,
+                            "y" => point[1] = value,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    baked.keyframes.retain(|track| {
+        !track.property.starts_with("effect.") && !track.property.starts_with("mask.")
+    });
+    baked
+}
+
 fn static_gpu_visual_filters(
     clip: &Clip,
     time_origin: f64,
     time: f64,
     frame_rate: f64,
 ) -> (Vec<String>, f64) {
-    let filters = clip_visual_prefilters(clip, time_origin, frame_rate);
+    let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
+    let baked = bake_animated_gpu_filters(clip, local_time);
+    let filters = clip_visual_prefilters(&baked, time_origin, frame_rate);
     let mut temporal_filters = Vec::new();
     let mut opacity = 1.0;
-    let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
         match effect.kind {
             crate::model::EffectKind::FadeIn => {
