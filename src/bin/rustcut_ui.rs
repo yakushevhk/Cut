@@ -6412,6 +6412,49 @@ impl eframe::App for RustcutApp {
                                             }
                                         }
                                     }
+                                    EffectKind::Chorus | EffectKind::Flanger => {
+                                        for (key, range, label) in [
+                                            ("depth", 0.0..=10.0, "depth"),
+                                            ("speed", 0.1..=10.0, "speed"),
+                                        ] {
+                                            let default = if key == "depth" { 1.0 } else { 0.6 };
+                                            let mut value = effect_amount(effect, key, default);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, range).text(label))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
+                                    EffectKind::Tremolo | EffectKind::Vibrato => {
+                                        for (key, range, label, default) in [
+                                            ("frequency", 0.1..=30.0, "frequency Hz", 5.0),
+                                            ("depth", 0.0..=1.0, "depth", 0.5),
+                                        ] {
+                                            let mut value = effect_amount(effect, key, default);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, range).text(label))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
+                                    EffectKind::Distortion => {
+                                        for (key, range, label, default) in [
+                                            ("drive", 0.01..=3.0, "drive", 1.5),
+                                            ("threshold", 0.01..=1.0, "threshold", 0.65),
+                                        ] {
+                                            let mut value = effect_amount(effect, key, default);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, range).text(label))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
                                     EffectKind::PitchShift => {
                                         let mut semitones = effect_amount(effect, "semitones", 0.0);
                                         if ui
@@ -6609,6 +6652,11 @@ impl eframe::App for RustcutApp {
                                     ("+voice", EffectKind::VoiceEnhance),
                                     ("+pitch", EffectKind::PitchShift),
                                     ("+reverb", EffectKind::Reverb),
+                                    ("+chorus", EffectKind::Chorus),
+                                    ("+flanger", EffectKind::Flanger),
+                                    ("+tremolo", EffectKind::Tremolo),
+                                    ("+vibrato", EffectKind::Vibrato),
+                                    ("+distort", EffectKind::Distortion),
                                     ("+video denoise", EffectKind::VideoDenoise),
                                     ("+curves", EffectKind::Curves),
                                     ("+color balance", EffectKind::ColorBalance),
@@ -8612,6 +8660,11 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::VoiceEnhance => "voice enhance",
         EffectKind::PitchShift => "pitch shift",
         EffectKind::Reverb => "reverb",
+        EffectKind::Chorus => "chorus",
+        EffectKind::Flanger => "flanger",
+        EffectKind::Tremolo => "tremolo",
+        EffectKind::Vibrato => "vibrato",
+        EffectKind::Distortion => "distortion",
         EffectKind::VideoDenoise => "video denoise",
         EffectKind::Curves => "curves",
         EffectKind::ColorBalance => "color balance",
@@ -8661,6 +8714,11 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::VoiceEnhance => json!({"amount": 0.6}),
         EffectKind::PitchShift => json!({"semitones": 0.0}),
         EffectKind::Reverb => json!({"room": 0.45, "wet": 0.3}),
+        EffectKind::Chorus => json!({"depth": 0.4, "speed": 0.6}),
+        EffectKind::Flanger => json!({"depth": 2.0, "speed": 0.5, "feedback": 35.0}),
+        EffectKind::Tremolo => json!({"frequency": 5.0, "depth": 0.5}),
+        EffectKind::Vibrato => json!({"frequency": 5.0, "depth": 0.4}),
+        EffectKind::Distortion => json!({"drive": 1.5, "threshold": 0.65}),
         EffectKind::VideoDenoise => json!({"strength": 4.0}),
         EffectKind::Curves => json!({"shadows": 0.0, "midtones": 0.0, "highlights": 0.0}),
         EffectKind::ColorBalance => {

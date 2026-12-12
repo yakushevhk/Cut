@@ -275,6 +275,55 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                     format_number(1.8 + amount * 4.2)
                 ));
             }
+            EffectKind::Chorus => {
+                let depth = number_param(&effect.params, "depth", 0.4).clamp(0.05, 1.0);
+                let speed = number_param(&effect.params, "speed", 0.6).clamp(0.1, 4.0);
+                filters.push(format!(
+                    "chorus=0.7:0.8:45|62:0.32|0.24:{}|{}:{}|{}",
+                    format_number(speed),
+                    format_number(speed * 1.7),
+                    format_number(depth * 2.0),
+                    format_number(depth)
+                ));
+            }
+            EffectKind::Flanger => {
+                let depth = number_param(&effect.params, "depth", 2.0).clamp(0.0, 10.0);
+                let speed = number_param(&effect.params, "speed", 0.5).clamp(0.1, 10.0);
+                let feedback = number_param(&effect.params, "feedback", 35.0).clamp(-95.0, 95.0);
+                filters.push(format!(
+                    "flanger=delay=1:depth={}:regen={}:width=70:speed={}",
+                    format_number(depth),
+                    format_number(feedback),
+                    format_number(speed)
+                ));
+            }
+            EffectKind::Tremolo => {
+                let frequency = number_param(&effect.params, "frequency", 5.0).clamp(0.1, 30.0);
+                let depth = number_param(&effect.params, "depth", 0.5).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "tremolo=f={}:d={}",
+                    format_number(frequency),
+                    format_number(depth)
+                ));
+            }
+            EffectKind::Vibrato => {
+                let frequency = number_param(&effect.params, "frequency", 5.0).clamp(0.1, 30.0);
+                let depth = number_param(&effect.params, "depth", 0.4).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "vibrato=f={}:d={}",
+                    format_number(frequency),
+                    format_number(depth)
+                ));
+            }
+            EffectKind::Distortion => {
+                let drive = number_param(&effect.params, "drive", 1.5).clamp(0.01, 3.0);
+                let threshold = number_param(&effect.params, "threshold", 0.65).clamp(0.01, 1.0);
+                filters.push(format!(
+                    "asoftclip=type=tanh:threshold={}:param={}:oversample=4",
+                    format_number(threshold),
+                    format_number(drive)
+                ));
+            }
             EffectKind::LoudnessNormalize => {
                 filters.push("loudnorm=I=-16:TP=-1.5:LRA=11".into());
             }
