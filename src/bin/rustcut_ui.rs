@@ -6631,6 +6631,41 @@ impl eframe::App for RustcutApp {
                                             }
                                         }
                                     }
+                                    EffectKind::CameraShake | EffectKind::Emboss | EffectKind::Scanlines => {
+                                        let mut amount = effect_amount(effect, "amount", 0.5);
+                                        if ui
+                                            .add(egui::Slider::new(&mut amount, 0.0..=1.0).text("amount"))
+                                            .changed()
+                                        {
+                                            effect.params = json!({"amount": amount});
+                                        }
+                                    }
+                                    EffectKind::Bitcrusher => {
+                                        let mut bits = effect_amount(effect, "bits", 6.0);
+                                        if ui
+                                            .add(egui::Slider::new(&mut bits, 1.0..=16.0).text("bits"))
+                                            .changed()
+                                        {
+                                            effect.params = json!({"bits": bits});
+                                        }
+                                    }
+                                    EffectKind::AudioEcho => {
+                                        for (key, label, range, default) in [
+                                            ("delay", "delay ms", 20.0f64..=1000.0f64, 180.0f64),
+                                            ("decay", "decay", 0.0..=0.95, 0.4),
+                                            ("wet", "wet", 0.0..=1.0, 0.5),
+                                        ] {
+                                            let mut value = effect_amount(effect, key, default);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, range).text(label))
+                                                .changed()
+                                            {
+                                                let mut params = effect.params.clone();
+                                                params[key] = serde_json::json!(value);
+                                                effect.params = params;
+                                            }
+                                        }
+                                    }
                                     EffectKind::Glitch | EffectKind::Vhs | EffectKind::OldFilm => {
                                         let mut amount = effect_amount(effect, "amount", 0.6);
                                         if ui
