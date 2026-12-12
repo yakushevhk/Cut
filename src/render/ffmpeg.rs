@@ -4928,7 +4928,7 @@ fn sanitize_color(value: &str, fallback: &str) -> String {
     }
 }
 
-fn text_align_x_base(align: crate::model::TextAlign) -> &'static str {
+pub(crate) fn text_align_x_base(align: crate::model::TextAlign) -> &'static str {
     match align {
         crate::model::TextAlign::Left => "0",
         crate::model::TextAlign::Center => "(w-text_w)/2",

@@ -1254,7 +1254,7 @@ fn decode_text_layer(
         .unwrap_or("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
     let font_size = (style.font_size * scale_factor).clamp(6.0, 400.0);
     let filter = format!(
-        "color=c=black@0:s={}x{},format=rgba,drawtext=fontfile='{}':text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:x=(w-text_w)/2:y=(h-text_h)/2",
+        "color=c=black@0:s={}x{},format=rgba,drawtext=fontfile='{}':text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:x={}:y=(h-text_h)/2",
         canvas_width,
         canvas_height,
         escape_gpu_drawtext(font_file),
@@ -1273,7 +1273,8 @@ fn decode_text_layer(
             style.background_color.clone()
         },
         style.box_padding * scale_factor,
-        style.line_spacing
+        style.line_spacing,
+        crate::render::ffmpeg::text_align_x_base(style.align)
     );
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
     let (visual_filters, temporal_opacity) =
