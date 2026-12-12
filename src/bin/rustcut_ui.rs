@@ -94,6 +94,7 @@ struct RustcutApp {
     export_range_start: f64,
     export_range_end: f64,
     export_task: Option<Receiver<Result<ExportReport, String>>>,
+    batch_export_task: Option<Receiver<Result<Vec<ExportReport>, String>>>,
     export_cancelled: Option<Arc<AtomicBool>>,
     export_progress: Option<Arc<ExportProgress>>,
     import_path: String,
@@ -183,6 +184,7 @@ impl Default for RustcutApp {
             export_range_start: 0.0,
             export_range_end: 5.0,
             export_task: None,
+            batch_export_task: None,
             export_cancelled: None,
             export_progress: None,
             import_path: String::new(),
@@ -679,33 +681,37 @@ impl RustcutApp {
         }
     }
 
+    fn configured_export(&self) -> ExportConfig {
+        ExportConfig {
+            video_codec: self.export_video_codec.clone(),
+            pixel_format: self.export_pixel_format.clone(),
+            color_space: self.export_color_space.clone(),
+            preset: self.export_preset.clone(),
+            crf: self.export_crf,
+            audio_codec: self.export_audio_codec.clone(),
+            audio_bitrate: self.export_audio_bitrate.clone(),
+            export_start: self.export_range_enabled.then_some(self.export_range_start),
+            export_end: self.export_range_enabled.then_some(self.export_range_end),
+            preview_scale: self.export_scale,
+            output_aspect: match self.export_aspect.as_str() {
+                "square" => Some((1, 1)),
+                "vertical" => Some((9, 16)),
+                "portrait" => Some((4, 5)),
+                _ => None,
+            },
+            render_workers: self.export_workers,
+            normalize_audio: self.export_normalize_audio,
+            tone_map_hdr: self.export_tone_map_hdr,
+        }
+    }
+
     fn start_export(&mut self) {
         if self.export_task.is_some() {
             return;
         }
         if let Some(project) = self.project().cloned() {
             let output = self.export_path.clone();
-            let config = ExportConfig {
-                video_codec: self.export_video_codec.clone(),
-                pixel_format: self.export_pixel_format.clone(),
-                color_space: self.export_color_space.clone(),
-                preset: self.export_preset.clone(),
-                crf: self.export_crf,
-                audio_codec: self.export_audio_codec.clone(),
-                audio_bitrate: self.export_audio_bitrate.clone(),
-                export_start: self.export_range_enabled.then_some(self.export_range_start),
-                export_end: self.export_range_enabled.then_some(self.export_range_end),
-                preview_scale: self.export_scale,
-                output_aspect: match self.export_aspect.as_str() {
-                    "square" => Some((1, 1)),
-                    "vertical" => Some((9, 16)),
-                    "portrait" => Some((4, 5)),
-                    _ => None,
-                },
-                render_workers: self.export_workers,
-                normalize_audio: self.export_normalize_audio,
-                tone_map_hdr: self.export_tone_map_hdr,
-            };
+            let config = self.configured_export();
             let (sender, receiver) = mpsc::channel();
             let cancelled = Arc::new(AtomicBool::new(false));
             let thread_cancelled = cancelled.clone();
@@ -753,6 +759,58 @@ impl RustcutApp {
             self.export_progress = Some(progress);
             self.status = "exporting in background...".into();
         }
+    }
+
+    fn start_social_batch_export(&mut self) {
+        if self.batch_export_task.is_some() || self.export_task.is_some() {
+            return;
+        }
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let output = PathBuf::from(&self.export_path);
+        let Some(stem) = output
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .map(str::to_owned)
+        else {
+            self.status = "export path needs a file name".into();
+            return;
+        };
+        let extension = output
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("mp4")
+            .to_string();
+        let parent = output
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let base_config = self.configured_export();
+        let variants = [
+            ("square", Some((1, 1))),
+            ("vertical", Some((9, 16))),
+            ("portrait", Some((4, 5))),
+        ];
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let mut reports = Vec::new();
+                for (name, aspect) in variants {
+                    let mut config = base_config.clone();
+                    config.output_aspect = aspect;
+                    let path = parent.join(format!("{stem}-{name}.{extension}"));
+                    reports.push(
+                        rustcut::render::export_project_with_config(&project, &path, &config)
+                            .map_err(|error| format!("{name}: {error}"))?,
+                    );
+                }
+                Ok(reports)
+            })();
+            let _ = sender.send(result);
+        });
+        self.batch_export_task = Some(receiver);
+        self.status = "exporting square/vertical/portrait social batch...".into();
     }
 
     fn split_selected_at_playhead(&mut self) {
@@ -3595,6 +3653,22 @@ impl eframe::App for RustcutApp {
         if self.export_task.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
+        let mut batch_finished = None;
+        if let Some(receiver) = &self.batch_export_task
+            && let Ok(result) = receiver.try_recv()
+        {
+            batch_finished = Some(result);
+        }
+        if let Some(result) = batch_finished {
+            self.batch_export_task = None;
+            self.status = match result {
+                Ok(reports) => format!("social batch exported {} aspect versions", reports.len()),
+                Err(error) => format!("social batch export failed: {error}"),
+            };
+        }
+        if self.batch_export_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
         let space_pressed = ctx.input(|input| input.key_pressed(egui::Key::Space));
         if space_pressed && !ctx.wants_keyboard_input() {
             self.request_playback();
@@ -4054,6 +4128,15 @@ impl eframe::App for RustcutApp {
                 );
                 if export_button.clicked() {
                     self.start_export();
+                }
+                if ui
+                    .add_enabled(
+                        self.export_task.is_none() && self.batch_export_task.is_none(),
+                        egui::Button::new("social batch"),
+                    )
+                    .clicked()
+                {
+                    self.start_social_batch_export();
                 }
                 if self.export_task.is_some() && ui.small_button("cancel").clicked() {
                     if let Some(cancelled) = &self.export_cancelled {
