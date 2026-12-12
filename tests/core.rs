@@ -3370,3 +3370,21 @@ fn export_text_only_project_renders_caption() {
         "text-only duration {duration}, expected 1.0"
     );
 }
+
+#[test]
+fn export_supports_relative_output_paths() {
+    let unique = format!("rustcut-rel-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let project = matrix_project_with_media(&media);
+    let relative = format!("{unique}/out.mp4");
+    std::fs::create_dir_all(&unique).unwrap();
+    rustcut::render::export_project_with_config(
+        &project,
+        &relative,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    assert!(std::path::Path::new(&relative).exists());
+    let _ = std::fs::remove_dir_all(&unique);
+    let _ = std::fs::remove_dir_all(format!("{unique}/.rustcut-render-cache"));
+}

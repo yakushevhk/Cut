@@ -772,6 +772,10 @@ fn export_inner(
         .unwrap_or_else(|| Path::new("."))
         .join(".rustcut-render-cache");
     fs::create_dir_all(&cache_dir)?;
+    // The concat demuxer resolves relative segment paths against the concat
+    // file location, so cache paths must be absolute regardless of how the
+    // output path was spelled.
+    let cache_dir = fs::canonicalize(&cache_dir)?;
 
     for (clip_index, clip) in clips.iter().enumerate() {
         if clip.timeline_start > cursor + 0.000_001 {
