@@ -91,6 +91,7 @@ struct Studio {
     text_input: Entity<InputState>,
     text_input_clip: Option<String>,
     export_progress: Option<Arc<rustcut::render::ffmpeg::ExportProgress>>,
+    export_format: String,
     _text_sub: Subscription,
     playback_anchor: Option<(std::time::Instant, f64)>,
     render_in_flight: bool,
@@ -162,6 +163,7 @@ impl Studio {
             text_input,
             text_input_clip: None,
             export_progress: None,
+            export_format: "mp4".into(),
             _text_sub: text_sub,
             playback_anchor: None,
             render_in_flight: false,
@@ -377,6 +379,21 @@ impl Studio {
                     })),
             )
             .child(
+                Button::new("export-format")
+                    .label(self.export_format.clone())
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.export_format = match this.export_format.as_str() {
+                            "mp4" => "webm".into(),
+                            "webm" => "gif".into(),
+                            "gif" => "mov".into(),
+                            _ => "mp4".into(),
+                        };
+                        cx.notify();
+                    })),
+            )
+            .child(
                 Button::new("export")
                     .label("Export")
                     .primary()
@@ -498,6 +515,11 @@ impl Studio {
             }
             "save" => self.save_project(cx),
             "export" => self.export_project(cx),
+            "exportfmt" => {
+                if let Some(fmt) = parts.next() {
+                    self.export_format = fmt.to_string();
+                }
+            }
             "zoomin" => self.px_per_second = (self.px_per_second * 1.25).min(400.0),
             "scroll" => {
                 if let Some(delta) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
@@ -824,7 +846,16 @@ impl Studio {
     }
 
     fn export_project(&mut self, cx: &mut Context<Self>) {
-        let output = std::env::temp_dir().join("rustcut-studio-export.mp4");
+        if self.export_progress.is_some() {
+            self.status = "export already running".into();
+            cx.notify();
+            return;
+        }
+        let output = std::env::temp_dir().join(format!("rustcut-studio-export.{}", self.export_format));
+        self.export_project_to(output, cx);
+    }
+
+    fn export_project_to(&mut self, output: PathBuf, cx: &mut Context<Self>) {
         self.status = format!("exporting to {}", output.display()).into();
         cx.notify();
         // v1: synchronous export of the current project; progress UI lands
