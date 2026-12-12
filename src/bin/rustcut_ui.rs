@@ -7904,10 +7904,13 @@ fn track_center_motion(
                     best_rotation = smooth_rotation + degrees;
                 }
             }
-            smooth_rotation = (smooth_rotation * 0.7 + best_rotation * 0.3).clamp(-45.0, 45.0);
-            smooth_x = smooth_x * 0.55 + best_x as f64 * 0.45;
-            smooth_y = smooth_y * 0.55 + best_y as f64 * 0.45;
-            smooth_scale = (smooth_scale * 0.7 + best_scale * 0.3).clamp(0.75, 1.35);
+            let confidence = 1.0 - best_error;
+            if confidence >= 0.35 {
+                smooth_rotation = (smooth_rotation * 0.7 + best_rotation * 0.3).clamp(-45.0, 45.0);
+                smooth_x = smooth_x * 0.55 + best_x as f64 * 0.45;
+                smooth_y = smooth_y * 0.55 + best_y as f64 * 0.45;
+                smooth_scale = (smooth_scale * 0.7 + best_scale * 0.3).clamp(0.75, 1.35);
+            }
         }
         if frame_index % 2 == 0 || frame_index + 1 == frame_count {
             let time = (frame_index as f64 / fps / clip.speed.max(0.000_001)).min(clip.duration);
