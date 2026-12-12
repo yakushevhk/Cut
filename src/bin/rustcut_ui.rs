@@ -6574,6 +6574,7 @@ impl eframe::App for RustcutApp {
             if let Some(project) = project {
                 if self.playing
                     && self.playback_rate > 0.0
+                    && !self.gpu_preview_enabled
                     && self.preview_stream.is_none()
                 {
                     let stream_config = ExportConfig {
