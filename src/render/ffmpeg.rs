@@ -3801,6 +3801,74 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
     filters
 }
 
+fn corner_pin_filter(clip: &Clip, effect: &crate::model::Effect, time_origin: f64) -> String {
+    let defaults = [
+        ("x0", 0.0),
+        ("y0", 0.0),
+        ("x1", 1.0),
+        ("y1", 0.0),
+        ("x2", 0.0),
+        ("y2", 1.0),
+        ("x3", 1.0),
+        ("y3", 1.0),
+    ];
+    let mut perspective_values = HashMap::new();
+    let mut geometry_values = HashMap::new();
+    for (parameter, default) in defaults {
+        let base = number_param(&effect.params, parameter, default);
+        let property = format!("effect.corner_pin.{parameter}");
+        perspective_values.insert(
+            parameter,
+            keyframed_time_expression_with_var(clip, &property, base, time_origin, "t"),
+        );
+        geometry_values.insert(
+            parameter,
+            keyframed_time_expression_with_var(clip, &property, base, time_origin, "T"),
+        );
+    }
+    let value = |values: &HashMap<&str, String>, key: &str| {
+        values.get(key).cloned().unwrap_or_else(|| "0".into())
+    };
+    let point = |values: &HashMap<&str, String>, x: &str, y: &str| {
+        (
+            format!("({})*W", value(values, x)),
+            format!("({})*H", value(values, y)),
+        )
+    };
+    let perspective = defaults
+        .iter()
+        .map(|(parameter, _)| {
+            format!(
+                "{parameter}='({})*{}'",
+                value(&perspective_values, parameter),
+                if parameter.starts_with('x') { "W" } else { "H" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(":");
+    let corners = [
+        point(&geometry_values, "x0", "y0"),
+        point(&geometry_values, "x1", "y1"),
+        point(&geometry_values, "x3", "y3"),
+        point(&geometry_values, "x2", "y2"),
+    ];
+    let crossings = corners
+        .iter()
+        .enumerate()
+        .map(|(index, (ax, ay))| {
+            let (bx, by) = &corners[(index + 1) % corners.len()];
+            format!(
+                "abs(gt({ay},Y)-gt({by},Y))*lt(X,(({bx})-({ax}))*(Y-({ay}))/(({by})-({ay}))+({ax}))"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("+");
+    let coverage = format!("mod({crossings},2)");
+    format!(
+        "format=rgba,perspective={perspective}:sense=destination:interpolation=cubic:eval=frame,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({coverage})'"
+    )
+}
+
 fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
     let mut filters = Vec::new();
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
@@ -3907,6 +3975,9 @@ fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
             }
             EffectKind::SelectiveColor => {
                 filters.push(selective_color_filter(effect));
+            }
+            EffectKind::CornerPin => {
+                filters.push(corner_pin_filter(clip, effect, time_origin));
             }
             EffectKind::Blur => {
                 let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);

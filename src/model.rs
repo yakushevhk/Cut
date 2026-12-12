@@ -505,6 +505,7 @@ pub enum EffectKind {
     Curves,
     ColorBalance,
     SelectiveColor,
+    CornerPin,
     FadeIn,
     FadeOut,
     ChromaKey,

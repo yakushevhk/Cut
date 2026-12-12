@@ -5712,6 +5712,28 @@ impl eframe::App for RustcutApp {
                                             effect.params = json!({"color": color});
                                         }
                                     }
+                                    EffectKind::CornerPin => {
+                                        for (corner, x_key, y_key) in [
+                                            ("top left", "x0", "y0"),
+                                            ("top right", "x1", "y1"),
+                                            ("bottom left", "x2", "y2"),
+                                            ("bottom right", "x3", "y3"),
+                                        ] {
+                                            ui.horizontal(|ui| {
+                                                ui.label(corner);
+                                                let default_x = if x_key == "x0" || x_key == "x2" { 0.0 } else { 1.0 };
+                                                let default_y = if y_key == "y0" || y_key == "y1" { 0.0 } else { 1.0 };
+                                                let mut x = effect_amount(effect, x_key, default_x);
+                                                let mut y = effect_amount(effect, y_key, default_y);
+                                                if ui.add(egui::DragValue::new(&mut x).speed(0.005).prefix("x ")).changed() {
+                                                    effect.params[x_key] = json!(x);
+                                                }
+                                                if ui.add(egui::DragValue::new(&mut y).speed(0.005).prefix("y ")).changed() {
+                                                    effect.params[y_key] = json!(y);
+                                                }
+                                            });
+                                        }
+                                    }
                                     EffectKind::SelectiveColor => {
                                         let mut range = effect_string(effect, "range", "reds");
                                         egui::ComboBox::from_label("color range")
@@ -6164,6 +6186,7 @@ impl eframe::App for RustcutApp {
                                     ("+curves", EffectKind::Curves),
                                     ("+color balance", EffectKind::ColorBalance),
                                     ("+selective", EffectKind::SelectiveColor),
+                                    ("+corner pin", EffectKind::CornerPin),
                                     ("+chroma", EffectKind::ChromaKey),
                                     ("+fade in", EffectKind::FadeIn),
                                     ("+fade out", EffectKind::FadeOut),
@@ -6269,6 +6292,13 @@ impl eframe::App for RustcutApp {
                                     properties.push(format!(
                                         "effect.{effect_name}.{parameter}"
                                     ));
+                                }
+                            }
+                            for effect in &clip.effects {
+                                if effect.kind == EffectKind::CornerPin {
+                                    for parameter in ["x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3"] {
+                                        properties.push(format!("effect.corner_pin.{parameter}"));
+                                    }
                                 }
                             }
                             ui.horizontal_wrapped(|ui| {
@@ -8081,6 +8111,7 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::Curves => "curves",
         EffectKind::ColorBalance => "color balance",
         EffectKind::SelectiveColor => "selective color",
+        EffectKind::CornerPin => "corner pin",
         EffectKind::FadeIn => "fade in",
         EffectKind::FadeOut => "fade out",
         EffectKind::ChromaKey => "chroma key",
@@ -8124,6 +8155,9 @@ fn make_effect(kind: EffectKind) -> Effect {
         }
         EffectKind::SelectiveColor => {
             json!({"range": "reds", "cyan": 0.0, "magenta": 0.0, "yellow": 0.0, "black": 0.0})
+        }
+        EffectKind::CornerPin => {
+            json!({"x0": 0.0, "y0": 0.0, "x1": 1.0, "y1": 0.0, "x2": 0.0, "y2": 1.0, "x3": 1.0, "y3": 1.0})
         }
         EffectKind::ChromaKey => {
             json!({"color": "green", "similarity": 0.3, "blend": 0.1, "spill": 0.5})
