@@ -127,6 +127,8 @@ struct RustcutApp {
     motion_pick_enabled: bool,
     motion_center: Option<(f64, f64)>,
     motion_track_mask: bool,
+    silence_threshold_db: f64,
+    silence_min_duration: f64,
     media_info_cache: HashMap<String, MediaInfo>,
     media_info_errors: HashMap<String, String>,
     navigation_stack: Vec<PathBuf>,
@@ -210,6 +212,8 @@ impl Default for RustcutApp {
             motion_pick_enabled: false,
             motion_center: None,
             motion_track_mask: false,
+            silence_threshold_db: -35.0,
+            silence_min_duration: 0.45,
             media_info_cache: HashMap::new(),
             media_info_errors: HashMap::new(),
             navigation_stack: Vec::new(),
@@ -1512,9 +1516,11 @@ impl RustcutApp {
         let path = clip.asset.path.clone();
         let source_in = clip.source_in;
         let source_out = clip.source_out();
+        let threshold = self.silence_threshold_db;
+        let minimum = self.silence_min_duration.max(0.05);
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
-            let result = detect_silence_intervals(&path, source_in, source_out)
+            let result = detect_silence_intervals(&path, source_in, source_out, threshold, minimum)
                 .map(|silences| (selected, silences));
             let _ = sender.send(result);
         });
@@ -1531,7 +1537,7 @@ impl RustcutApp {
             return;
         };
         if silences.is_empty() {
-            self.status = "no silence detected at -35 dB for 0.45s".into();
+            self.status = "no silence detected with the current threshold/duration".into();
             return;
         }
         let source_duration = clip.source_out() - clip.source_in;
@@ -4355,6 +4361,18 @@ impl eframe::App for RustcutApp {
                                     if ui.small_button("cut silence").clicked() {
                                         self.cut_silence_selected();
                                     }
+                                    ui.add(
+                                        egui::DragValue::new(&mut self.silence_threshold_db)
+                                            .range(-60.0..=-15.0)
+                                            .speed(0.5)
+                                            .prefix("silence dB "),
+                                    );
+                                    ui.add(
+                                        egui::DragValue::new(&mut self.silence_min_duration)
+                                            .range(0.1..=3.0)
+                                            .speed(0.05)
+                                            .prefix("min "),
+                                    );
                                     if ui.small_button("motion track").clicked() {
                                         self.start_motion_tracking();
                                     }
@@ -8306,6 +8324,8 @@ fn detect_silence_intervals(
     path: &str,
     source_in: f64,
     source_out: f64,
+    threshold_db: f64,
+    minimum_duration: f64,
 ) -> Result<Vec<(f64, f64)>, String> {
     let output = ProcessCommand::new("ffmpeg")
         .args([
@@ -8316,7 +8336,7 @@ fn detect_silence_intervals(
             path,
             "-af",
             &format!(
-                "atrim=start={source_in:.6}:end={source_out:.6},asetpts=PTS-STARTPTS,silencedetect=noise=-35dB:d=0.45"
+                "atrim=start={source_in:.6}:end={source_out:.6},asetpts=PTS-STARTPTS,silencedetect=noise={threshold_db:.1}dB:d={minimum_duration:.3}"
             ),
             "-f",
             "null",
@@ -8790,7 +8810,8 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success());
-        let intervals = detect_silence_intervals(&media.to_string_lossy(), 0.0, 3.0).unwrap();
+        let intervals =
+            detect_silence_intervals(&media.to_string_lossy(), 0.0, 3.0, -35.0, 0.45).unwrap();
         assert_eq!(intervals.len(), 1, "{intervals:?}");
         assert!((intervals[0].0 - 1.0).abs() < 0.2, "{intervals:?}");
         assert!((intervals[0].1 - 2.0).abs() < 0.25, "{intervals:?}");
