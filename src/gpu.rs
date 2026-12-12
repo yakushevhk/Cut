@@ -1988,19 +1988,27 @@ fn decode_streamed_rgba_frame(
         if let Some(decoder) = decoders.get(&key)
             && (source_time - decoder.next_source_time).abs() <= tolerance
         {
-            let decoder = decoders.get_mut(&key)?;
-            return Some(decoder.read_frame());
+            let result = {
+                let decoder = decoders.get_mut(&key)?;
+                decoder.read_frame()
+            };
+            if result.is_err() {
+                decoders.remove(&key);
+                return None;
+            }
+            return Some(result);
         }
         decoders.remove(&key);
         match GpuStreamDecoder::spawn(path, source_time, filter, width, height, frame_rate) {
             Ok(mut decoder) => {
                 let result = decoder.read_frame();
-                if result.is_ok() {
-                    decoders.insert(key, decoder);
+                if result.is_err() {
+                    return None;
                 }
+                decoders.insert(key, decoder);
                 Some(result)
             }
-            Err(error) => Some(Err(error)),
+            Err(_) => None,
         }
     })
 }
