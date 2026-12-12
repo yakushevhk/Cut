@@ -154,8 +154,10 @@ struct RustcutApp {
     last_scrub_audio: Option<std::time::Instant>,
     waveforms: HashMap<String, Vec<f64>>,
     waveform_tasks: HashMap<String, Receiver<Result<Vec<f64>, String>>>,
+    waveform_failures: std::collections::HashSet<String>,
     loudness: HashMap<String, f64>,
     loudness_tasks: HashMap<String, Receiver<Result<f64, String>>>,
+    loudness_failures: std::collections::HashSet<String>,
     voiceover_recording: Option<(Child, PathBuf)>,
     thumbnail_textures: HashMap<String, egui::TextureHandle>,
     thumbnail_tasks: HashMap<String, Receiver<Result<ColorImage, String>>>,
@@ -271,6 +273,8 @@ impl Default for RustcutApp {
             last_scrub_audio: None,
             waveforms: HashMap::new(),
             waveform_tasks: HashMap::new(),
+            waveform_failures: std::collections::HashSet::new(),
+            loudness_failures: std::collections::HashSet::new(),
             loudness: HashMap::new(),
             loudness_tasks: HashMap::new(),
             voiceover_recording: None,
@@ -4355,8 +4359,13 @@ impl eframe::App for RustcutApp {
         }
         for (path, result) in waveform_finished {
             self.waveform_tasks.remove(&path);
-            if let Ok(peaks) = result {
-                self.waveforms.insert(path, peaks);
+            match result {
+                Ok(peaks) => {
+                    self.waveforms.insert(path, peaks);
+                }
+                Err(_) => {
+                    self.waveform_failures.insert(path);
+                }
             }
         }
         for path in waveform_disconnected {
@@ -4373,8 +4382,13 @@ impl eframe::App for RustcutApp {
         }
         for (path, result) in loudness_finished {
             self.loudness_tasks.remove(&path);
-            if let Ok(value) = result {
-                self.loudness.insert(path, value);
+            match result {
+                Ok(value) => {
+                    self.loudness.insert(path, value);
+                }
+                Err(_) => {
+                    self.loudness_failures.insert(path);
+                }
             }
         }
         for path in loudness_disconnected {
@@ -7895,6 +7909,7 @@ impl eframe::App for RustcutApp {
                             || clip.asset.path.is_empty()
                             || self.waveforms.contains_key(&clip.asset.path)
                             || self.waveform_tasks.contains_key(&clip.asset.path)
+                            || self.waveform_failures.contains(&clip.asset.path)
                         {
                             continue;
                         }
@@ -7904,10 +7919,6 @@ impl eframe::App for RustcutApp {
                         std::thread::spawn(move || {
                             let result = extract_waveform_cached(&task_path, 256)
                                 .map_err(|error| error.to_string());
-                            eprintln!(
-                                "waveform task {task_path}: {:?}",
-                                result.as_ref().map(|peaks| peaks.len())
-                            );
                             let _ = sender.send(result);
                         });
                         self.waveform_tasks.insert(path, receiver);
