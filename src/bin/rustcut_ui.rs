@@ -6,7 +6,7 @@ use rustcut::audio::{
     audio_cache_path, export_audio_mix_with_options, project_revision, render_audio_mix,
 };
 use rustcut::audio_playback::AudioPlayback;
-use rustcut::captions::{Caption, parse_srt, write_srt};
+use rustcut::captions::{Caption, parse_srt, parse_vtt, write_srt, write_vtt};
 use rustcut::commands::{Command, CommandEngine};
 use rustcut::media::{MediaInfo, extract_waveform, measure_integrated_loudness, probe_media};
 use rustcut::model::{
@@ -2473,13 +2473,22 @@ impl RustcutApp {
             return;
         }
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("SubRip captions", &["srt"])
+            .add_filter("captions", &["srt", "vtt"])
             .set_file_name("captions.srt")
             .save_file()
         else {
             return;
         };
-        match std::fs::write(&path, write_srt(&captions)) {
+        let contents = if path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("vtt"))
+        {
+            write_vtt(&captions)
+        } else {
+            write_srt(&captions)
+        };
+        match std::fs::write(&path, contents) {
             Ok(()) => self.status = format!("exported {} captions", captions.len()),
             Err(error) => self.status = format!("caption export failed: {error}"),
         }
@@ -2622,13 +2631,23 @@ impl RustcutApp {
 
     fn import_captions(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("SubRip captions", &["srt"])
+            .add_filter("captions", &["srt", "vtt"])
             .pick_file()
         else {
             return;
         };
         let captions = match std::fs::read_to_string(&path) {
-            Ok(contents) => parse_srt(&contents),
+            Ok(contents) => {
+                if path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("vtt"))
+                {
+                    parse_vtt(&contents)
+                } else {
+                    parse_srt(&contents)
+                }
+            }
             Err(error) => {
                 self.status = format!("caption import failed: {error}");
                 return;
