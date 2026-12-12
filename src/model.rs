@@ -270,6 +270,12 @@ pub struct Transition {
     pub alignment: TransitionAlignment,
 }
 
+impl TransitionKind {
+    pub fn from_name(name: &str) -> Option<Self> {
+        serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
+    }
+}
+
 impl Transition {
     pub fn incoming_handle(&self) -> Seconds {
         match self.alignment {

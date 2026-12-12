@@ -434,7 +434,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             eprintln!(
-                "rustcut — clean-room Rust video editor\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut preview PROJECT.json TIME OUTPUT.ppm\n  rustcut snapshot PROJECT.json TIME OUTPUT.png\n  rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png\n  rustcut export PROJECT.json OUTPUT.(mp4|mov|webm|gif) [START END] [--codec C] [--preset P] [--crf N] [--size WxH]\n  rustcut gpu-export PROJECT.json OUTPUT.mp4\n  rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)\n  rustcut frames-export PROJECT.json DIRECTORY [START END]\n  rustcut markers-export PROJECT.json OUTPUT.csv\n  rustcut markers-import PROJECT.json MARKERS.csv [--out OUTPUT.json]\n  rustcut edl-export PROJECT.json OUTPUT.edl\n  rustcut fcpxml-export PROJECT.json OUTPUT.fcpxml\n  rustcut fcpxml-import INPUT.fcpxml PROJECT.json\n  rustcut otio-export PROJECT.json OUTPUT.otio\n  rustcut otio-import INPUT.otio PROJECT.json\n  rustcut bundle PROJECT.json OUTPUT.zip\n  rustcut unbundle INPUT.zip DIRECTORY\n  rustcut demo [OUTPUT.mp4]"
+                "rustcut — clean-room Rust video editor\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut preview PROJECT.json TIME OUTPUT.ppm\n  rustcut snapshot PROJECT.json TIME OUTPUT.png\n  rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png\n  rustcut export PROJECT.json OUTPUT.(mp4|mov|webm|gif) [START END] [--codec C] [--preset P] [--crf N] [--size WxH] [--watermark T] [--normalize]\n  rustcut gpu-export PROJECT.json OUTPUT.mp4\n  rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)\n  rustcut frames-export PROJECT.json DIRECTORY [START END]\n  rustcut markers-export PROJECT.json OUTPUT.csv\n  rustcut markers-import PROJECT.json MARKERS.csv [--out OUTPUT.json]\n  rustcut edl-export PROJECT.json OUTPUT.edl\n  rustcut fcpxml-export PROJECT.json OUTPUT.fcpxml\n  rustcut fcpxml-import INPUT.fcpxml PROJECT.json\n  rustcut otio-export PROJECT.json OUTPUT.otio\n  rustcut otio-import INPUT.otio PROJECT.json\n  rustcut bundle PROJECT.json OUTPUT.zip\n  rustcut unbundle INPUT.zip DIRECTORY\n  rustcut demo [OUTPUT.mp4]"
             );
             std::process::exit(2);
         }
@@ -616,6 +616,33 @@ fn parse_edit_operation(
                 track_id,
                 clip: rustcut::model::Clip::new_text(clip_id, text, start, duration),
             }
+        }
+        "roll-edit" => EditCommand::RollEdit {
+            clip_id: clip_id()?,
+            delta: number(arg(args, 2, operation)?, operation)?,
+        },
+        "slide-edit" => EditCommand::SlideEdit {
+            clip_id: clip_id()?,
+            delta: number(arg(args, 2, operation)?, operation)?,
+        },
+        "transition" => {
+            let clip_id = clip_id()?;
+            let kind_name = arg(args, 2, operation)?;
+            let transition = if kind_name == "none" {
+                None
+            } else {
+                let kind = rustcut::model::TransitionKind::from_name(&kind_name)
+                    .ok_or_else(|| format!("unknown transition kind: {kind_name}"))?;
+                let duration = number(arg(args, 3, operation)?, operation)?;
+                let base = format!("cli-transition-{clip_id}");
+                Some(rustcut::model::Transition {
+                    id: rustcut::commands::unique_transition_id(project, &base),
+                    kind,
+                    duration,
+                    alignment: rustcut::model::TransitionAlignment::Center,
+                })
+            };
+            EditCommand::SetTransitionOut { clip_id, transition }
         }
         "ripple-insert" => EditCommand::RippleInsertTime {
             at: number(arg(args, 1, operation)?, operation)?,
