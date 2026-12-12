@@ -117,6 +117,8 @@ struct RustcutApp {
     motion_track_tasks: HashMap<String, MotionTrackReceiver>,
     caption_task: Option<Receiver<Result<Vec<Caption>, String>>>,
     beat_task: Option<BeatTrackReceiver>,
+    loudness_task: Option<Receiver<Result<f64, String>>>,
+    project_loudness: Option<f64>,
     tts_task: Option<Receiver<Result<String, String>>>,
     motion_pick_enabled: bool,
     motion_center: Option<(f64, f64)>,
@@ -195,6 +197,8 @@ impl Default for RustcutApp {
             motion_track_tasks: HashMap::new(),
             caption_task: None,
             beat_task: None,
+            loudness_task: None,
+            project_loudness: None,
             tts_task: None,
             motion_pick_enabled: false,
             motion_center: None,
@@ -422,6 +426,28 @@ impl RustcutApp {
         let count = commands.len();
         self.execute(Command::Batch { commands });
         self.status = format!("cut selected clip at {count} beat markers");
+    }
+
+    fn measure_project_loudness(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        if self.loudness_task.is_some() {
+            self.status = "project loudness measurement already running".into();
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = render_audio_mix(&project, "out/.cache")
+                .map_err(|error| error.to_string())
+                .and_then(|path| {
+                    measure_integrated_loudness(path).map_err(|error| error.to_string())
+                });
+            let _ = sender.send(result);
+        });
+        self.loudness_task = Some(receiver);
+        self.status = "measuring project loudness...".into();
     }
 
     fn detect_audio_beats(&mut self) {
@@ -2971,6 +2997,32 @@ impl eframe::App for RustcutApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
 
+        let mut loudness_finished = None;
+        let mut loudness_disconnected = false;
+        if let Some(receiver) = &self.loudness_task {
+            match receiver.try_recv() {
+                Ok(result) => loudness_finished = Some(result),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => loudness_disconnected = true,
+            }
+        }
+        if let Some(result) = loudness_finished {
+            self.loudness_task = None;
+            match result {
+                Ok(lufs) => {
+                    self.project_loudness = Some(lufs);
+                    self.status = format!("project loudness {lufs:.1} LUFS");
+                }
+                Err(error) => self.status = format!("loudness measurement failed: {error}"),
+            }
+        }
+        if loudness_disconnected {
+            self.loudness_task = None;
+        }
+        if self.loudness_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+
         let mut beat_finished = None;
         let mut beat_disconnected = false;
         if let Some(receiver) = &self.beat_task {
@@ -5510,6 +5562,13 @@ impl eframe::App for RustcutApp {
                         .default_open(false)
                         .show(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
+                                if ui.small_button("measure LUFS").clicked() {
+                                    self.measure_project_loudness();
+                                }
+                                if let Some(lufs) = self.project_loudness {
+                                    ui.label(format!("mix {lufs:.1} LUFS"));
+                                }
+                                ui.separator();
                                 for track in &project.tracks {
                                     if matches!(track.kind, TrackKind::Audio | TrackKind::Video) {
                                         ui.vertical(|ui| {
