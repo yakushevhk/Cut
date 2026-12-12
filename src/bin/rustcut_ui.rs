@@ -2529,6 +2529,13 @@ impl RustcutApp {
             });
         }
         let mut pasted_ids = Vec::new();
+        let mut used_transition_ids: std::collections::HashSet<String> = project
+            .tracks
+            .iter()
+            .flat_map(|track| &track.clips)
+            .filter_map(|clip| clip.transition_out.as_ref())
+            .map(|transition| transition.id.clone())
+            .collect();
         for (template, source_track_id) in &self.clipboard {
             let Some(source_track) = project
                 .tracks
@@ -2552,12 +2559,31 @@ impl RustcutApp {
             };
             let mut clip = template.clone();
             clip.id = unique_id("paste");
+            if let Some(transition) = &mut clip.transition_out {
+                let base = transition.id.clone();
+                let mut candidate = format!("{base}-copy");
+                let mut counter = 2;
+                while used_transition_ids.contains(&candidate) {
+                    candidate = format!("{base}-copy-{counter}");
+                    counter += 1;
+                }
+                used_transition_ids.insert(candidate.clone());
+                transition.id = candidate;
+            }
             let desired = self.playhead + (template.timeline_start - first_start);
             clip.timeline_start = if self.paste_insert_mode {
                 desired.max(0.0)
             } else {
                 find_free_start(target_track, desired.max(0.0), clip.duration)
             };
+            let clip_end = clip.end();
+            let has_adjacent_follower = target_track
+                .clips
+                .iter()
+                .any(|existing| (existing.timeline_start - clip_end).abs() < 0.000_001);
+            if !has_adjacent_follower {
+                clip.transition_out = None;
+            }
             pasted_ids.push(clip.id.clone());
             commands.push(Command::AddClip {
                 track_id: target_track.id.clone(),

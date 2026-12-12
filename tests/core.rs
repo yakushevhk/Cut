@@ -3420,3 +3420,62 @@ fn gpu_export_matches_cpu_timeline_duration() {
         "gpu export duration {gpu_duration}, expected 2.0"
     );
 }
+
+#[test]
+fn split_clip_moves_outgoing_transition_to_right_half() {
+    let unique = format!("rustcut-splittr-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].clips[0].duration = 1.0;
+    let mut second = clip("second", 1.0, 1.0);
+    second.asset.path = media.to_string_lossy().into_owned();
+    project.tracks[0].clips[0].transition_out = Some(rustcut::model::Transition {
+        id: "tr".into(),
+        kind: rustcut::model::TransitionKind::Dissolve,
+        duration: 0.2,
+        alignment: rustcut::model::TransitionAlignment::Center,
+    });
+    project.tracks[0].clips.push(second);
+    let mut engine = rustcut::commands::CommandEngine::new(project);
+    engine
+        .execute(rustcut::commands::Command::SplitClip {
+            clip_id: "base".into(),
+            at: 0.5,
+            left_id: "main-left".into(),
+            right_id: "main-right".into(),
+        })
+        .expect("split should validate");
+    let clips = &engine.project().tracks[0].clips;
+    let left = clips.iter().find(|clip| clip.id == "main-left").unwrap();
+    let right = clips.iter().find(|clip| clip.id == "main-right").unwrap();
+    assert!(left.transition_out.is_none());
+    assert!(right.transition_out.is_some());
+}
+
+#[test]
+fn duplicate_clip_rekeys_transition_ids() {
+    let unique = format!("rustcut-duptr-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].clips[0].transition_out = Some(rustcut::model::Transition {
+        id: "tr".into(),
+        kind: rustcut::model::TransitionKind::Dissolve,
+        duration: 0.2,
+        alignment: rustcut::model::TransitionAlignment::Center,
+    });
+    let mut engine = rustcut::commands::CommandEngine::new(project);
+    engine
+        .execute(rustcut::commands::Command::DuplicateClip {
+            clip_id: "base".into(),
+        })
+        .expect("duplicate should validate");
+    let duplicate = engine.project().tracks[0]
+        .clips
+        .iter()
+        .find(|clip| clip.id == "base-copy")
+        .expect("duplicate exists");
+    assert!(
+        duplicate.transition_out.is_none(),
+        "non-adjacent duplicate must drop the outgoing transition"
+    );
+}

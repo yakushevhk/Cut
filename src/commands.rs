@@ -573,8 +573,19 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             }
             let mut duplicate = source.clone();
             duplicate.id = unique_clip_id(project, &format!("{}-copy", source.id));
+            if let Some(transition) = &mut duplicate.transition_out {
+                transition.id = unique_transition_id(project, &transition.id);
+            }
             duplicate.timeline_start =
                 first_free_start(&project.tracks[track_index], source.end(), source.duration);
+            let duplicate_end = duplicate.end();
+            let has_adjacent_follower = project.tracks[track_index]
+                .clips
+                .iter()
+                .any(|clip| (clip.timeline_start - duplicate_end).abs() < 0.000_001);
+            if !has_adjacent_follower {
+                duplicate.transition_out = None;
+            }
             project.tracks[track_index].clips.push(duplicate);
         }
         Command::RemoveClip { clip_id } => {
@@ -984,6 +995,9 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             let mut left = original.clone();
             left.id = left_id;
             left.duration = left_duration;
+            // The outgoing transition belongs to the original clip end, which
+            // now lives in the right half; the split point is a hard cut.
+            left.transition_out = None;
             left.name = format!("{} A", original.name);
             let mut right = original;
             right.id = right_id;
@@ -1204,6 +1218,22 @@ fn unique_clip_id(project: &Project, base: &str) -> String {
         .any(|clip| clip.id == candidate)
     {
         candidate = format!("{base}-{counter}");
+        counter += 1;
+    }
+    candidate
+}
+
+pub fn unique_transition_id(project: &Project, base: &str) -> String {
+    let mut candidate = format!("{base}-copy");
+    let mut counter = 2;
+    while project
+        .tracks
+        .iter()
+        .flat_map(|track| &track.clips)
+        .filter_map(|clip| clip.transition_out.as_ref())
+        .any(|transition| transition.id == candidate)
+    {
+        candidate = format!("{base}-copy-{counter}");
         counter += 1;
     }
     candidate
