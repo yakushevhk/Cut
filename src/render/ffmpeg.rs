@@ -2039,6 +2039,7 @@ pub fn start_primary_preview_stream(
         "pbase".into(),
         &visual_layers,
         first_overlay_input,
+        config,
     );
     if (config.preview_scale - 1.0).abs() > 0.000_001 {
         let scale = config.preview_scale.clamp(0.1, 1.0);
@@ -2237,6 +2238,7 @@ pub fn render_preview_ppm(
                     media_index + 1,
                     visual_index,
                     clip,
+                    config,
                 );
             }
             VisualLayerKind::Text => {
@@ -2319,6 +2321,7 @@ fn push_preview_media_layer(
     input_index: usize,
     index: usize,
     clip: &Clip,
+    config: &ExportConfig,
 ) {
     let overlay_label = format!("pov{index}");
     let output_label = format!("pvout{index}");
@@ -2370,6 +2373,9 @@ fn push_preview_media_layer(
         clip.transform.anchor_y
     };
     let mut overlay_prefilters = Vec::new();
+    if let Some(color) = input_color_normalize_filter(clip, config) {
+        overlay_prefilters.push(color);
+    }
     if let Some(crop) = animated_crop_filter(clip, project.frame_rate) {
         overlay_prefilters.push(crop);
     }
@@ -2659,6 +2665,7 @@ fn append_visual_composite_filters(
     mut current: String,
     layers: &[VisualLayer<'_>],
     first_input_index: usize,
+    config: &ExportConfig,
 ) -> String {
     let mut media_index = 0usize;
     for layer in layers {
@@ -2791,15 +2798,21 @@ fn append_visual_composite_filters(
                 "min(max({},0),1)",
                 keyframed_time_expression_with_var(clip, "opacity", clip.opacity, 0.0, "T")
             );
-            let mut effect_prefix = effect_filters(clip, clip.timeline_start, project.frame_rate);
+            let mut effect_prefix = Vec::new();
+            if let Some(color) = input_color_normalize_filter(clip, config) {
+                effect_prefix.push(color);
+            }
             if let Some(crop) = animated_crop_filter(clip, project.frame_rate) {
-                effect_prefix.insert(0, crop);
+                effect_prefix.push(crop);
             }
             if let Some(mask) = mask_filter(clip, false, clip.timeline_start) {
-                let position =
-                    usize::from(animated_crop_filter(clip, project.frame_rate).is_some());
-                effect_prefix.insert(position, mask);
+                effect_prefix.push(mask);
             }
+            effect_prefix.extend(effect_filters(
+                clip,
+                clip.timeline_start,
+                project.frame_rate,
+            ));
             if clip.transform.flip_horizontal {
                 effect_prefix.push("hflip".into());
             }
@@ -2980,7 +2993,8 @@ fn apply_composite_pass(
 
     let mut parts = Vec::new();
     let current = "0:v".to_string();
-    let current = append_visual_composite_filters(project, &mut parts, current, visual_layers, 1);
+    let current =
+        append_visual_composite_filters(project, &mut parts, current, visual_layers, 1, config);
     for (input_index, clip, _) in &audible_inputs {
         let label = format!("amixsrc{input_index}");
         let delay_ms = (clip.timeline_start * 1000.0).round().max(0.0) as u64;
