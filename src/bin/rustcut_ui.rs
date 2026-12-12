@@ -3761,6 +3761,32 @@ impl eframe::App for RustcutApp {
                                             })
                                             .collect(),
                                     }),
+                                    "transform.scale_x" => converted.push(KeyframeTrack {
+                                        property: "mask.width".into(),
+                                        points: track
+                                            .points
+                                            .into_iter()
+                                            .map(|mut point| {
+                                                point.value = mask.width
+                                                    * (point.value
+                                                        / clip.transform.scale_x.max(0.000_001));
+                                                point
+                                            })
+                                            .collect(),
+                                    }),
+                                    "transform.scale_y" => converted.push(KeyframeTrack {
+                                        property: "mask.height".into(),
+                                        points: track
+                                            .points
+                                            .into_iter()
+                                            .map(|mut point| {
+                                                point.value = mask.height
+                                                    * (point.value
+                                                        / clip.transform.scale_y.max(0.000_001));
+                                                point
+                                            })
+                                            .collect(),
+                                    }),
                                     "transform.rotation_degrees" => converted.push(KeyframeTrack {
                                         property: "mask.rotation".into(),
                                         points: track
@@ -3779,7 +3805,11 @@ impl eframe::App for RustcutApp {
                             keyframes.retain(|track_keyframes| {
                                 !matches!(
                                     track_keyframes.property.as_str(),
-                                    "mask.x" | "mask.y" | "mask.rotation"
+                                    "mask.x"
+                                        | "mask.y"
+                                        | "mask.width"
+                                        | "mask.height"
+                                        | "mask.rotation"
                                 )
                             });
                             keyframes.extend(converted);
