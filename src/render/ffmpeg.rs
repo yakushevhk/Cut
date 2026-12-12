@@ -478,6 +478,15 @@ fn preflight_media_bounds(project: &Project) -> Result<(), ExportError> {
                         clip.id, clip.source_in, media_duration
                     )));
                 }
+                if !clip.reverse {
+                    let required_end = clip.source_in + clip.duration * clip.speed.max(0.000_001);
+                    if required_end >= *media_duration + epsilon + 0.5 {
+                        return Err(ExportError::InvalidInput(format!(
+                            "clip {} needs media until {:.2}s but media is only {:.2}s long",
+                            clip.id, required_end, media_duration
+                        )));
+                    }
+                }
             }
         }
     }
