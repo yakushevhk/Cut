@@ -2,6 +2,23 @@
 
 Clean-room Rust video-editor engine inspired by the architecture reverse-engineered from CapCut. It does not contain or copy ByteDance proprietary code, assets, telemetry, ads, account enforcement, signing keys, or server logic.
 
+## Screenshots
+
+All screenshots show the bundled example project (`examples/showcase/showcase.project.json`, self-contained with generated media) — open it in the UI and scrub the playhead to reproduce them.
+
+
+Composited realtime preview — fractal clip on the main track, rounded-mask picture-in-picture overlay animated by keyframes, and a bordered/shadowed text title, all composited live in the editor:
+
+![Composited preview with overlay, mask, and title](docs/screenshots/editor-composited-preview.jpg)
+
+Clip inspector — transform/crop/mask controls, the searchable transition and effect browsers, keyframable properties, voice presets, and look presets for the selected clip:
+
+![Inspector with transition and effect browsers](docs/screenshots/editor-inspector-effects.jpg)
+
+Exported result — a frame from the actual H.264 export of the project above (FFmpeg frame-accurate multi-pass pipeline):
+
+![Frame from the exported video](docs/screenshots/exported-frame.jpg)
+
 
 ## Linux build prerequisites
 
@@ -56,7 +73,7 @@ cargo clippy --all-targets -- -D warnings
 ## Run the native UI
 
 ```bash
-cargo run --bin rustcut_ui -- out/demo.project.json
+cargo run --bin rustcut_ui -- examples/showcase/showcase.project.json
 ```
 
 The UI preview is currently an approximate asynchronous composited video/text/overlay preview plus a persistent FFmpeg decode stream for realtime multi-clip/multi-layer playback. The Export button uses the full FFmpeg render pipeline.
