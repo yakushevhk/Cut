@@ -4344,6 +4344,28 @@ impl eframe::App for RustcutApp {
                                                     .range(0.0..=1.0)
                                                     .speed(0.005),
                                             );
+                                            if ui.small_button("key").clicked() {
+                                                let local_time = (self.playhead
+                                                    - clip.timeline_start)
+                                                    .clamp(0.0, clip.duration);
+                                                let mut keyframes = clip.keyframes.clone();
+                                                upsert_keyframe(
+                                                    &mut keyframes,
+                                                    &format!("mask.point.{index}.x"),
+                                                    local_time,
+                                                    point[0],
+                                                );
+                                                upsert_keyframe(
+                                                    &mut keyframes,
+                                                    &format!("mask.point.{index}.y"),
+                                                    local_time,
+                                                    point[1],
+                                                );
+                                                self.execute(Command::SetKeyframes {
+                                                    clip_id: selected.clone(),
+                                                    keyframes,
+                                                });
+                                            }
                                             if point_count > 3
                                                 && ui.small_button("x").clicked()
                                             {

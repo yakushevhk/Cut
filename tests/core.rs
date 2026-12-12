@@ -771,6 +771,78 @@ fn export_scale_produces_smaller_output_dimensions() {
 }
 
 #[test]
+fn animated_polygon_mask_points_export() {
+    let unique = format!("rustcut-animated-mask-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=1:size=320x180:rate=30",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("mask-project", "mask", 320, 180, 30.0);
+    let mut masked_clip = clip("masked", 0.0, 1.0);
+    masked_clip.asset.path = media.to_string_lossy().into_owned();
+    masked_clip.mask = Some(Mask {
+        kind: MaskKind::Polygon,
+        x: 0.2,
+        y: 0.2,
+        width: 0.6,
+        height: 0.6,
+        points: vec![[0.2, 0.2], [0.8, 0.3], [0.5, 0.8]],
+        ..Mask::default()
+    });
+    let point = |time, value| Keyframe {
+        time,
+        value,
+        easing: Easing::Linear,
+        bezier: None,
+    };
+    masked_clip.keyframes = vec![
+        KeyframeTrack {
+            property: "mask.point.0.x".into(),
+            points: vec![point(0.0, 0.2), point(1.0, 0.5)],
+        },
+        KeyframeTrack {
+            property: "mask.point.0.y".into(),
+            points: vec![point(0.0, 0.2), point(1.0, 0.4)],
+        },
+    ];
+    project.tracks.push(Track {
+        id: "video-mask".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![masked_clip],
+    });
+    project.validate().unwrap();
+    let output = std::env::temp_dir().join(unique).with_extension("out.mp4");
+    rustcut::render::export_project(&project, &output).unwrap();
+    assert!(output.exists());
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn roll_edit_moves_shared_boundary_without_changing_span() {
     let mut project = project();
     project.tracks[0].clips[1].timeline_start = 2.0;

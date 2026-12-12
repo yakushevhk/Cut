@@ -2937,12 +2937,23 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<Stri
                 .enumerate()
                 .map(|(index, a)| {
                     let b = points[(index + 1) % points.len()];
-                    let ax = format_number(a[0]);
-                    let ay = format_number(a[1]);
-                    let bx = format_number(b[0]);
-                    let by = format_number(b[1]);
+                    let point_expression = |point_index: usize, axis: usize, base: f64| {
+                        let axis_name = if axis == 0 { "x" } else { "y" };
+                        keyframed_time_expression_with_var(
+                            clip,
+                            &format!("mask.point.{point_index}.{axis_name}"),
+                            base,
+                            time_origin,
+                            "T",
+                        )
+                    };
+                    let next_index = (index + 1) % points.len();
+                    let ax = point_expression(index, 0, a[0]);
+                    let ay = point_expression(index, 1, a[1]);
+                    let bx = point_expression(next_index, 0, b[0]);
+                    let by = point_expression(next_index, 1, b[1]);
                     format!(
-                        "abs(gt({ay},{yv})-gt({by},{yv}))*lt({xu},({bx}-{ax})*({yv}-{ay})/({by}-{ay})+{ax})"
+                        "abs(gt({ay},{yv})-gt({by},{yv}))*lt({xu},(({bx})-({ax}))*({yv}-({ay}))/(({by})-({ay}))+({ax}))"
                     )
                 })
                 .collect::<Vec<_>>()

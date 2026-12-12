@@ -112,7 +112,7 @@ Realtime preview uses the same composited filtergraph architecture as export thr
 
 Known approximation areas:
 
-- vector mask points are static shape control points; individual point deformation is not yet keyframed
+- vector mask point deformation is keyframeable by point index, but adding/removing points does not yet remap older deformation tracks
 - template motion tracking is local, grayscale and translation/scale/rotation-based, not a production planar/object tracker
 - audio playback/export are filtergraph based and not yet sample-accurate incremental graph evaluation
 - speed ramps use short constant-speed chunks, although chunk boundaries are chosen from exact piecewise source-time integration

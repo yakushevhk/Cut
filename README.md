@@ -38,7 +38,7 @@ Implemented:
 Remaining gaps versus a finished commercial editor:
 
 - no GPU-accelerated incremental compositor or hardware encoding abstraction yet; realtime playback and export are FFmpeg/CPU oriented
-- mask vector points are not independently keyframe-deformed, and some mask/pivot semantics are approximations
+- polygon mask points can be keyframe-deformed by point index, but adding/removing points does not yet remap older deformation tracks and some pivot semantics are approximations
 - motion tracking is a local template tracker rather than a production point/planar/face/object tracker
 - audio is filtergraph/cached-mix based rather than a fully sample-accurate incremental audio engine
 - HDR support is metadata/preset oriented, not complete scene-referred color management or tone mapping
