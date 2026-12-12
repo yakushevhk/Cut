@@ -19,7 +19,7 @@ Implemented:
 
 - versioned JSON projects with canvas/fps validation, markers, chapters, autosave recovery, portable media bundles, project snapshots, and atomic saves
 - video/audio/text/sticker/shape/adjustment tracks with track volume automation, solo/mute/lock, adjustable heights, colors, cross-type z-order, and recursive nested compound clips
-- transactional undo/redo editing: move, trim, split, split-all, duplicate, copy/paste, ripple delete, ripple insert, overwrite, close gap, roll/slide/slip edits, multi-select/group drag, vertical track moves, freeze frames, scene split, relink media, detach/normalize audio, and frame-accurate snapping/timecode, CMX-style EDL interchange export
+- transactional undo/redo editing: move, trim, split, split-all, duplicate, copy/paste, ripple delete, ripple insert, overwrite, close gap, roll/slide/slip edits, multi-select/group drag, vertical track moves, freeze frames, scene split, relink media, detach/normalize audio, and frame-accurate snapping/timecode, CMX-style EDL and simplified FCPXML interchange export
 - media bin with ffprobe metadata, thumbnails, waveform extraction/caching, filtering, drag-and-drop import, proxy generation, insert/ripple-insert/overwrite workflows, and loudness measurement
 - cubic Bezier/hold/eased scalar keyframes for transforms, opacity, volume, speed, masks, color and text properties
 - rectangle, ellipse, linear, mirror, rounded, star, and editable polygon masks with feather/invert/rotation and CPU-compositor reference semantics
@@ -88,6 +88,7 @@ cargo run -- snapshot project.json 4.0 frame.png
 cargo run -- bundle project.json project-bundle.tar.gz
 cargo run -- markers-export project.json markers.csv
 cargo run -- edl-export project.json timeline.edl
+cargo run -- fcpxml-export project.json timeline.fcpxml
 ```
 
 Optional auto captions use a locally installed `whisper-cli`/`whisper.cpp` executable. Set `RUSTCUT_WHISPER_MODEL` to a ggml model, optionally `RUSTCUT_WHISPER_BIN` and `RUSTCUT_WHISPER_LANGUAGE`. Optional text-to-speech uses `espeak-ng`/`espeak` or Piper via `RUSTCUT_PIPER_BIN` plus `RUSTCUT_PIPER_MODEL`.

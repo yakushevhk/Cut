@@ -1,6 +1,7 @@
 use rustcut::audio::{export_audio_mix, render_audio_mix};
 use rustcut::commands::{Command as EditCommand, CommandEngine};
 use rustcut::edl::write_edl;
+use rustcut::fcpxml::write_fcpxml;
 use rustcut::media::{extract_waveform, probe_media};
 use rustcut::model::{
     AssetRef, AssetType, Clip, Crop, Effect, EffectKind, KeyframeTrack, Project, Track, TrackKind,
@@ -144,6 +145,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or("usage: rustcut unbundle BUNDLE.tar.gz DIRECTORY")?;
             let project = unbundle_project(Path::new(&bundle_path), Path::new(&directory))?;
             println!("unbundled project: {}", project.display());
+        }
+        Some("fcpxml-export") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut fcpxml-export PROJECT.json OUTPUT.fcpxml")?;
+            let output = args
+                .next()
+                .ok_or("usage: rustcut fcpxml-export PROJECT.json OUTPUT.fcpxml")?;
+            let project = Project::load_json(project_path)?;
+            std::fs::write(&output, write_fcpxml(&project))?;
+            println!("fcpxml exported: {output}");
         }
         Some("edl-export") => {
             let project_path = args

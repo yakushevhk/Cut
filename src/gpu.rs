@@ -525,6 +525,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn composites_overlay_when_adapter_available() {
+        let Ok(compositor) = GpuCompositor::new() else {
+            return;
+        };
+        let red = GpuLayer {
+            width: 64,
+            height: 64,
+            pixels: [255, 0, 0, 255].repeat(64 * 64),
+            x: 0.0,
+            y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation_degrees: 0.0,
+            opacity: 1.0,
+            blend_mode: crate::model::BlendMode::Normal,
+        };
+        let mut blue = red.clone();
+        blue.width = 16;
+        blue.height = 16;
+        blue.pixels = [0, 0, 255, 255].repeat(16 * 16);
+        let output = compositor.composite(64, 64, &[red, blue]).unwrap();
+        let center = (32 * 64 + 32) * 4;
+        assert_eq!(&output[center..center + 3], &[0, 0, 255]);
+        let corner = 0;
+        assert_eq!(&output[corner..corner + 3], &[255, 0, 0]);
+    }
+
+    #[test]
     fn params_are_48_bytes() {
         let layer = GpuLayer {
             width: 1,
