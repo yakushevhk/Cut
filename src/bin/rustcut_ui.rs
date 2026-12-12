@@ -1579,10 +1579,37 @@ impl RustcutApp {
                 clip: segment,
             });
         }
+        let removed_duration = (clip.duration
+            - audible
+                .iter()
+                .map(|(start, end)| (end - start) / speed)
+                .sum::<f64>())
+        .max(0.0);
+        if removed_duration > 0.000_001 {
+            for following in track
+                .clips
+                .iter()
+                .filter(|candidate| {
+                    candidate.id != selected && candidate.timeline_start >= clip.end() - 0.000_001
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+            {
+                commands.push(Command::MoveClip {
+                    clip_id: following.id,
+                    target_track_id: track.id.clone(),
+                    new_start: (following.timeline_start - removed_duration).max(0.0),
+                });
+            }
+        }
         self.execute(Command::Batch { commands });
         self.selected_clip = None;
         self.selected_clips.clear();
-        self.status = format!("removed silence into {} concise segments", audible.len());
+        self.status = format!(
+            "removed silence into {} concise segments and rippled {:.2}s",
+            audible.len(),
+            removed_duration
+        );
     }
 
     fn auto_white_balance_selected(&mut self) {
