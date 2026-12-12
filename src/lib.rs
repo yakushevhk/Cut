@@ -4,6 +4,7 @@ pub mod audio_playback;
 pub mod captions;
 pub mod commands;
 pub mod compositor;
+pub mod edl;
 pub mod graph;
 pub mod media;
 pub mod model;

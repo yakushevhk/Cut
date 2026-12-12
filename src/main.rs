@@ -1,5 +1,6 @@
 use rustcut::audio::{export_audio_mix, render_audio_mix};
 use rustcut::commands::{Command as EditCommand, CommandEngine};
+use rustcut::edl::write_edl;
 use rustcut::media::{extract_waveform, probe_media};
 use rustcut::model::{
     AssetRef, AssetType, Clip, Crop, Effect, EffectKind, KeyframeTrack, Project, Track, TrackKind,
@@ -143,6 +144,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or("usage: rustcut unbundle BUNDLE.tar.gz DIRECTORY")?;
             let project = unbundle_project(Path::new(&bundle_path), Path::new(&directory))?;
             println!("unbundled project: {}", project.display());
+        }
+        Some("edl-export") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut edl-export PROJECT.json OUTPUT.edl")?;
+            let output = args
+                .next()
+                .ok_or("usage: rustcut edl-export PROJECT.json OUTPUT.edl")?;
+            let project = Project::load_json(project_path)?;
+            std::fs::write(&output, write_edl(&project))?;
+            println!("edl exported: {output}");
         }
         Some("markers-export") => {
             let project_path = args
