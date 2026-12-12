@@ -10340,6 +10340,7 @@ fn track_planar_motion(
         let mut current_y = start_y as f64;
         let mut velocity_x = 0.0;
         let mut velocity_y = 0.0;
+        let mut radius = 10isize;
         let mut x_points = vec![Keyframe {
             time: 0.0,
             value: normalized_x,
@@ -10362,7 +10363,6 @@ fn track_planar_motion(
             let mut best_x = guess_x;
             let mut best_y = guess_y;
             let mut best_correlation = -1.0f64;
-            let radius = 10isize;
             for candidate_y in (guess_y - radius)..=(guess_y + radius) {
                 for candidate_x in (guess_x - radius)..=(guess_x + radius) {
                     let ox = candidate_x - template_size as isize / 2;
@@ -10404,10 +10404,19 @@ fn track_planar_motion(
             confidence_count += 1;
             let previous_x = current_x;
             let previous_y = current_y;
-            current_x = current_x * 0.35 + best_x as f64 * 0.65;
-            current_y = current_y * 0.35 + best_y as f64 * 0.65;
-            velocity_x = velocity_x * 0.55 + (current_x - previous_x) * 0.45;
-            velocity_y = velocity_y * 0.55 + (current_y - previous_y) * 0.45;
+            if best_correlation >= 0.35 {
+                current_x = current_x * 0.35 + best_x as f64 * 0.65;
+                current_y = current_y * 0.35 + best_y as f64 * 0.65;
+                velocity_x = velocity_x * 0.55 + (current_x - previous_x) * 0.45;
+                velocity_y = velocity_y * 0.55 + (current_y - previous_y) * 0.45;
+                radius = (radius - 1).max(8);
+            } else {
+                current_x += velocity_x;
+                current_y += velocity_y;
+                velocity_x *= 0.8;
+                velocity_y *= 0.8;
+                radius = (radius + 6).min(32);
+            }
             if best_correlation >= 0.65 {
                 let ox = (best_x - template_size as isize / 2).max(0) as usize;
                 let oy = (best_y - template_size as isize / 2).max(0) as usize;
