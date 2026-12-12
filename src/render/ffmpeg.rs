@@ -2027,6 +2027,67 @@ fn primary_transform_graph(
     )
 }
 
+/// Procedurally generated .cube LUTs for the built-in filter looks. CapCut
+/// filters are LUT-driven; these cover the canonical set. Generated once per
+/// export cache and reused across clips.
+fn write_builtin_lut(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    const SIZE: usize = 17;
+    let transform: fn(f64, f64, f64) -> (f64, f64, f64) = match name {
+        "cinematic" => |r, g, b| {
+            // teal shadows, warm highlights: lift blue in shadows, push red in highlights
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            (
+                (r + 0.06 * luma).min(1.0),
+                (g + 0.02 * luma).min(1.0),
+                (b + 0.08 * (1.0 - luma) - 0.04 * luma).clamp(0.0, 1.0),
+            )
+        },
+        "vintage" => |r, g, b| {
+            // faded blacks, warm cast, reduced contrast
+            let fade = |v: f64| 0.08 + v * 0.82;
+            (
+                (fade(r) * 1.05).min(1.0),
+                fade(g) * 0.98,
+                (fade(b) * 0.88).min(1.0),
+            )
+        },
+        "noir" => |r, g, b| {
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let contrast = (luma - 0.5) * 1.35 + 0.5;
+            let v = contrast.clamp(0.0, 1.0);
+            (v, v, v)
+        },
+        "vivid" => |r, g, b| {
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            let boost = |v: f64| (luma + (v - luma) * 1.5).clamp(0.0, 1.0);
+            ((boost(r) - 0.5) * 1.1 + 0.5, (boost(g) - 0.5) * 1.1 + 0.5, (boost(b) - 0.5) * 1.1 + 0.5)
+        },
+        "warm" => |r, g, b| ((r * 1.08).min(1.0), g * 1.0, (b * 0.9).max(0.0)),
+        "cool" => |r, g, b| ((r * 0.92).max(0.0), g * 1.0, (b * 1.08).min(1.0)),
+        _ => return None,
+    };
+    let mut contents = format!("TITLE \"rustcut {name}\"\nLUT_3D_SIZE {SIZE}\n");
+    for b in 0..SIZE {
+        for g in 0..SIZE {
+            for r in 0..SIZE {
+                let rf = r as f64 / (SIZE - 1) as f64;
+                let gf = g as f64 / (SIZE - 1) as f64;
+                let bf = b as f64 / (SIZE - 1) as f64;
+                let (ro, go, bo) = transform(rf, gf, bf);
+                contents.push_str(&format!(
+                    "{} {} {}\n",
+                    format_number(ro.clamp(0.0, 1.0)),
+                    format_number(go.clamp(0.0, 1.0)),
+                    format_number(bo.clamp(0.0, 1.0))
+                ));
+            }
+        }
+    }
+    let path = dir.join(format!("lut-{name}.cube"));
+    std::fs::write(&path, contents).ok()?;
+    Some(path)
+}
+
 fn final_video_filter(config: &ExportConfig) -> String {
     let aspect_filter = config
         .output_aspect
@@ -5371,6 +5432,57 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                     c = color
                 ));
             }
+            EffectKind::Lut => {
+                // .cube LUT file — either an explicit user file or one of the
+                // generated built-in looks. lut3d applies full strength.
+                let file = effect
+                    .params
+                    .get("file")
+                    .and_then(|value| value.as_str())
+                    .or_else(|| effect.params.get("path").and_then(|value| value.as_str()))
+                    .filter(|path| {
+                        !path.trim().is_empty()
+                            && path.chars().all(|ch| {
+                                ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-')
+                            })
+                    })
+                    .map(std::path::PathBuf::from)
+                    .filter(|path| path.exists());
+                let builtin = effect
+                    .params
+                    .get("builtin")
+                    .and_then(|value| value.as_str())
+                    .and_then(|name| {
+                        let dir = std::env::temp_dir().join("rustcut-luts");
+                        let _ = std::fs::create_dir_all(&dir);
+                        write_builtin_lut(&dir, name)
+                    });
+                if let Some(path) = file.or(builtin) {
+                    filters.push(format!("lut3d=file='{}'", path.display()));
+                }
+            }
+            EffectKind::Dehaze => {
+                // Haze lifts blacks and compresses contrast with a cool
+                // veil; dehazing deepens blacks, restores contrast and
+                // saturation proportionally to strength.
+                let strength = number_param(&effect.params, "strength", 0.5).clamp(0.0, 1.0);
+                if strength > 0.001 {
+                    let black_in = strength * 0.12;
+                    let midpoint = 0.5 - strength * 0.05;
+                    let saturation = 1.0 + strength * 0.5;
+                    filters.push(format!(
+                        "colorlevels=rimin={}:gimin={}:bimin={}",
+                        format_number(black_in),
+                        format_number(black_in),
+                        format_number(black_in * 0.9)
+                    ));
+                    filters.push(format!(
+                        "curves=m='0/0 0.5/{} 1/1'",
+                        format_number(midpoint)
+                    ));
+                    filters.push(format!("eq=saturation={}", format_number(saturation)));
+                }
+            }
             EffectKind::Vibrance => {
                 let intensity = number_param(&effect.params, "intensity", 0.3).clamp(-2.0, 2.0);
                 filters.push(format!("vibrance=intensity={}", format_number(intensity)));
@@ -5526,20 +5638,6 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                 let duration =
                     number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
                 filters.push(format!("fade=t=in:st=0:d={}", format_number(duration)));
-            }
-            EffectKind::Lut => {
-                let path = effect
-                    .params
-                    .get("path")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("");
-                if !path.trim().is_empty()
-                    && path
-                        .chars()
-                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-'))
-                {
-                    filters.push(format!("lut3d=file={}", path));
-                }
             }
             EffectKind::ChromaKey => {
                 let color = effect

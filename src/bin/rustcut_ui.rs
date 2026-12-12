@@ -7102,6 +7102,7 @@ impl eframe::App for RustcutApp {
                                     ("+wheels", EffectKind::LiftGammaGain),
                                     ("+stroke", EffectKind::Stroke),
                                     ("+vibrance", EffectKind::Vibrance),
+                                    ("+dehaze", EffectKind::Dehaze),
                                     ("+vocal cut", EffectKind::VocalRemoval),
                                     ("+vocal isolate", EffectKind::VocalIsolation),
                                     ("+deinterlace", EffectKind::Deinterlace),
@@ -7123,41 +7124,11 @@ impl eframe::App for RustcutApp {
                             });
                             ui.horizontal_wrapped(|ui| {
                                 ui.label("looks");
-                                for (label, adjustments) in [
-                                    ("cinematic", vec![
-                                        (EffectKind::Contrast, serde_json::json!({"amount": 1.2})),
-                                        (EffectKind::Saturation, serde_json::json!({"amount": 0.85})),
-                                        (EffectKind::Temperature, serde_json::json!({"kelvin": 5200.0, "mix": 0.5})),
-                                        (EffectKind::Vignette, serde_json::json!({"angle": 0.5})),
-                                    ]),
-                                    ("vivid", vec![
-                                        (EffectKind::Saturation, serde_json::json!({"amount": 1.5})),
-                                        (EffectKind::Contrast, serde_json::json!({"amount": 1.15})),
-                                    ]),
-                                    ("vintage", vec![
-                                        (EffectKind::Sepia, serde_json::json!({})),
-                                        (EffectKind::Noise, serde_json::json!({"strength": 6.0})),
-                                        (EffectKind::Vignette, serde_json::json!({"angle": 0.6})),
-                                    ]),
-                                    ("noir", vec![
-                                        (EffectKind::Grayscale, serde_json::json!({})),
-                                        (EffectKind::Contrast, serde_json::json!({"amount": 1.4})),
-                                    ]),
-                                    ("warm", vec![
-                                        (EffectKind::Temperature, serde_json::json!({"kelvin": 4200.0, "mix": 0.8})),
-                                    ]),
-                                    ("cool", vec![
-                                        (EffectKind::Temperature, serde_json::json!({"kelvin": 8500.0, "mix": 0.8})),
-                                    ]),
-                                ] {
-                                    if ui.small_button(label).clicked() {
-                                        for (kind, params) in adjustments {
-                                            let mut effect = make_effect(kind);
-                                            if !params.as_object().is_none_or(|map| map.is_empty()) {
-                                                effect.params = params;
-                                            }
-                                            push_effect_once(&mut effects, effect);
-                                        }
+                                for builtin in ["cinematic", "vivid", "vintage", "noir", "warm", "cool"] {
+                                    if ui.small_button(builtin).on_hover_text("apply as LUT filter").clicked() {
+                                        let mut effect = make_effect(EffectKind::Lut);
+                                        effect.params = serde_json::json!({"builtin": builtin});
+                                        push_effect_once(&mut effects, effect);
                                     }
                                 }
                             });
@@ -9252,6 +9223,7 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::Lut => "lut",
         EffectKind::Levels => "levels",
         EffectKind::Vibrance => "vibrance",
+        EffectKind::Dehaze => "dehaze",
         EffectKind::LiftGammaGain => "color wheels",
         EffectKind::Stroke => "stroke",
         EffectKind::VocalRemoval => "vocal removal",
