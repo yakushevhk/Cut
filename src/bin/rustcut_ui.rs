@@ -1819,7 +1819,14 @@ impl RustcutApp {
             commands: vec![
                 Command::SetEffects {
                     clip_id: selected.clone(),
-                    effects: template.effects,
+                    effects: template
+                        .effects
+                        .into_iter()
+                        .map(|mut effect| {
+                            effect.id = unique_id("effect");
+                            effect
+                        })
+                        .collect(),
                 },
                 Command::SetKeyframes {
                     clip_id: selected,
