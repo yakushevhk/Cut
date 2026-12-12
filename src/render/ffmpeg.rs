@@ -337,6 +337,9 @@ pub fn export_project_gpu_with_config_cancelled(
     push_color_metadata(&mut args, config);
     args.push(output.to_string_lossy().into_owned());
 
+    if std::env::var_os("RUSTCUT_FFMPEG_TRACE").is_some() {
+        eprintln!("ffmpeg[preview]: {}", args.join(" "));
+    }
     let mut child = Command::new("ffmpeg")
         .args(&args)
         .stdin(Stdio::piped())
@@ -2599,6 +2602,31 @@ pub fn render_preview_ppm(
             .find(|clip| clip.enabled && clip.timeline_start <= time && time < clip.end())
             .cloned()
     });
+    // Single-frame preview must render transitions too: inside a transition
+    // window both the outgoing and incoming clips are active and the incoming
+    // one crossfades over the outgoing one with the transition progress.
+    let active_transition = project.primary_video_track().and_then(|track| {
+        let mut ordered: Vec<&Clip> = track.clips.iter().filter(|clip| clip.enabled).collect();
+        ordered.sort_by(|a, b| {
+            a.timeline_start
+                .partial_cmp(&b.timeline_start)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        for pair in ordered.windows(2) {
+            let outgoing = pair[0];
+            let incoming = pair[1];
+            let Some(transition) = outgoing.transition_out.as_ref() else {
+                continue;
+            };
+            let boundary = outgoing.end().min(incoming.timeline_start.max(outgoing.end()));
+            let start = boundary - transition.outgoing_handle();
+            let end = boundary + transition.incoming_handle();
+            if time >= start && time < end {
+                return Some((outgoing.clone(), incoming.clone(), (time - start) / (end - start).max(0.000_001)));
+            }
+        }
+        None
+    });
     let active_layers: Vec<VisualLayer> = collect_visual_layers(project)
         .into_iter()
         .filter(|layer| layer.clip.timeline_start <= time && time < layer.clip.end())
@@ -2621,7 +2649,12 @@ pub fn render_preview_ppm(
         ),
     ];
     let mut media_inputs = Vec::new();
-    if let Some(clip) = active_primary {
+    if let Some((outgoing, incoming, _)) = &active_transition {
+        media_inputs.push((outgoing.clone(), true));
+        if !media_inputs.iter().any(|(clip, _)| clip.id == incoming.id) {
+            media_inputs.push((incoming.clone(), false));
+        }
+    } else if let Some(clip) = active_primary {
         media_inputs.push((clip, true));
     }
     for layer in active_layers
@@ -2682,6 +2715,28 @@ pub fn render_preview_ppm(
         parts.push("[0:v]format=rgba[base]".to_string());
     }
 
+    if let Some((_, incoming, progress)) = &active_transition
+        && let Some((media_index, _)) = media_inputs
+            .iter()
+            .enumerate()
+            .find(|(_, (candidate, is_primary))| !*is_primary && candidate.id == incoming.id)
+    {
+            let input_index = media_index + 1;
+            let chain = video_filter_chain(project, incoming, config, 0.0, 0.0);
+            let chain = if incoming.reverse {
+                chain.replacen("reverse,", "", 1)
+            } else {
+                chain
+            };
+            let alpha = format_number(progress.clamp(0.0, 1.0));
+            parts.push(format!(
+                "[{input_index}:v]{chain},format=rgba,colorchannelmixer=aa={alpha}[transitionin]"
+            ));
+            parts.push(format!(
+                "[{current}][transitionin]overlay=0:0[transitionmix]"
+            ));
+            current = "transitionmix".to_string();
+    }
     for (visual_index, layer) in active_layers.into_iter().enumerate() {
         let clip = layer.clip;
         match layer.kind {
