@@ -6298,7 +6298,7 @@ impl eframe::App for RustcutApp {
                     ui.label("Left/Right — frame step; Shift for ten frames");
                     ui.label("Ctrl+S — save; Ctrl+E — export");
                     ui.label("Ctrl+A — select all clips; Esc — deselect; Alt+arrows — nudge clip");
-                    ui.label("Ctrl+click clips — multi-select; drag selected clip — group move");
+                    ui.label("Ctrl+click clips — multi-select; drag selected clip — group move; drag preview — move selected layer");
                     ui.label("? — toggle this help");
                 });
         }
@@ -6363,8 +6363,20 @@ impl eframe::App for RustcutApp {
                     let width = available.x.min(available.y * image_aspect);
                     let size = Vec2::new(width, width / image_aspect);
                     let mut clicked_motion_center = None;
+                    let mut dragged_canvas_delta = None;
                     ui.centered_and_justified(|ui| {
                         let response = ui.image((texture.id(), size));
+                        if !self.motion_pick_enabled && response.dragged() {
+                            let delta = response.drag_delta();
+                            if delta.length_sq() > 0.0 {
+                                dragged_canvas_delta = Some((
+                                    f64::from(delta.x) * project.canvas.width as f64
+                                        / response.rect.width().max(1.0) as f64,
+                                    f64::from(delta.y) * project.canvas.height as f64
+                                        / response.rect.height().max(1.0) as f64,
+                                ));
+                            }
+                        }
                         if self.motion_pick_enabled && response.clicked() {
                             if let Some(pointer) = response.interact_pointer_pos() {
                                 clicked_motion_center = Some((
@@ -6431,6 +6443,27 @@ impl eframe::App for RustcutApp {
                             );
                         }
                     });
+                    if let Some((dx, dy)) = dragged_canvas_delta {
+                        if let Some(selected) = self.selected_clip.clone()
+                            && let Some((_, clip)) = project.find_clip(&selected)
+                            && matches!(
+                                clip.asset.media_type,
+                                AssetType::Video
+                                    | AssetType::Image
+                                    | AssetType::Generated
+                                    | AssetType::Compound
+                            )
+                        {
+                            let mut transform = clip.transform.clone();
+                            transform.x += dx;
+                            transform.y += dy;
+                            self.execute(Command::SetTransform {
+                                clip_id: selected,
+                                transform,
+                            });
+                            self.status = "moved selected layer in preview".into();
+                        }
+                    }
                     if let Some(center) = clicked_motion_center {
                         self.motion_center = Some(center);
                         self.motion_pick_enabled = false;

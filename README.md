@@ -33,7 +33,7 @@ Implemented:
 - text titles, captions/SRT import/export plus optional local whisper.cpp auto-caption transcription and optional Piper/espeak text-to-speech, lower thirds, alignment, font selection, border/shadow/background/line spacing, and animated fade/slide/pop presets
 - social canvas presets, project settings, generated stickers/shapes, freeze-frame image assets, and marker export
 - experimental hybrid wgpu compositor/snapshot path including text, visual effects, adjustment layers and recursive compounds, plus FFmpeg export with parallel segment rendering with persistent size-capped cache/resume, cancellation/progress, ranged export, x264/x265/ProRes/VP9 alpha presets, PCM/AAC/Opus audio, BT.709/BT.2020 metadata, embedded marker chapters, audio-only WAV/MP3/M4A/AAC output, PNG frame sequences, and snapshot export
-- native egui UI with project open/save, keyboard shortcuts/help, media bin, interactive timeline, inspector, mixer, keyframe/effect/mask/transition controls, motion tracking, multicam controls, scopes, preview, and non-blocking export
+- native egui UI with project open/save, keyboard shortcuts/help, media bin, interactive timeline, direct preview layer dragging, inspector, mixer, keyframe/effect/mask/transition controls, motion tracking, multicam controls, scopes, preview, and non-blocking export
 
 Remaining gaps versus a finished commercial editor:
 
