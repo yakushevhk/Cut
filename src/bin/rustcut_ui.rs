@@ -50,6 +50,7 @@ fn main() -> eframe::Result {
 }
 
 type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>, bool), String>>;
+type BeatTrackReceiver = Receiver<Result<(String, Vec<f64>), String>>;
 
 struct RustcutApp {
     engine: Option<CommandEngine>,
@@ -115,6 +116,7 @@ struct RustcutApp {
     proxy_tasks: HashMap<String, Receiver<Result<PathBuf, String>>>,
     motion_track_tasks: HashMap<String, MotionTrackReceiver>,
     caption_task: Option<Receiver<Result<Vec<Caption>, String>>>,
+    beat_task: Option<BeatTrackReceiver>,
     tts_task: Option<Receiver<Result<String, String>>>,
     motion_pick_enabled: bool,
     motion_center: Option<(f64, f64)>,
@@ -192,6 +194,7 @@ impl Default for RustcutApp {
             proxy_tasks: HashMap::new(),
             motion_track_tasks: HashMap::new(),
             caption_task: None,
+            beat_task: None,
             tts_task: None,
             motion_pick_enabled: false,
             motion_center: None,
@@ -449,42 +452,60 @@ impl RustcutApp {
             return;
         };
         let _ = track;
-        match detect_beat_times(&clip.asset.path) {
-            Ok(times) => {
-                let speed = clip.speed.max(0.000_001);
-                let mut commands = Vec::new();
-                let mut count = 0usize;
-                for source_time in times {
-                    let local_time = if clip.reverse {
-                        (clip.source_out() - source_time) / speed
-                    } else {
-                        (source_time - clip.source_in) / speed
-                    };
-                    if !(0.0..clip.duration).contains(&local_time) {
-                        continue;
-                    }
-                    count += 1;
-                    commands.push(Command::AddMarker {
-                        marker: Marker {
-                            id: unique_id("beat"),
-                            name: format!("B{count}"),
-                            time: clip.timeline_start + local_time,
-                            color: "#22d3ee".into(),
-                        },
-                    });
-                    if count >= 200 {
-                        break;
-                    }
-                }
-                if commands.is_empty() {
-                    self.status = "no beats detected in clip range".into();
-                } else {
-                    let total = commands.len();
-                    self.execute(Command::Batch { commands });
-                    self.status = format!("added {total} beat markers");
-                }
+        if self.beat_task.is_some() {
+            self.status = "beat detection already running".into();
+            return;
+        }
+        let path = clip.asset.path.clone();
+        let clip_id = clip.id.clone();
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = detect_beat_times(&path).map(|times| (clip_id, times));
+            let _ = sender.send(result);
+        });
+        self.beat_task = Some(receiver);
+        self.status = "detecting audio beats...".into();
+    }
+
+    fn apply_detected_beats(&mut self, clip_id: String, times: Vec<f64>) {
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((_, clip)) = project.find_clip(&clip_id) else {
+            self.status = "beat source clip no longer exists".into();
+            return;
+        };
+        let speed = clip.speed.max(0.000_001);
+        let mut commands = Vec::new();
+        let mut count = 0usize;
+        for source_time in times {
+            let local_time = if clip.reverse {
+                (clip.source_out() - source_time) / speed
+            } else {
+                (source_time - clip.source_in) / speed
+            };
+            if !(0.0..clip.duration).contains(&local_time) {
+                continue;
             }
-            Err(error) => self.status = format!("beat detection failed: {error}"),
+            count += 1;
+            commands.push(Command::AddMarker {
+                marker: Marker {
+                    id: unique_id("beat"),
+                    name: format!("B{count}"),
+                    time: clip.timeline_start + local_time,
+                    color: "#22d3ee".into(),
+                },
+            });
+            if count >= 200 {
+                break;
+            }
+        }
+        if commands.is_empty() {
+            self.status = "no beats detected in clip range".into();
+        } else {
+            let total = commands.len();
+            self.execute(Command::Batch { commands });
+            self.status = format!("added {total} beat markers");
         }
     }
 
@@ -2948,6 +2969,29 @@ impl eframe::App for RustcutApp {
         }
         if !self.motion_track_tasks.is_empty() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+
+        let mut beat_finished = None;
+        let mut beat_disconnected = false;
+        if let Some(receiver) = &self.beat_task {
+            match receiver.try_recv() {
+                Ok(result) => beat_finished = Some(result),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => beat_disconnected = true,
+            }
+        }
+        if let Some(result) = beat_finished {
+            self.beat_task = None;
+            match result {
+                Ok((clip_id, times)) => self.apply_detected_beats(clip_id, times),
+                Err(error) => self.status = format!("beat detection failed: {error}"),
+            }
+        }
+        if beat_disconnected {
+            self.beat_task = None;
+        }
+        if self.beat_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
 
         let mut caption_finished = None;
