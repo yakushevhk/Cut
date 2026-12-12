@@ -2683,6 +2683,86 @@ impl RustcutApp {
         self.status = format!("{name} template added");
     }
 
+    fn insert_social_hook_template(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let track_id = unique_id("social-template-track");
+        let mut commands = vec![Command::AddTrack {
+            track: Track {
+                id: track_id.clone(),
+                name: "Social template".into(),
+                kind: TrackKind::Text,
+                muted: false,
+                solo: false,
+                locked: false,
+                volume: 1.0,
+                volume_keyframes: Vec::new(),
+                ducking: 0.0,
+                height: 42.0,
+                clips: Vec::new(),
+            },
+            index: None,
+        }];
+        let start = self.playhead.max(0.0);
+        let canvas_scale = (project.canvas.height as f64 / 720.0).clamp(0.5, 2.5);
+        let parts = [
+            ("HOOK", "STOP SCROLLING", 1.25, 86.0, -80.0, "#ffe84d"),
+            (
+                "VALUE",
+                "3 things you need to know",
+                1.45,
+                52.0,
+                0.0,
+                "white",
+            ),
+            ("CTA", "FOLLOW FOR PART 2", 1.3, 58.0, 115.0, "#7cffb2"),
+        ];
+        let mut cursor = start;
+        let mut first_id = None;
+        for (name, content, duration, font_size, y, color) in parts {
+            let id = unique_id("social-template");
+            if first_id.is_none() {
+                first_id = Some(id.clone());
+            }
+            let mut clip = template_text_clip(
+                &id,
+                name,
+                content,
+                cursor,
+                duration,
+                y,
+                TextStyle {
+                    font_size: font_size * canvas_scale,
+                    color: color.into(),
+                    border_width: 4.0,
+                    shadow_y: 4.0,
+                    background_color: "black@0.25".into(),
+                    box_padding: 10.0,
+                    ..TextStyle::default()
+                },
+            );
+            clip.keyframes = vec![keyframe_track(
+                "opacity",
+                vec![
+                    (0.0, 0.0),
+                    (0.14, 1.0),
+                    ((duration - 0.16).max(0.15), 1.0),
+                    (duration, 0.0),
+                ],
+            )];
+            commands.push(Command::AddClip {
+                track_id: track_id.clone(),
+                clip,
+            });
+            cursor += duration;
+        }
+        self.execute(Command::Batch { commands });
+        self.selected_clip = first_id;
+        self.status = "social hook template inserted".into();
+    }
+
     fn import_media_clip(&mut self) {
         let path = self.import_path.trim().to_owned();
         if path.is_empty() {
@@ -4269,6 +4349,9 @@ impl eframe::App for RustcutApp {
                 }
                 if ui.small_button("caption").clicked() {
                     self.add_text_template("caption");
+                }
+                if ui.small_button("social template").clicked() {
+                    self.insert_social_hook_template();
                 }
                 if ui.button("Add adjustment").clicked() {
                     self.add_adjustment_clip();
@@ -9340,6 +9423,50 @@ fn accumulated_drag(
         active_delta.y,
         total_drag_delta.y,
     )
+}
+
+fn template_text_clip(
+    id: &str,
+    name: &str,
+    content: &str,
+    start: f64,
+    duration: f64,
+    y: f64,
+    style: TextStyle,
+) -> Clip {
+    Clip {
+        id: id.into(),
+        name: name.into(),
+        enabled: true,
+        color: None,
+        asset: AssetRef {
+            path: String::new(),
+            proxy_path: None,
+            media_type: AssetType::Text,
+        },
+        text_content: Some(content.into()),
+        text_style: Some(style),
+        timeline_start: start,
+        duration,
+        source_in: 0.0,
+        speed: 1.0,
+        reverse: false,
+        fit_mode: FitMode::Fit,
+        crop: Crop::default(),
+        mask: None,
+        transition_out: None,
+        blend_mode: BlendMode::Normal,
+        transform: Transform {
+            y,
+            ..Transform::default()
+        },
+        opacity: 1.0,
+        volume: 0.0,
+        pan: 0.0,
+        effects: Vec::new(),
+        keyframes: Vec::new(),
+        group_id: None,
+    }
 }
 
 fn keyframe_track(property: &str, points: Vec<(f64, f64)>) -> KeyframeTrack {
