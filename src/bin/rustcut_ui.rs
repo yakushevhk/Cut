@@ -1749,6 +1749,80 @@ impl RustcutApp {
         };
     }
 
+    fn start_face_tracking(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((target_track, target_clip)) = project
+            .find_clip(&selected)
+            .map(|(track, clip)| (track.clone(), clip.clone()))
+        else {
+            return;
+        };
+        let Some(primary_track) = project.primary_video_track() else {
+            self.status = "face tracking requires a primary video track".into();
+            return;
+        };
+        let target_is_primary = target_track.id == primary_track.id;
+        let source_clip = if target_is_primary {
+            target_clip.clone()
+        } else {
+            let Some(source) = primary_track.ordered_clips().into_iter().find(|clip| {
+                clip.enabled && clip.timeline_start <= self.playhead && self.playhead < clip.end()
+            }) else {
+                self.status = "no primary video clip at playhead for face tracking".into();
+                return;
+            };
+            let mut analysis = source.clone();
+            analysis.source_in +=
+                (target_clip.timeline_start - source.timeline_start).max(0.0) * source.speed;
+            analysis.duration = target_clip.duration;
+            analysis
+        };
+        if source_clip.asset.media_type != AssetType::Video {
+            self.status = "face tracking source must be video".into();
+            return;
+        }
+        if self.motion_track_tasks.contains_key(&selected) {
+            self.status = "motion tracking already running".into();
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        let clip_id = selected.clone();
+        let canvas_width = project.canvas.width;
+        let canvas_height = project.canvas.height;
+        let frame_rate = project.frame_rate;
+        let base_x = target_clip.transform.x;
+        let base_y = target_clip.transform.y;
+        let base_scale = target_clip.transform.scale_x;
+        let base_rotation = target_clip.transform.rotation_degrees;
+        let invert = target_is_primary;
+        std::thread::spawn(move || {
+            let result = track_face_motion(
+                &source_clip,
+                frame_rate,
+                canvas_width,
+                canvas_height,
+                base_x,
+                base_y,
+                base_scale,
+                base_rotation,
+                invert,
+            )
+            .map(|(tracks, confidence)| (clip_id, tracks, false, false, confidence));
+            let _ = sender.send(result);
+        });
+        self.motion_track_tasks.insert(selected, receiver);
+        self.status = if target_is_primary {
+            "face-stabilizing selected video...".into()
+        } else {
+            "tracking primary-video face for selected overlay...".into()
+        };
+    }
+
     fn save_effect_template(&mut self) {
         let Some(selected) = self.selected_clip.clone() else {
             return;
@@ -5223,6 +5297,9 @@ impl eframe::App for RustcutApp {
                                     }
                                     if ui.small_button("planar track").clicked() {
                                         self.start_planar_tracking();
+                                    }
+                                    if ui.small_button("face track").clicked() {
+                                        self.start_face_tracking();
                                     }
                                     ui.checkbox(&mut self.motion_track_mask, "mask");
                                     ui.checkbox(&mut self.motion_position_only, "reframe x/y");
@@ -9314,6 +9391,227 @@ fn reverse_audio_file(input: &Path, output: &Path) -> Result<(), String> {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn track_face_motion(
+    clip: &Clip,
+    frame_rate: f64,
+    canvas_width: u32,
+    canvas_height: u32,
+    base_x: f64,
+    base_y: f64,
+    base_scale: f64,
+    base_rotation: f64,
+    invert: bool,
+) -> Result<(Vec<KeyframeTrack>, f64), String> {
+    let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
+    let source_width = info.width.ok_or("video width unavailable")?;
+    let source_height = info.height.ok_or("video height unavailable")?;
+    let analysis_width = source_width.clamp(64, 320) & !1;
+    let analysis_height = ((source_height as f64 * analysis_width as f64
+        / source_width.max(1) as f64)
+        .round() as u32)
+        .max(64)
+        & !1;
+    let fps = frame_rate.clamp(4.0, 10.0);
+    let duration = clip.source_duration().clamp(0.2, 20.0);
+    let output = ProcessCommand::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{:.6}", clip.source_in),
+            "-t",
+            &format!("{duration:.6}"),
+            "-i",
+            &clip.asset.path,
+            "-vf",
+            &format!(
+                "{}scale={analysis_width}:-2,fps={fps:.3},format=gray",
+                if clip.reverse { "reverse," } else { "" }
+            ),
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ])
+        .stdout(Stdio::piped())
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    let width = analysis_width as usize;
+    let height = analysis_height as usize;
+    let frame_size = width * height;
+    let frame_count = output.stdout.len() / frame_size;
+    if frame_count < 2 {
+        return Err("not enough frames decoded for face tracking".into());
+    }
+    let model_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/assets/seeta_fd_frontal_v1.0.bin"
+    );
+    let mut detector = rustface::create_detector(model_path)
+        .map_err(|error| format!("face detector model failed: {error}"))?;
+    detector.set_min_face_size(20);
+    detector.set_score_thresh(1.6);
+    detector.set_pyramid_scale_factor(0.8);
+    detector.set_slide_window_step(4, 4);
+
+    let mut detections = Vec::with_capacity(frame_count);
+    for frame_index in 0..frame_count {
+        let offset = frame_index * frame_size;
+        let image = rustface::ImageData::new(
+            &output.stdout[offset..offset + frame_size],
+            analysis_width,
+            analysis_height,
+        );
+        let mut faces = detector
+            .detect(&image)
+            .into_iter()
+            .map(|face| {
+                let bbox = face.bbox();
+                (
+                    bbox.x() as f64 + bbox.width() as f64 / 2.0,
+                    bbox.y() as f64 + bbox.height() as f64 / 2.0,
+                    bbox.width() as f64,
+                    face.score(),
+                )
+            })
+            .collect::<Vec<_>>();
+        faces.sort_by(|left, right| right.3.total_cmp(&left.3));
+        detections.push(faces);
+    }
+    let Some(initial_face) = detections
+        .iter()
+        .flatten()
+        .max_by(|left, right| (left.2 * left.3.max(0.1)).total_cmp(&(right.2 * right.3.max(0.1))))
+        .copied()
+    else {
+        return Err("no frontal face detected in the clip".into());
+    };
+    let initial_x = initial_face.0;
+    let initial_y = initial_face.1;
+    let initial_size = initial_face.2.max(1.0);
+    let mut smooth_x = initial_x;
+    let mut smooth_y = initial_y;
+    let mut smooth_size = initial_size;
+    let mut velocity_x = 0.0;
+    let mut velocity_y = 0.0;
+    let mut x_points = Vec::new();
+    let mut y_points = Vec::new();
+    let mut scale_x_points = Vec::new();
+    let mut scale_y_points = Vec::new();
+    let mut rotation_points = Vec::new();
+    let mut confidence_total = 0.0;
+    let mut confidence_count = 0usize;
+    let x_scale = canvas_width as f64 / width as f64;
+    let y_scale = canvas_height as f64 / height as f64;
+
+    for (frame_index, faces) in detections.iter().enumerate() {
+        let predicted_x = smooth_x + velocity_x;
+        let predicted_y = smooth_y + velocity_y;
+        let best = faces
+            .iter()
+            .copied()
+            .filter(|face| face.3 >= 1.6)
+            .min_by(|left, right| {
+                let left_distance =
+                    (left.0 - predicted_x).powi(2) + (left.1 - predicted_y).powi(2) - left.2 * 2.0;
+                let right_distance = (right.0 - predicted_x).powi(2)
+                    + (right.1 - predicted_y).powi(2)
+                    - right.2 * 2.0;
+                left_distance.total_cmp(&right_distance)
+            });
+        let confidence = if let Some(face) = best {
+            let score_confidence = (face.3 / (face.3 + 3.0)).clamp(0.0, 1.0);
+            let previous_x = smooth_x;
+            let previous_y = smooth_y;
+            smooth_x = smooth_x * 0.45 + face.0 * 0.55;
+            smooth_y = smooth_y * 0.45 + face.1 * 0.55;
+            smooth_size = (smooth_size * 0.7 + face.2.max(1.0) * 0.3).max(1.0);
+            velocity_x = velocity_x * 0.45 + (smooth_x - previous_x) * 0.55;
+            velocity_y = velocity_y * 0.45 + (smooth_y - previous_y) * 0.55;
+            score_confidence
+        } else {
+            smooth_x += velocity_x;
+            smooth_y += velocity_y;
+            velocity_x *= 0.82;
+            velocity_y *= 0.82;
+            0.0
+        };
+        confidence_total += confidence;
+        confidence_count += 1;
+        if frame_index % 2 == 0 || frame_index + 1 == frame_count {
+            let time = (frame_index as f64 / fps / clip.speed.max(0.000_001)).min(clip.duration);
+            let dx = (smooth_x - initial_x) * x_scale;
+            let dy = (smooth_y - initial_y) * y_scale;
+            let direction = if invert { -1.0 } else { 1.0 };
+            x_points.push(Keyframe {
+                time,
+                value: base_x + direction * dx,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+            y_points.push(Keyframe {
+                time,
+                value: base_y + direction * dy,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+            let size_ratio = (smooth_size / initial_size).clamp(0.5, 2.0);
+            let scale_factor = if invert {
+                1.0 / size_ratio.max(0.1)
+            } else {
+                size_ratio
+            };
+            scale_x_points.push(Keyframe {
+                time,
+                value: base_scale * scale_factor,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+            scale_y_points.push(Keyframe {
+                time,
+                value: base_scale * scale_factor,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+            rotation_points.push(Keyframe {
+                time,
+                value: base_rotation,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+        }
+    }
+    Ok((
+        vec![
+            KeyframeTrack {
+                property: "transform.x".into(),
+                points: x_points,
+            },
+            KeyframeTrack {
+                property: "transform.y".into(),
+                points: y_points,
+            },
+            KeyframeTrack {
+                property: "transform.scale_x".into(),
+                points: scale_x_points,
+            },
+            KeyframeTrack {
+                property: "transform.scale_y".into(),
+                points: scale_y_points,
+            },
+            KeyframeTrack {
+                property: "transform.rotation_degrees".into(),
+                points: rotation_points,
+            },
+        ],
+        confidence_total / confidence_count.max(1) as f64,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn track_center_motion(
     clip: &Clip,
     frame_rate: f64,
@@ -10802,6 +11100,71 @@ mod tests {
         assert_eq!(planar_tracks.len(), 8);
         assert!(planar_tracks.iter().all(|track| track.points.len() >= 8));
         assert!(planar_confidence > 0.12);
+    }
+
+    #[test]
+    fn face_tracker_generates_transform_keyframes() {
+        let directory =
+            std::env::temp_dir().join(format!("rustcut-face-test-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let video = directory.join("face.mp4");
+        let image = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/test-face.jpg");
+        let status = ProcessCommand::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-loop",
+                "1",
+                "-framerate",
+                "8",
+                "-t",
+                "1.5",
+                "-i",
+                image,
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&video)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let clip = Clip {
+            id: "face".into(),
+            name: "face".into(),
+            enabled: true,
+            color: None,
+            asset: AssetRef {
+                path: video.to_string_lossy().into_owned(),
+                proxy_path: None,
+                media_type: AssetType::Video,
+            },
+            text_content: None,
+            text_style: None,
+            timeline_start: 0.0,
+            duration: 1.5,
+            source_in: 0.0,
+            speed: 1.0,
+            reverse: false,
+            fit_mode: FitMode::Fit,
+            crop: Crop::default(),
+            mask: None,
+            transition_out: None,
+            blend_mode: BlendMode::Normal,
+            transform: Transform::default(),
+            opacity: 1.0,
+            volume: 1.0,
+            pan: 0.0,
+            effects: Vec::new(),
+            keyframes: Vec::new(),
+            group_id: None,
+        };
+        let (tracks, confidence) =
+            track_face_motion(&clip, 8.0, 640, 360, 0.0, 0.0, 1.0, 0.0, false).unwrap();
+        assert_eq!(tracks.len(), 5);
+        assert!(tracks[0].points.len() >= 4);
+        assert!(confidence > 0.25, "confidence {confidence}");
     }
 
     #[test]
