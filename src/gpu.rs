@@ -716,6 +716,16 @@ fn collect_gpu_items(
                 canvas_height,
             )? {
                 items.push(GpuPreviewItem::Layer(blended));
+            } else if let Some(blended) = composite_positional_gpu_transition(
+                compositor,
+                outgoing.clone(),
+                incoming.clone(),
+                transition,
+                progress,
+                canvas_width,
+                canvas_height,
+            )? {
+                items.push(GpuPreviewItem::Layer(blended));
             } else {
                 apply_gpu_transition(
                     &mut outgoing,
@@ -934,6 +944,120 @@ fn composite_masked_gpu_transition(
                 rgba[index + channel] =
                     (outgoing_value * (1.0 - mask) + incoming_value * mask).round() as u8;
             }
+        }
+    }
+    Ok(Some(GpuLayer {
+        width,
+        height,
+        pixels: rgba,
+        x: 0.0,
+        y: 0.0,
+        scale_x: 1.0,
+        scale_y: 1.0,
+        anchor_x: 0.5,
+        anchor_y: 0.5,
+        rotation_degrees: 0.0,
+        opacity: 1.0,
+        blend_mode: crate::model::BlendMode::Normal,
+    }))
+}
+
+fn sample_rgba(frame: &[u8], width: u32, height: u32, x: i64, y: i64) -> [u8; 4] {
+    if x < 0 || y < 0 || x >= width as i64 || y >= height as i64 {
+        return [0, 0, 0, 0];
+    }
+    let index = (y as usize * width as usize + x as usize) * 4;
+    [
+        frame[index],
+        frame[index + 1],
+        frame[index + 2],
+        frame[index + 3],
+    ]
+}
+
+fn composite_positional_gpu_transition(
+    compositor: &GpuCompositor,
+    outgoing: GpuLayer,
+    incoming: GpuLayer,
+    transition: &crate::model::Transition,
+    progress: f64,
+    width: u32,
+    height: u32,
+) -> Result<Option<GpuLayer>, String> {
+    use crate::model::TransitionKind as Kind;
+    if !matches!(
+        transition.kind,
+        Kind::HlSlice
+            | Kind::HrSlice
+            | Kind::VuSlice
+            | Kind::VdSlice
+            | Kind::SqueezeH
+            | Kind::SqueezeV
+    ) {
+        return Ok(None);
+    }
+    let outgoing_rgba = compositor.composite(width, height, &[outgoing])?;
+    let incoming_rgba = compositor.composite(width, height, &[incoming])?;
+    let mut rgba = vec![0; width as usize * height as usize * 4];
+    let progress = progress.clamp(0.0, 1.0);
+    let strips = 12_i64;
+    for y in 0..height as i64 {
+        for x in 0..width as i64 {
+            let index = (y as usize * width as usize + x as usize) * 4;
+            let pixel = match transition.kind {
+                Kind::HlSlice | Kind::HrSlice => {
+                    let strip = (y * strips / height as i64).clamp(0, strips - 1);
+                    let alternate = if strip % 2 == 0 { 1.0 } else { -1.0 };
+                    let direction = if transition.kind == Kind::HlSlice {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    let sign = direction * alternate;
+                    let incoming_x = x as f64 + sign * width as f64 * (1.0 - progress);
+                    let outgoing_x = x as f64 - sign * width as f64 * progress;
+                    if incoming_x >= 0.0 && incoming_x < width as f64 {
+                        sample_rgba(&incoming_rgba, width, height, incoming_x as i64, y)
+                    } else {
+                        sample_rgba(&outgoing_rgba, width, height, outgoing_x as i64, y)
+                    }
+                }
+                Kind::VuSlice | Kind::VdSlice => {
+                    let strip = (x * strips / width as i64).clamp(0, strips - 1);
+                    let alternate = if strip % 2 == 0 { 1.0 } else { -1.0 };
+                    let direction = if transition.kind == Kind::VuSlice {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    let sign = direction * alternate;
+                    let incoming_y = y as f64 + sign * height as f64 * (1.0 - progress);
+                    let outgoing_y = y as f64 - sign * height as f64 * progress;
+                    if incoming_y >= 0.0 && incoming_y < height as f64 {
+                        sample_rgba(&incoming_rgba, width, height, x, incoming_y as i64)
+                    } else {
+                        sample_rgba(&outgoing_rgba, width, height, x, outgoing_y as i64)
+                    }
+                }
+                Kind::SqueezeH => {
+                    let center_distance = ((x as f64 + 0.5) / width as f64 - 0.5).abs() * 2.0;
+                    if center_distance < progress {
+                        sample_rgba(&incoming_rgba, width, height, x, y)
+                    } else {
+                        sample_rgba(&outgoing_rgba, width, height, x, y)
+                    }
+                }
+                Kind::SqueezeV => {
+                    let center_distance = ((y as f64 + 0.5) / height as f64 - 0.5).abs() * 2.0;
+                    if center_distance < progress {
+                        sample_rgba(&incoming_rgba, width, height, x, y)
+                    } else {
+                        sample_rgba(&outgoing_rgba, width, height, x, y)
+                    }
+                }
+                _ => unreachable!(),
+            };
+            rgba[index..index + 4].copy_from_slice(&pixel);
         }
     }
     Ok(Some(GpuLayer {
