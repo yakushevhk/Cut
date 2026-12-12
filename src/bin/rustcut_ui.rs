@@ -89,6 +89,7 @@ struct RustcutApp {
     effects_clipboard: Vec<Effect>,
     keyframes_clipboard: Vec<KeyframeTrack>,
     effect_template_name: String,
+    effect_search: String,
     paste_insert_mode: bool,
     speed_rate_stretch: bool,
     auto_proxy: bool,
@@ -197,6 +198,7 @@ impl Default for RustcutApp {
             effects_clipboard: Vec::new(),
             keyframes_clipboard: Vec::new(),
             effect_template_name: "template".into(),
+            effect_search: String::new(),
             paste_insert_mode: false,
             speed_rate_stretch: true,
             auto_proxy: true,
@@ -6536,7 +6538,19 @@ impl eframe::App for RustcutApp {
                             if let Some(index) = remove_effect {
                                 effects.remove(index);
                             }
+                            ui.horizontal(|ui| {
+                                ui.label("effect search");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.effect_search)
+                                        .hint_text("blur, color, audio...")
+                                        .desired_width(150.0),
+                                );
+                                if ui.small_button("clear").clicked() {
+                                    self.effect_search.clear();
+                                }
+                            });
                             ui.horizontal_wrapped(|ui| {
+                                let effect_query = self.effect_search.trim().to_ascii_lowercase();
                                 for (label, kind) in [
                                     ("+bright", EffectKind::Brightness),
                                     ("+contrast", EffectKind::Contrast),
@@ -6584,11 +6598,17 @@ impl eframe::App for RustcutApp {
                                     ("+fade in", EffectKind::FadeIn),
                                     ("+fade out", EffectKind::FadeOut),
                                     ("+custom", EffectKind::Custom("hflip".into())),
-                                ] {
-                                    if ui.small_button(label).clicked() {
-                                        effects.push(make_effect(kind));
-                                    }
+                                ]
+                                .into_iter()
+                                .filter(|(label, _)| {
+                                    effect_query.is_empty()
+                                        || label.to_ascii_lowercase().contains(&effect_query)
+                                })
+                            {
+                                if ui.small_button(label).clicked() {
+                                    effects.push(make_effect(kind));
                                 }
+                            }
                             });
                             if effects != original_effects {
                                 self.execute(Command::SetEffects {
