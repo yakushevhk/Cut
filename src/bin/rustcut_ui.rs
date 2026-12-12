@@ -199,7 +199,9 @@ impl Default for RustcutApp {
             export_width: 0,
             export_height: 0,
             export_aspect: "original".into(),
-            export_workers: 2,
+            export_workers: std::thread::available_parallelism()
+                .map(|parallelism| parallelism.get().clamp(2, 4))
+                .unwrap_or(2),
             export_range_enabled: false,
             export_range_start: 0.0,
             export_range_end: 5.0,

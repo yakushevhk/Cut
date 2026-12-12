@@ -130,7 +130,9 @@ impl Default for ExportConfig {
             preview_scale: 1.0,
             output_size: None,
             output_aspect: None,
-            render_workers: 2,
+            render_workers: std::thread::available_parallelism()
+                .map(|parallelism| parallelism.get().clamp(2, 4))
+                .unwrap_or(2),
             normalize_audio: false,
             tone_map_hdr: true,
         }
@@ -320,37 +322,74 @@ pub fn export_project_gpu_with_config_cancelled(
         .ok_or_else(|| ExportError::InvalidInput("failed to open ffmpeg raw-video stdin".into()))?;
     let mut write_error = None;
     let mut cancelled_during_render = false;
-    for frame_index in 0..frames {
-        if export_cancelled(cancelled.as_ref()) {
-            cancelled_during_render = true;
-            break;
+    let workers = config.render_workers.clamp(1, 4).min(frames as usize);
+    let stop_workers = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let (sender, receiver) =
+            mpsc::channel::<(u64, Result<crate::gpu::GpuPreviewFrame, String>)>();
+        for worker in 0..workers {
+            let sender = sender.clone();
+            let project = project.clone();
+            let cancelled = cancelled.clone();
+            let stop_workers = &stop_workers;
+            scope.spawn(move || {
+                let mut frame_index = worker as u64;
+                while frame_index < frames {
+                    if stop_workers.load(Ordering::Relaxed) || export_cancelled(cancelled.as_ref())
+                    {
+                        break;
+                    }
+                    let time = start + (frame_index as f64 + 0.5) / frame_rate;
+                    let result = crate::gpu::render_project_gpu_preview(&project, time, 1.0);
+                    if sender.send((frame_index, result)).is_err() {
+                        break;
+                    }
+                    frame_index += workers as u64;
+                }
+            });
         }
-        let time = start + (frame_index as f64 + 0.5) / frame_rate;
-        let frame = match crate::gpu::render_project_gpu_preview(project, time, 1.0) {
-            Ok(frame) => frame,
-            Err(error) => {
-                write_error = Some(std::io::Error::other(error));
+        drop(sender);
+        let mut pending = std::collections::BTreeMap::new();
+        let mut next_frame = 0u64;
+        while next_frame < frames {
+            if export_cancelled(cancelled.as_ref()) {
+                cancelled_during_render = true;
+                stop_workers.store(true, Ordering::Relaxed);
                 break;
             }
-        };
-        if frame.width != width || frame.height != height {
-            write_error = Some(std::io::Error::other(
-                "GPU compositor returned unexpected frame dimensions",
-            ));
-            break;
+            let Ok((frame_index, result)) = receiver.recv() else {
+                break;
+            };
+            pending.insert(frame_index, result);
+            while let Some(result) = pending.remove(&next_frame) {
+                let frame = match result {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        write_error = Some(std::io::Error::other(error));
+                        break;
+                    }
+                };
+                if frame.width != width || frame.height != height {
+                    write_error = Some(std::io::Error::other(
+                        "GPU compositor returned unexpected frame dimensions",
+                    ));
+                    break;
+                }
+                if let Err(error) = stdin.write_all(&frame.rgba) {
+                    write_error = Some(error);
+                    break;
+                }
+                next_frame += 1;
+                if let Some(progress) = &progress {
+                    progress.advance(format!("GPU compositing frame {next_frame}/{frames}"));
+                }
+            }
+            if write_error.is_some() {
+                stop_workers.store(true, Ordering::Relaxed);
+                break;
+            }
         }
-        if let Err(error) = stdin.write_all(&frame.rgba) {
-            write_error = Some(error);
-            break;
-        }
-        if let Some(progress) = &progress {
-            progress.advance(format!(
-                "GPU compositing frame {}/{}",
-                frame_index + 1,
-                frames
-            ));
-        }
-    }
+    });
     drop(stdin);
     if cancelled_during_render {
         let _ = child.kill();
