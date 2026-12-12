@@ -741,9 +741,11 @@ fn trim_export_range(output: &Path, work: &Path, config: &ExportConfig) -> Resul
         config.audio_codec.clone(),
         "-b:a".into(),
         config.audio_bitrate.clone(),
-        "-movflags".into(),
-        "+faststart".into(),
     ]);
+    if config.normalize_audio {
+        args.extend(["-af".into(), "loudnorm=I=-16:TP=-1.5:LRA=11".into()]);
+    }
+    args.extend(["-movflags".into(), "+faststart".into()]);
     args.extend(video_quality_args(config));
     push_color_metadata(&mut args, config);
     args.push(output.to_string_lossy().into_owned());
@@ -844,15 +846,19 @@ fn render_primary_concat(
         concat_path.to_string_lossy().into_owned(),
         "-c:v".into(),
         config.video_codec.clone(),
+        "-vf".into(),
+        final_video_filter(config),
         "-pix_fmt".into(),
         config.pixel_format.clone(),
         "-c:a".into(),
         config.audio_codec.clone(),
         "-b:a".into(),
         config.audio_bitrate.clone(),
-        "-movflags".into(),
-        "+faststart".into(),
     ];
+    if config.normalize_audio {
+        args.extend(["-af".into(), "loudnorm=I=-16:TP=-1.5:LRA=11".into()]);
+    }
+    args.extend(["-movflags".into(), "+faststart".into()]);
     args.extend(video_quality_args(config));
     push_color_metadata(&mut args, config);
     args.push(output.to_string_lossy().into_owned());
@@ -1006,13 +1012,23 @@ fn padded_video_filter(
 }
 
 fn final_video_filter(config: &ExportConfig) -> String {
-    if config.tone_map_hdr {
+    let scale_filter = if (config.preview_scale - 1.0).abs() > 0.000_001 {
+        let scale = config.preview_scale.clamp(0.1, 1.0);
         format!(
-            "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,zscale=transfer=linear:npl=100,tonemap=hable,zscale=transfer=bt709:matrix=bt709:primaries=bt709,format={}",
-            config.pixel_format
+            "scale='max(2,trunc(iw*{})/2*2)':'max(2,trunc(ih*{})/2*2)',",
+            format_number(scale),
+            format_number(scale)
         )
     } else {
-        format!("format={}", config.pixel_format)
+        String::new()
+    };
+    if config.tone_map_hdr {
+        format!(
+            "{}setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,zscale=transfer=linear:npl=100,tonemap=hable,zscale=transfer=bt709:matrix=bt709:primaries=bt709,format={}",
+            scale_filter, config.pixel_format
+        )
+    } else {
+        format!("{}format={}", scale_filter, config.pixel_format)
     }
 }
 

@@ -704,6 +704,73 @@ fn chained_transitions_preserve_timeline_duration() {
 }
 
 #[test]
+fn export_scale_produces_smaller_output_dimensions() {
+    let unique = format!("rustcut-scaled-export-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=1:size=320x180:rate=30",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("scaled-project", "scaled", 320, 180, 30.0);
+    let mut scaled_clip = clip("scaled", 0.0, 1.0);
+    scaled_clip.asset.path = media.to_string_lossy().into_owned();
+    project.tracks.push(Track {
+        id: "video-scaled".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![scaled_clip],
+    });
+    project.validate().unwrap();
+    let output = std::env::temp_dir()
+        .join(unique)
+        .with_extension("scaled.mp4");
+    let config = rustcut::render::ExportConfig {
+        preview_scale: 0.5,
+        ..rustcut::render::ExportConfig::default()
+    };
+    rustcut::render::export_project_with_config(&project, &output, &config).unwrap();
+    let probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0:s=x",
+        ])
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "160x90");
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn roll_edit_moves_shared_boundary_without_changing_span() {
     let mut project = project();
     project.tracks[0].clips[1].timeline_start = 2.0;

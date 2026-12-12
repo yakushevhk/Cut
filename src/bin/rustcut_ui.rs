@@ -84,6 +84,7 @@ struct RustcutApp {
     export_crf: u8,
     export_audio_codec: String,
     export_audio_bitrate: String,
+    export_scale: f64,
     export_range_enabled: bool,
     export_range_start: f64,
     export_range_end: f64,
@@ -164,6 +165,7 @@ impl Default for RustcutApp {
             export_crf: 20,
             export_audio_codec: "aac".into(),
             export_audio_bitrate: "160k".into(),
+            export_scale: 1.0,
             export_range_enabled: false,
             export_range_start: 0.0,
             export_range_end: 5.0,
@@ -675,7 +677,7 @@ impl RustcutApp {
                 audio_bitrate: self.export_audio_bitrate.clone(),
                 export_start: self.export_range_enabled.then_some(self.export_range_start),
                 export_end: self.export_range_enabled.then_some(self.export_range_end),
-                preview_scale: 1.0,
+                preview_scale: self.export_scale,
                 normalize_audio: self.export_normalize_audio,
                 tone_map_hdr: self.export_tone_map_hdr,
             };
@@ -3630,6 +3632,16 @@ impl eframe::App for RustcutApp {
                             self.export_color_space = "bt709".into();
                         }
                     });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("scale");
+                    for scale in [0.25, 0.5, 0.75, 1.0] {
+                        ui.selectable_value(
+                            &mut self.export_scale,
+                            scale,
+                            format!("{:.0}%", scale * 100.0),
+                        );
+                    }
+                });
                 ui.checkbox(&mut self.export_range_enabled, "range");
                 if self.export_range_enabled {
                     ui.add(egui::DragValue::new(&mut self.export_range_start).speed(0.1));
