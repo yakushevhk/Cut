@@ -6863,6 +6863,12 @@ impl eframe::App for RustcutApp {
                                 if ui.small_button("sync multicam").clicked() {
                                     self.synchronize_multicam_selected();
                                 }
+                                ui.label("angle");
+                                for angle in 1..=4usize {
+                                    if ui.small_button(angle.to_string()).clicked() {
+                                        self.multicam_cut(angle);
+                                    }
+                                }
                                 if ui.small_button("ungroup").clicked() {
                                     self.ungroup_selected_clips();
                                 }
