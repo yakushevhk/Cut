@@ -2655,6 +2655,8 @@ fn export_supports_full_visual_effect_catalog() {
         EffectKind::Emboss,
         EffectKind::Scanlines,
         EffectKind::Levels,
+        EffectKind::LiftGammaGain,
+        EffectKind::Stroke,
         EffectKind::Vibrance,
         EffectKind::Deinterlace,
         EffectKind::Deflicker,

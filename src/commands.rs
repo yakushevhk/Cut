@@ -16,6 +16,11 @@ pub enum ClipAnimationPreset {
     SlideInRight,
     SlideOutLeft,
     SlideOutRight,
+    RotateIn,
+    RotateOut,
+    Spin,
+    BounceIn,
+    Shake,
 }
 
 impl ClipAnimationPreset {
@@ -1425,6 +1430,40 @@ fn apply_clip_animation(clip: &mut Clip, preset: ClipAnimationPreset) {
         ClipAnimationPreset::SlideOutRight => {
             upsert_animation_keyframe(clip, "transform.x", end - span, clip.transform.x, crate::model::Easing::Linear);
             upsert_animation_keyframe(clip, "transform.x", end, clip.transform.x + 400.0, ease_out);
+        }
+        ClipAnimationPreset::RotateIn => {
+            upsert_animation_keyframe(clip, "transform.rotation_degrees", 0.0, clip.transform.rotation_degrees - 180.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "transform.rotation_degrees", span, clip.transform.rotation_degrees, ease_in);
+            upsert_animation_keyframe(clip, "opacity", 0.0, 0.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "opacity", span * 0.6, 1.0, ease_in);
+        }
+        ClipAnimationPreset::RotateOut => {
+            upsert_animation_keyframe(clip, "transform.rotation_degrees", end - span, clip.transform.rotation_degrees, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "transform.rotation_degrees", end, clip.transform.rotation_degrees + 180.0, ease_out);
+            upsert_animation_keyframe(clip, "opacity", end - span * 0.6, 1.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "opacity", end, 0.0, ease_out);
+        }
+        ClipAnimationPreset::Spin => {
+            for turn in 0..=4 {
+                let time = end * f64::from(turn) / 4.0;
+                upsert_animation_keyframe(clip, "transform.rotation_degrees", time, clip.transform.rotation_degrees + time / end * 360.0, crate::model::Easing::Linear);
+            }
+        }
+        ClipAnimationPreset::BounceIn => {
+            for property in ["transform.scale_x", "transform.scale_y"] {
+                upsert_animation_keyframe(clip, property, 0.0, 0.0, crate::model::Easing::Linear);
+                upsert_animation_keyframe(clip, property, span * 0.6, 1.1, crate::model::Easing::Linear);
+                upsert_animation_keyframe(clip, property, span * 0.8, 0.95, crate::model::Easing::Linear);
+                upsert_animation_keyframe(clip, property, span, 1.0, ease_in);
+            }
+        }
+        ClipAnimationPreset::Shake => {
+            let shakes = 8;
+            for index in 0..=shakes {
+                let time = end * f64::from(index) / f64::from(shakes);
+                let direction = if index % 2 == 0 { 1.0 } else { -1.0 };
+                upsert_animation_keyframe(clip, "transform.x", time, clip.transform.x + direction * 12.0, crate::model::Easing::Linear);
+            }
         }
     }
 }

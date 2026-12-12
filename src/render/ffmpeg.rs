@@ -1951,9 +1951,10 @@ fn primary_transform_animation_needed(clip: &Clip) -> bool {
                 | "transform.scale"
                 | "transform.rotation"
                 | "transform.rotation_degrees"
+                | "opacity"
         ) && track.points.len() > 1
     });
-    nondefault || animated
+    nondefault || animated || (clip.opacity - 1.0).abs() > 0.000_001
 }
 
 fn primary_transform_graph(
@@ -1992,6 +1993,10 @@ fn primary_transform_graph(
         keyframed_time_expression(clip, "transform.y", clip.transform.y, time_origin),
         format_number(clip.transform.anchor_y)
     );
+    let opacity_expression = format!(
+        "min(max({},0),1)",
+        keyframed_time_expression_with_var(clip, "opacity", clip.opacity, time_origin, "T")
+    );
     let flips = format!(
         "{}{}",
         if clip.transform.flip_horizontal { ",hflip" } else { "" },
@@ -2000,7 +2005,11 @@ fn primary_transform_graph(
     let exact_duration = ((clip.duration + pre_extension) * project.frame_rate).round().max(1.0)
         / project.frame_rate;
     format!(
-        "[{input}]format=rgba,scale=w='max(2,trunc(iw*({sx})/2)*2)':h='max(2,trunc(ih*({sy})/2)*2)':eval=frame,rotate='{rot}*PI/180':c={bg}{flips}[ptfg];color=c={bg}:size={w}x{h}:rate={fps},format=rgba,trim=end={dur},setpts=PTS-STARTPTS[ptbg];[ptbg][ptfg]overlay=x='(W-w)/2+({xexpr})':y='(H-h)/2+({yexpr})'[{output}]",
+        // Order matters: rotate and geq run on the constant-size input
+        // before the animated scale. ffmpeg freezes per-frame scale
+        // re-evaluation when rotate sits downstream of changing frame
+        // sizes, and geq outright segfaults there.
+        "[{input}]format=rgba,rotate='{rot}*PI/180':c=none,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({opa})'{flips},scale=w='max(2,trunc(iw*({sx})/2)*2)':h='max(2,trunc(ih*({sy})/2)*2)':eval=frame[ptfg];color=c={bg}:size={w}x{h}:rate={fps},format=rgba,trim=end={dur},setpts=PTS-STARTPTS[ptbg];[ptbg][ptfg]overlay=x='(W-w)/2+({xexpr})':y='(H-h)/2+({yexpr})'[{output}]",
         input = input_label,
         sx = scale_x,
         sy = scale_y,
@@ -2011,6 +2020,7 @@ fn primary_transform_graph(
         h = project.canvas.height,
         fps = format_number(project.frame_rate),
         dur = format_time(exact_duration),
+        opa = opacity_expression,
         xexpr = x_expression,
         yexpr = y_expression,
         output = output_label,
@@ -5321,6 +5331,46 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                     ));
                 }
             }
+            EffectKind::LiftGammaGain => {
+                // Per-channel lift/gamma/gain color wheels. Lift shifts the
+                // black point, gain scales the white point, gamma bends the
+                // midpoint; negative channel offsets tilt the curve toward
+                // the complementary color like a color wheel would.
+                let mut channels = Vec::new();
+                let mut changed = false;
+                for (channel, suffix) in [("r", "red"), ("g", "green"), ("b", "blue")] {
+                    let lift = number_param(&effect.params, &format!("lift_{suffix}"), 0.0).clamp(-0.5, 0.5);
+                    let gamma = number_param(&effect.params, &format!("gamma_{suffix}"), 1.0).clamp(0.2, 5.0);
+                    let gain = number_param(&effect.params, &format!("gain_{suffix}"), 1.0).clamp(0.0, 3.0);
+                    let black = lift.max(0.0);
+                    let white = gain.clamp(0.05, 1.0);
+                    let midpoint = (black + (white - black) * 0.5_f64.powf(gamma)).clamp(0.0, 1.0);
+                    if lift.abs() > 0.001 || (gamma - 1.0).abs() > 0.001 || (gain - 1.0).abs() > 0.001 {
+                        changed = true;
+                    }
+                    channels.push(format!(
+                        "{channel}='0/{} 0.5/{} 1/{}'",
+                        format_number(black),
+                        format_number(midpoint),
+                        format_number(white)
+                    ));
+                }
+                if changed {
+                    filters.push(format!("curves={}", channels.join(":")));
+                }
+            }
+            EffectKind::Stroke => {
+                // Border stroke around the frame content: four filled edge
+                // boxes. Width in pixels, color as hex.
+                let width = number_param(&effect.params, "width", 4.0).clamp(1.0, 128.0).round();
+                let color = effect.params.get("color").and_then(|value| value.as_str()).unwrap_or("white").to_string();
+                let color = sanitize_color(&color, "white");
+                filters.push(format!(
+                    "drawbox=x=0:y=0:w=iw:h={w}:c={c}:t=fill,drawbox=x=0:y=ih-{w}:w=iw:h={w}:c={c}:t=fill,drawbox=x=0:y=0:w={w}:h=ih:c={c}:t=fill,drawbox=x=iw-{w}:y=0:w={w}:h=ih:c={c}:t=fill",
+                    w = format_number(width),
+                    c = color
+                ));
+            }
             EffectKind::Vibrance => {
                 let intensity = number_param(&effect.params, "intensity", 0.3).clamp(-2.0, 2.0);
                 filters.push(format!("vibrance=intensity={}", format_number(intensity)));
@@ -5568,79 +5618,6 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
     filters
 }
 
-fn primary_transform_filters(project: &Project, clip: &Clip) -> Vec<String> {
-    let animated = [
-        "transform.x",
-        "transform.y",
-        "transform.scale_x",
-        "transform.scale_y",
-        "transform.rotation_degrees",
-        "opacity",
-    ]
-    .iter()
-    .any(|property| {
-        clip.keyframes
-            .iter()
-            .any(|track| track.property == *property && !track.points.is_empty())
-    });
-    let static_transformed = clip.transform.x != 0.0
-        || clip.transform.y != 0.0
-        || (clip.transform.scale_x - 1.0).abs() > 0.000_001
-        || (clip.transform.scale_y - 1.0).abs() > 0.000_001
-        || clip.transform.rotation_degrees.abs() > 0.000_001
-        || (clip.opacity - 1.0).abs() > 0.000_001;
-    if !animated && !static_transformed {
-        return Vec::new();
-    }
-    let scale_x_expression = format!(
-        "max({},0.001)",
-        keyframed_time_expression(clip, "transform.scale_x", clip.transform.scale_x, 0.0)
-    );
-    let scale_y_expression = format!(
-        "max({},0.001)",
-        keyframed_time_expression(clip, "transform.scale_y", clip.transform.scale_y, 0.0)
-    );
-    let rotation_expression = format!(
-        "({})*3.141592653589793/180",
-        keyframed_time_expression(
-            clip,
-            "transform.rotation_degrees",
-            clip.transform.rotation_degrees,
-            0.0,
-        )
-    );
-    let x_expression = keyframed_time_expression(clip, "transform.x", clip.transform.x, 0.0);
-    let y_expression = keyframed_time_expression(clip, "transform.y", clip.transform.y, 0.0);
-    let opacity_expression = format!(
-        "min(max({},0),1)",
-        keyframed_time_expression_with_var(clip, "opacity", clip.opacity, 0.0, "T")
-    );
-    let rotation_anchor_pad = rotation_anchor_prefilter(clip)
-        .map(|filter| format!("{filter},"))
-        .unwrap_or_default();
-    let anchor_center_crop = if rotation_anchor_pad.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "crop=w='min(iw,{})':h='min(ih,{})':x='(iw-ow)/2':y='(ih-oh)/2',",
-            project.canvas.width, project.canvas.height
-        )
-    };
-    vec![format!(
-        "format=rgba,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,{}rotate='{}':c=none,{}pad=w={}:h={}:x='(ow-iw)/2+{}':y='(oh-ih)/2+{}':color=black@0:eval=frame,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'",
-        scale_x_expression,
-        scale_y_expression,
-        rotation_anchor_pad,
-        rotation_expression,
-        anchor_center_crop,
-        project.canvas.width,
-        project.canvas.height,
-        x_expression,
-        y_expression,
-        opacity_expression
-    )]
-}
-
 fn video_filter_chain(
     project: &Project,
     clip: &Clip,
@@ -5728,7 +5705,6 @@ fn video_filter_chain(
     }
     filters.push(format!("trim=end={}", format_number(exact_duration)));
     filters.push("setpts=PTS-STARTPTS".into());
-    filters.extend(primary_transform_filters(project, clip));
     let has_effects = clip.effects.iter().any(|effect| effect.enabled);
     filters.extend(effect_filters(clip, 0.0, project.frame_rate));
     if has_effects {

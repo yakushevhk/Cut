@@ -573,6 +573,8 @@ pub enum EffectKind {
     VocalRemoval,
     VocalIsolation,
     Deinterlace,
+    LiftGammaGain,
+    Stroke,
     Deflicker,
     Custom(String),
 }
