@@ -744,7 +744,7 @@ fn export_scale_produces_smaller_output_dimensions() {
     });
     project.validate().unwrap();
     let output = std::env::temp_dir()
-        .join(unique)
+        .join(&unique)
         .with_extension("scaled.mp4");
     let config = rustcut::render::ExportConfig {
         preview_scale: 0.5,
@@ -768,7 +768,7 @@ fn export_scale_produces_smaller_output_dimensions() {
     assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "160x90");
 
     let upscaled = std::env::temp_dir()
-        .join(unique)
+        .join(&unique)
         .with_extension("upscaled.mp4");
     let config = rustcut::render::ExportConfig {
         preview_scale: 2.0,
