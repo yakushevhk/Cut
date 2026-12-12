@@ -631,7 +631,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 7;
+const CACHE_SCHEMA_VERSION: u32 = 8;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -957,7 +957,13 @@ fn export_inner(
     } else {
         config
     };
-    render_primary_timeline(&segments, work, &base_output, primary_config)?;
+    render_primary_timeline(
+        &segments,
+        work,
+        &base_output,
+        primary_config,
+        project.frame_rate,
+    )?;
     if needs_composite_pass {
         if let Some(progress) = &progress {
             progress.set_stage("compositing overlays and audio");
@@ -1570,6 +1576,7 @@ fn render_primary_timeline(
     work: &Path,
     output: &Path,
     config: &ExportConfig,
+    frame_rate: f64,
 ) -> Result<(), ExportError> {
     let has_transitions = segments
         .iter()
@@ -1577,7 +1584,7 @@ fn render_primary_timeline(
     if !has_transitions {
         return render_primary_concat(segments, work, output, config);
     }
-    render_primary_filter(segments, output, config)
+    render_primary_filter(segments, output, config, frame_rate)
 }
 
 fn render_primary_concat(
@@ -1624,6 +1631,7 @@ fn render_primary_filter(
     segments: &[TimelineSegment],
     output: &Path,
     config: &ExportConfig,
+    frame_rate: f64,
 ) -> Result<(), ExportError> {
     let mut args = vec!["-hide_banner".into(), "-y".into()];
     for segment in segments {
@@ -1632,7 +1640,9 @@ fn render_primary_filter(
 
     let mut filters = Vec::new();
     for index in 0..segments.len() {
-        filters.push(format!("[{index}:v]setpts=PTS-STARTPTS[sv{index}]"));
+        filters.push(format!(
+            "[{index}:v]settb=1/1000000,setpts=PTS-STARTPTS[sv{index}]"
+        ));
         filters.push(format!("[{index}:a]asetpts=PTS-STARTPTS[sa{index}]"));
     }
     let mut video_label = "sv0".to_string();
@@ -1645,8 +1655,14 @@ fn render_primary_filter(
         let output_video = format!("xv{index}");
         let output_audio = format!("xa{index}");
         if let Some(transition) = segments[index - 1].transition_out.as_ref() {
-            let duration = transition.duration.min(current_timeline_duration).max(0.01);
-            let offset = transition.offset_within_outgoing(current_timeline_duration);
+            let duration = quantize_frames(
+                transition.duration.min(current_timeline_duration).max(0.01),
+                frame_rate,
+            );
+            let offset = quantize_frames(
+                transition.offset_within_outgoing(current_timeline_duration),
+                frame_rate,
+            );
             filters.push(format!(
                 "[{video_label}][sv{index}]xfade=transition={}:duration={}:offset={}[{output_video}]",
                 xfade_transition_name(transition),
@@ -3615,7 +3631,13 @@ fn render_clip(
     audio_filter.push_str("apad");
     audio_filter.push_str(&format!(
         ",atrim=end={}",
-        format_time(clip.duration + pre_extension + post_extension)
+        format_time(
+            ((clip.duration + pre_extension + post_extension) * project.frame_rate)
+                .round()
+                .max(1.0)
+                / project.frame_rate
+                + 0.5 / 48000.0
+        )
     ));
     let use_blur_fill = clip.fit_mode == crate::model::FitMode::BlurFill;
     if use_blur_fill {
@@ -3665,7 +3687,12 @@ fn render_clip(
         "-ac".into(),
         "2".into(),
         "-t".into(),
-        format_time(clip.duration + pre_extension + post_extension),
+        format_time(
+            ((clip.duration + pre_extension + post_extension) * project.frame_rate)
+                .round()
+                .max(1.0)
+                / project.frame_rate,
+        ),
         "-shortest".into(),
         "-f".into(),
         "matroska".into(),
@@ -5328,8 +5355,14 @@ fn video_filter_chain(
     // Normalize every segment to an exact frame count. Source frame rates
     // rarely match the project rate, so the fps filter alone leaves each
     // segment slightly long or short; those errors accumulate across concat.
-    let exact_duration = clip.duration + pre_extension + post_extension;
-    let pad_frames = (exact_duration * project.frame_rate).ceil() as u32 + 1;
+    // Quantize to the project frame grid: chained xfade composition only
+    // stays consistent when every segment length and every transition offset
+    // is an integer number of frames.
+    let exact_frames = ((clip.duration + pre_extension + post_extension) * project.frame_rate)
+        .round()
+        .max(1.0);
+    let exact_duration = exact_frames / project.frame_rate;
+    let pad_frames = exact_frames as u32 + 1;
     if pad_frames > 0 {
         filters.push(format!("tpad=stop_mode=clone:stop={pad_frames}"));
     }
@@ -5559,6 +5592,10 @@ fn format_number(value: f64) -> String {
         s.pop();
     }
     if s == "-0" { "0".into() } else { s }
+}
+
+fn quantize_frames(duration: f64, frame_rate: f64) -> f64 {
+    (duration * frame_rate).round().max(1.0) / frame_rate
 }
 
 fn format_time(value: f64) -> String {
