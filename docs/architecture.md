@@ -11,7 +11,7 @@ The implementation is a broad working native editor rather than only a plan:
 3. Native egui application: media bin, filtering, metadata, thumbnails, proxies, waveform lanes, optional whisper.cpp auto captions and Piper/espeak text-to-speech, drag-and-drop import, interactive horizontal/vertical timeline editing, zoom/pan/ruler/markers, track controls, inspector, keyframe/effect/mask/transition editors, mixer, shortcut help, safe guides, histogram scopes, adaptive-quality composited preview, background cancellable export with progress, motion tracking, multicam cutting, loop playback, and JKL shuttle.
 4. Preview/audio: persistent composited FFmpeg raw-video streaming for primary sequences, gaps, transitions, overlays, text, effects, masks, blend modes and keyframes; cached project audio playback through rodio, including reverse shuttle direction. Audio mixing supports pan, fades, automation, sidechain ducking, noise gate/deesser/voice cleanup/noise reduction/pitch/reverb/EQ/compressor/loudness effects and overlay-video audio.
 5. FFmpeg export: persistent segment-level cache/resume, cancellation/progress, ranged export, speed/reverse/speed ramps, centered handle-aware xfade transitions, gap filling, canvas/fps/pixel-format normalization, crop/fit/transforms, masks, adjustment layers, LUT/curves/color correction/chroma-key/spill/denoise/custom filters, overlays, timed/animated text, external audio mixing, master automation post-processing, x264/x265/ProRes/VP9 presets, BT.709/BT.2020 metadata, chapters, audio-only output, frame sequences, and snapshots.
-6. Automation/analysis: two-pass vidstab stabilization and a normalized-template motion tracker that can stabilize primary footage or drive overlay/text transform keyframes from primary-video motion.
+6. Automation/analysis: two-pass vidstab stabilization plus normalized-template center tracking and multi-point planar tracking that can stabilize primary footage, drive overlay/text transforms or masks, and animate corner-pin warps from primary-video motion.
 7. Render architecture foundations: CPU reference compositor plus an experimental wgpu layer compositor for the future incremental renderer, logical render-graph construction, dependency ordering, cache invalidation, and persistent render-segment caching.
 
 ## CapCut-derived target architecture
@@ -113,10 +113,10 @@ Realtime preview uses the same composited filtergraph architecture as export thr
 Known approximation areas:
 
 - vector mask point deformation is keyframeable by point index, with indexed tracks remapped when points are inserted or removed
-- template motion tracking is local, grayscale, adaptively updated and translation/scale/rotation-based, not a production planar/object tracker
+- motion tracking is local grayscale normalized-template/multi-point planar tracking, not occlusion-proof production face/object tracking
 - audio playback/export are filtergraph based and not yet sample-accurate incremental graph evaluation
 - speed ramps use short constant-speed chunks, although chunk boundaries are chosen from exact piecewise source-time integration
-- HDR output preserves/signals metadata but is not a complete color-managed tone-mapping pipeline
-- hardware encoders, production integration of the experimental GPU compositor, collaborative/cloud services, generative AI/cloud recognition, and exact proprietary CapCut effect parity remain future/open-ecosystem work
+- HDR input is tone-mapped into the BT.709 working space before BT.709 or BT.2020 output; this is consistent baseline color management, not a full scene-referred HDR pipeline
+- hardware encoders, zero-copy production GPU compositing, collaborative/cloud services, generative AI/cloud recognition, and exact proprietary CapCut effect parity remain future/open-ecosystem work
 
 Validation prevents structurally invalid projects, but codec/container/filter support depends on the host FFmpeg build. The CPU reference compositor remains the semantic oracle for blend/mask/compositing behavior as a future incremental renderer is introduced.
