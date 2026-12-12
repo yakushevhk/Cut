@@ -231,6 +231,45 @@ fn parse_fraction(value: &str) -> Option<f64> {
     (denominator != 0.0).then_some(numerator / denominator)
 }
 
+/// Detect scene-change cut points in a media file using ffmpeg's scene
+/// score. Returns source-time positions in seconds where the score exceeds
+/// `threshold` (CapCut-style 0.05..0.9, lower is more sensitive).
+pub fn detect_scene_changes(path: &str, threshold: f64) -> Result<Vec<f64>, String> {
+    let threshold = threshold.clamp(0.05, 0.9);
+    let output = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-i",
+            path,
+            "-vf",
+            &format!("select='gt(scene,{threshold})',metadata=print"),
+            "-an",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .map_err(|error| format!("scene detection failed to start: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut times = Vec::new();
+    for line in stderr.lines() {
+        if let Some(position) = line.find("pts_time:")
+            && let Some(value) = line[position + 9..]
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<f64>().ok())
+        {
+            times.push(value);
+        }
+    }
+    times.sort_by(f64::total_cmp);
+    times.dedup_by(|left, right| (*left - *right).abs() < 0.1);
+    Ok(times)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

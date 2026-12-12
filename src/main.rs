@@ -118,8 +118,63 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             let project = Project::load_json(&project_path)?;
             let mut engine = CommandEngine::new(project);
-            let command = parse_edit_operation(&plain, engine.project())?;
-            engine.execute(command)?;
+            if plain.first().map(String::as_str) == Some("split-scenes") {
+                // Macro operation: detect scene cuts in the clip's media and
+                // split at each one, right to left so earlier positions stay
+                // valid. Undo history records one entry per cut.
+                let clip_id = plain
+                    .get(1)
+                    .ok_or("usage: rustcut edit PROJECT.json split-scenes CLIP_ID [THRESHOLD]")?
+                    .clone();
+                let threshold = plain
+                    .get(2)
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .unwrap_or(0.28);
+                let clip = engine
+                    .project()
+                    .tracks
+                    .iter()
+                    .flat_map(|track| track.clips.iter())
+                    .find(|clip| clip.id == clip_id)
+                    .ok_or_else(|| format!("clip not found: {clip_id}"))?
+                    .clone();
+                let source_times = rustcut::media::detect_scene_changes(&clip.asset.path, threshold)
+                    .map_err(|error| format!("scene detection failed: {error}"))?;
+                let mut cuts: Vec<f64> = source_times
+                    .iter()
+                    .filter_map(|source_time| {
+                        let elapsed = if clip.reverse {
+                            clip.source_out() - source_time
+                        } else {
+                            source_time - clip.source_in
+                        };
+                        let timeline = clip.timeline_start + elapsed / clip.speed.max(0.000_001);
+                        (timeline > clip.timeline_start + 0.05 && timeline < clip.end() - 0.05)
+                            .then_some(timeline)
+                    })
+                    .collect();
+                cuts.sort_by(f64::total_cmp);
+                cuts.dedup();
+                if cuts.is_empty() {
+                    println!("no scene cuts detected in {clip_id}");
+                }
+                let mut working_id = clip_id.clone();
+                for (index, cut) in cuts.iter().enumerate() {
+                    engine.execute(EditCommand::SplitClip {
+                        left_id: format!("{clip_id}-scene{index}"),
+                        right_id: format!("{clip_id}-rest{index}"),
+                        clip_id: working_id.clone(),
+                        at: *cut,
+                    })?;
+                    working_id = format!("{clip_id}-rest{index}");
+                }
+                if !cuts.is_empty() {
+                    println!("split {clip_id} at {} scene cuts", cuts.len());
+                }
+            } else {
+                let command = parse_edit_operation(&plain, engine.project())?;
+                engine.execute(command)?;
+            }
             let destination = explicit_output.unwrap_or(project_path);
             engine.project().save_json(&destination)?;
             println!("edited project: {destination}");
@@ -196,6 +251,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let frame = render_project_gpu_preview(&project, time, 1.0)?;
             write_rgba_png(&frame.rgba, frame.width, frame.height, Path::new(&output))?;
             println!("gpu snapshot exported: {output}");
+        }
+        Some("scenes") => {
+            let media = args
+                .next()
+                .ok_or("usage: rustcut scenes MEDIA [THRESHOLD]")?;
+            let threshold = args
+                .next()
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(0.28);
+            let times = rustcut::media::detect_scene_changes(&media, threshold)
+                .map_err(|error| format!("scene detection failed: {error}"))?;
+            println!("{} scene cuts:", times.len());
+            for time in &times {
+                println!("  {time:.3}");
+            }
         }
         Some("cover-set") => {
             let project_path = args
