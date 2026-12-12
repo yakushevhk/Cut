@@ -3544,3 +3544,44 @@ fn export_renders_nested_compound_clips() {
         "compound export duration {duration}, expected 1.0"
     );
 }
+
+#[test]
+fn export_renders_text_and_generated_clips_on_video_tracks() {
+    let unique = format!("rustcut-contenttype-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    let mut text_clip = clip("ovtext", 0.0, 1.0);
+    text_clip.asset.media_type = AssetType::Text;
+    text_clip.asset.path = String::new();
+    text_clip.text_content = Some("Overlay".into());
+    let mut generated_clip = clip("ovgen", 0.0, 1.0);
+    generated_clip.asset.media_type = AssetType::Generated;
+    generated_clip.asset.path = String::new();
+    generated_clip.timeline_start = 0.0;
+    generated_clip.effects.push(rustcut::model::Effect {
+        id: "fx".into(),
+        kind: rustcut::model::EffectKind::Brightness,
+        enabled: true,
+        params: serde_json::json!({ "amount": 0.2 }),
+    });
+    let mut text_track = project.tracks[0].clone();
+    text_track.id = "text-track".into();
+    text_track.clips = vec![text_clip];
+    let mut generated_track = project.tracks[0].clone();
+    generated_track.id = "generated-track".into();
+    generated_track.clips = vec![generated_clip];
+    project.tracks.push(text_track);
+    project.tracks.push(generated_track);
+    let output = std::env::temp_dir().join(&unique).with_extension("mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .expect("export with content-typed overlay clips should succeed");
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 1.0).abs() < 0.3,
+        "export duration {duration}, expected 1.0"
+    );
+}

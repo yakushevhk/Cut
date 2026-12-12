@@ -2663,41 +2663,30 @@ fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
         if track.muted || Some(track.id.as_str()) == primary_id {
             continue;
         }
-        match track.kind {
-            crate::model::TrackKind::Video | crate::model::TrackKind::Sticker => {
-                layers.extend(
-                    track
-                        .ordered_clips()
-                        .into_iter()
-                        .filter(|clip| clip.enabled)
-                        .map(|clip| VisualLayer {
-                            clip,
-                            kind: VisualLayerKind::Media,
-                        }),
-                );
-            }
-            crate::model::TrackKind::Text => {
-                layers.extend(track.ordered_clips().into_iter().filter_map(|clip| {
-                    (clip.enabled && clip.asset.media_type == crate::model::AssetType::Text)
-                        .then_some(VisualLayer {
-                            clip,
-                            kind: VisualLayerKind::Text,
-                        })
-                }));
-            }
-            crate::model::TrackKind::Adjustment => {
-                layers.extend(
-                    track
-                        .ordered_clips()
-                        .into_iter()
-                        .filter(|clip| clip.enabled)
-                        .map(|clip| VisualLayer {
-                            clip,
-                            kind: VisualLayerKind::Adjustment,
-                        }),
-                );
-            }
-            _ => {}
+        if matches!(
+            track.kind,
+            crate::model::TrackKind::Video
+                | crate::model::TrackKind::Sticker
+                | crate::model::TrackKind::Text
+                | crate::model::TrackKind::Adjustment
+        ) {
+            layers.extend(
+                track
+                    .ordered_clips()
+                    .into_iter()
+                    .filter(|clip| clip.enabled)
+                    .map(|clip| {
+                        // Rendering is content-driven: a text or generated clip
+                        // keeps its semantics even when the user drags it onto
+                        // a differently-typed track.
+                        let kind = match clip.asset.media_type {
+                            crate::model::AssetType::Text => VisualLayerKind::Text,
+                            crate::model::AssetType::Generated => VisualLayerKind::Adjustment,
+                            _ => VisualLayerKind::Media,
+                        };
+                        VisualLayer { clip, kind }
+                    }),
+            );
         }
     }
     layers
