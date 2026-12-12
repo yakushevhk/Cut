@@ -965,9 +965,24 @@ fn parse_edit_operation(
         "close-gap" => {
             let clip_id = clip_id()?;
             let (track_id, start, _) = existing_clip(&clip_id)?;
+            // CLI semantics: close the gap immediately before the clip. The
+            // command expects `at` inside the gap, while the clip's own
+            // start is already inside the clip — aim at the gap midpoint.
+            let track = project
+                .track(&track_id)
+                .ok_or_else(|| format!("track not found: {track_id}"))?;
+            let previous_end = track
+                .clips
+                .iter()
+                .filter(|clip| clip.end() <= start + 0.000_001)
+                .map(rustcut::model::Clip::end)
+                .fold(0.0_f64, f64::max);
+            if start - previous_end <= 0.000_001 {
+                return Err(format!("no gap before clip {clip_id}").into());
+            }
             EditCommand::CloseGap {
                 track_id: track_id.into(),
-                at: start,
+                at: (previous_end + start) / 2.0,
             }
         }
         "add-clip" => {
