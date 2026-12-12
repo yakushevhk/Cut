@@ -3231,3 +3231,79 @@ fn export_optical_flow_interpolates_slow_motion() {
         "slow motion duplicated frames: {distinct} distinct of {count}"
     );
 }
+
+#[test]
+fn export_optical_flow_preserves_transition_timeline() {
+    let unique = format!("rustcut-optrans-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x64:rate=10:duration=4",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(&media)
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let mut project = matrix_project_with_media(&media);
+    let mut transition_counter = 0u32;
+    let mut transition = || {
+        transition_counter += 1;
+        rustcut::model::Transition {
+            id: format!("tr{transition_counter}"),
+            kind: rustcut::model::TransitionKind::Dissolve,
+            duration: 0.2,
+            alignment: rustcut::model::TransitionAlignment::Center,
+        }
+    };
+    let mut second = clip("second", 1.0, 1.0);
+    second.asset.path = media.to_string_lossy().into_owned();
+    second.speed = 0.5;
+    second.optical_flow = true;
+    second.source_in = 1.0;
+    second.transition_out = Some(transition());
+    let mut third = clip("third", 2.0, 1.0);
+    third.asset.path = media.to_string_lossy().into_owned();
+    third.source_in = 2.0;
+    project.tracks[0].clips[0].transition_out = Some(transition());
+    project.tracks[0].clips[0].duration = 1.0;
+    project.tracks[0].clips.push(second);
+    project.tracks[0].clips.push(third);
+    let mut overlay = clip("overlay", 0.5, 1.5);
+    overlay.asset.path = media.to_string_lossy().into_owned();
+    overlay.transform.scale_x = 0.4;
+    overlay.transform.scale_y = 0.4;
+    project.tracks.push(Track {
+        id: "overlay-track".into(),
+        name: "overlay".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![overlay],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 3.0).abs() < 0.45,
+        "transition timeline duration {duration}, expected 3.0"
+    );
+}
