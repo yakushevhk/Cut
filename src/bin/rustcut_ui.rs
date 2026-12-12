@@ -1807,6 +1807,11 @@ impl RustcutApp {
         let base_scale = target_clip.transform.scale_x;
         let base_rotation = target_clip.transform.rotation_degrees;
         let invert = target_is_primary;
+        let track_mask = self.motion_track_mask;
+        if track_mask && target_clip.mask.is_none() {
+            self.status = "selected clip has no mask to face-track".into();
+            return;
+        }
         std::thread::spawn(move || {
             let result = track_face_motion(
                 &source_clip,
@@ -1819,7 +1824,7 @@ impl RustcutApp {
                 base_rotation,
                 invert,
             )
-            .map(|(tracks, confidence)| (clip_id, tracks, false, false, confidence));
+            .map(|(tracks, confidence)| (clip_id, tracks, track_mask, false, confidence));
             let _ = sender.send(result);
         });
         self.motion_track_tasks.insert(selected, receiver);
