@@ -45,6 +45,7 @@ fn project() -> Project {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -211,6 +212,7 @@ fn can_add_track_transactionally() {
                 name: "Text".into(),
                 kind: TrackKind::Text,
                 muted: false,
+                visible: true,
                 solo: false,
                 locked: false,
                 volume: 1.0,
@@ -237,6 +239,7 @@ fn move_track_reorders_z_stack_transactionally() {
                 name: "Overlay".into(),
                 kind: TrackKind::Video,
                 muted: false,
+                visible: true,
                 solo: false,
                 locked: false,
                 volume: 1.0,
@@ -324,6 +327,7 @@ fn persistent_preview_stream_decodes_real_frames() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -387,6 +391,7 @@ fn persistent_preview_stream_supports_multiple_clips_and_gaps() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -446,6 +451,7 @@ fn persistent_preview_stream_supports_text_overlays() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -463,6 +469,7 @@ fn persistent_preview_stream_supports_text_overlays() {
         name: "text".into(),
         kind: TrackKind::Text,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -525,6 +532,7 @@ fn persistent_preview_stream_supports_video_overlay_layers() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -543,6 +551,7 @@ fn persistent_preview_stream_supports_video_overlay_layers() {
         name: "overlay".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -616,6 +625,7 @@ fn persistent_preview_stream_supports_xfade_transitions() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -690,6 +700,7 @@ fn chained_transitions_preserve_timeline_duration() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -761,6 +772,7 @@ fn export_scale_produces_smaller_output_dimensions() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -879,6 +891,7 @@ fn blur_fill_export_uses_media_as_padding() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -954,6 +967,7 @@ fn hdr_export_converts_color_metadata() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -1030,6 +1044,7 @@ fn brightness_amount_effect_changes_exported_video() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -1102,6 +1117,7 @@ fn gpu_export_writes_encoded_video() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -1180,6 +1196,7 @@ fn hdr_input_tone_maps_to_bt709_output() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -1269,6 +1286,7 @@ fn vertical_aspect_export_crops_output() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -1361,6 +1379,7 @@ fn animated_polygon_mask_points_export() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -1757,6 +1776,7 @@ fn persistent_stream_outputs_composited_overlay_frames() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -1773,6 +1793,7 @@ fn persistent_stream_outputs_composited_overlay_frames() {
         name: "overlay".into(),
         kind: TrackKind::Sticker,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -1887,6 +1908,7 @@ fn prores_export_uses_final_codec_after_composite_pass() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -1903,6 +1925,7 @@ fn prores_export_uses_final_codec_after_composite_pass() {
         name: "overlay".into(),
         kind: TrackKind::Sticker,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2025,6 +2048,7 @@ fn gif_export_writes_palette_animation() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2093,6 +2117,7 @@ fn av1_export_uses_av1_codec() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2170,6 +2195,7 @@ fn two_pass_loudness_normalizes_master_export() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2243,6 +2269,7 @@ fn export_embeds_caption_track_subtitles() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2260,6 +2287,7 @@ fn export_embeds_caption_track_subtitles() {
         name: "Captions".into(),
         kind: TrackKind::Text,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2344,6 +2372,7 @@ fn export_animates_audio_pan() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2442,6 +2471,7 @@ fn export_burns_configured_watermark() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2564,6 +2594,7 @@ fn export_supports_full_visual_effect_catalog() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2643,6 +2674,7 @@ fn audio_mix_supports_full_audio_effect_catalog() {
         name: "audio".into(),
         kind: TrackKind::Audio,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2743,6 +2775,7 @@ fn export_chains_full_transition_catalog() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2861,6 +2894,7 @@ fn export_supports_simultaneous_keyframed_effects() {
         name: "video".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2898,6 +2932,7 @@ fn matrix_project_with_media(media: &std::path::Path) -> Project {
         name: "base".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -2963,6 +2998,7 @@ fn export_supports_full_blend_mode_catalog() {
             name: "overlay".into(),
             kind: TrackKind::Video,
             muted: false,
+            visible: true,
             solo: false,
             locked: false,
             volume: 1.0,
@@ -3016,6 +3052,7 @@ fn export_supports_full_mask_catalog() {
             name: "overlay".into(),
             kind: TrackKind::Video,
             muted: false,
+            visible: true,
             solo: false,
             locked: false,
             volume: 1.0,
@@ -3045,6 +3082,7 @@ fn export_supports_full_mask_catalog() {
         name: "overlay".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -3164,6 +3202,7 @@ fn export_survives_randomized_project_shapes() {
                 name: "fuzz".into(),
                 kind: TrackKind::Video,
                 muted: false,
+                visible: true,
                 solo: false,
                 locked: false,
                 volume: 1.0,
@@ -3286,6 +3325,7 @@ fn export_optical_flow_preserves_transition_timeline() {
         name: "overlay".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -3698,6 +3738,7 @@ fn export_extends_frozen_base_and_overlay_past_primary_end() {
         name: "overlay".into(),
         kind: TrackKind::Video,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -3835,6 +3876,7 @@ fn export_audio_only_project_renders_black_canvas_with_audio() {
         kind: TrackKind::Audio,
         clips: track.clips,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,
@@ -3855,4 +3897,50 @@ fn export_audio_only_project_renders_black_canvas_with_audio() {
         (duration - 1.0).abs() < 0.08,
         "audio-only export must match the audio clip duration, got {duration}"
     );
+}
+
+#[test]
+fn export_applies_track_volume_and_mute() {
+    let unique = format!("rustcut-trackvol-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].volume = 0.0;
+    let output =
+        std::env::temp_dir().join(format!("rustcut-trackvol-out-{}.mp4", std::process::id()));
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let mean = mean_volume_db(&output);
+    assert!(
+        mean < -60.0,
+        "zero track volume must silence export audio, got {mean} dB"
+    );
+}
+
+fn mean_volume_db(path: &std::path::Path) -> f64 {
+    let result = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "info",
+            "-i",
+            path.to_str().unwrap(),
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    stderr
+        .split("mean_volume: ")
+        .nth(1)
+        .and_then(|tail| tail.split_whitespace().next())
+        .and_then(|value| value.parse::<f64>().ok())
+        .unwrap_or(0.0)
 }

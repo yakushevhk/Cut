@@ -80,6 +80,10 @@ pub struct Track {
     pub kind: TrackKind,
     #[serde(default)]
     pub muted: bool,
+    /// Visual visibility is independent from audio muting: hiding a video
+    /// track removes it from the composite while muting only silences it.
+    #[serde(default = "default_track_visible")]
+    pub visible: bool,
     #[serde(default)]
     pub solo: bool,
     #[serde(default)]
@@ -347,6 +351,10 @@ pub struct Crop {
     pub right: f64,
     pub top: f64,
     pub bottom: f64,
+}
+
+fn default_track_visible() -> bool {
+    true
 }
 
 fn default_clip_opacity() -> f64 {
@@ -714,9 +722,9 @@ impl Project {
     }
 
     pub fn primary_video_track(&self) -> Option<&Track> {
-        self.tracks
-            .iter()
-            .find(|track| track.kind == TrackKind::Video && !track.muted && !track.clips.is_empty())
+        self.tracks.iter().find(|track| {
+            track.kind == TrackKind::Video && track.visible && !track.clips.is_empty()
+        })
     }
 
     pub fn validate(&self) -> Result<(), ValidationError> {

@@ -69,6 +69,7 @@ mod tests {
             name: "video".into(),
             kind: TrackKind::Video,
             muted: false,
+            visible: true,
             solo: false,
             locked: false,
             volume: 1.0,

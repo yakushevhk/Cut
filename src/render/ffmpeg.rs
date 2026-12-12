@@ -540,6 +540,29 @@ fn export_project_with_depth(
         config
     };
     let output = output.as_ref().to_path_buf();
+    // Track volume/mute/solo must be applied to the compound-prepared clips,
+    // not the pre-preparation copies: the preparation step re-fetches clips
+    // from the prepared project and would discard any earlier mutation.
+    let apply_track_audio =
+        |track: &crate::model::Track, clip: &mut Clip| {
+            let solo_active = project.tracks.iter().any(|track| track.solo);
+            let audible = !track.muted && (!solo_active || track.solo);
+            if let Some(automation) = track.volume_keyframes.iter().find(|keyframes| {
+                keyframes.property == "track.volume" && !keyframes.points.is_empty()
+            }) {
+                if !clip
+                    .keyframes
+                    .iter()
+                    .any(|existing| existing.property == "track.volume")
+                {
+                    clip.keyframes.push(automation.clone());
+                }
+                clip.volume *= if audible { 1.0 } else { 0.0 };
+            } else {
+                clip.volume *= if audible { track.volume } else { 0.0 };
+            }
+        };
+    let primary_track_id = project.primary_video_track().map(|track| track.id.clone());
     let mut clips: Vec<Clip> = project
         .primary_video_track()
         .map(|track| {
@@ -547,20 +570,7 @@ fn export_project_with_depth(
                 .ordered_clips()
                 .into_iter()
                 .filter(|clip| clip.enabled)
-                .map(|clip| {
-                    let mut clip = clip.clone();
-                    let solo_active = project.tracks.iter().any(|track| track.solo);
-                    let audible = !track.muted && (!solo_active || track.solo);
-                    if let Some(automation) = track.volume_keyframes.iter().find(|keyframes| {
-                        keyframes.property == "track.volume" && !keyframes.points.is_empty()
-                    }) {
-                        clip.keyframes.push(automation.clone());
-                        clip.volume *= if audible { 1.0 } else { 0.0 };
-                    } else {
-                        clip.volume *= if audible { track.volume } else { 0.0 };
-                    }
-                    clip
-                })
+                .cloned()
                 .collect()
         })
         .unwrap_or_default();
@@ -591,7 +601,7 @@ fn export_project_with_depth(
         depth,
         cancelled.clone(),
     )?;
-    let prepared_clips: Vec<Clip> = clips
+    let mut prepared_clips: Vec<Clip> = clips
         .iter()
         .filter_map(|clip| {
             prepared_project
@@ -599,6 +609,18 @@ fn export_project_with_depth(
                 .map(|(_, prepared)| prepared.clone())
         })
         .collect();
+    if let Some(track_id) = primary_track_id.as_deref() {
+        if let Some(track) = prepared_project
+            .tracks
+            .iter()
+            .find(|track| track.id == track_id)
+            .cloned()
+        {
+            for clip in &mut prepared_clips {
+                apply_track_audio(&track, clip);
+            }
+        }
+    }
     let result = export_inner(
         &prepared_project,
         &prepared_clips,
@@ -2736,7 +2758,7 @@ fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
     let primary_id = project.primary_video_track().map(|track| track.id.as_str());
     let mut layers = Vec::new();
     for track in &project.tracks {
-        if track.muted || Some(track.id.as_str()) == primary_id {
+        if !track.visible || Some(track.id.as_str()) == primary_id {
             continue;
         }
         if matches!(

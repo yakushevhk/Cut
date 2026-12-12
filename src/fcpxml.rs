@@ -181,6 +181,7 @@ fn empty_track(id: &str, name: &str, kind: TrackKind) -> Track {
         name: name.into(),
         kind,
         muted: false,
+        visible: true,
         solo: false,
         locked: false,
         volume: 1.0,

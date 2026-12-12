@@ -159,6 +159,7 @@ pub fn read_otio(json_text: &str) -> Result<Project, String> {
                 .to_string(),
             kind,
             muted: false,
+            visible: true,
             solo: false,
             locked: false,
             volume: track_value
@@ -297,6 +298,7 @@ mod tests {
             name: "video".into(),
             kind: ModelTrackKind::Video,
             muted: false,
+            visible: true,
             solo: false,
             locked: false,
             volume: 1.0,
@@ -358,6 +360,7 @@ mod tests {
             name: "video".into(),
             kind: ModelTrackKind::Video,
             muted: false,
+            visible: true,
             solo: false,
             locked: false,
             volume: 1.0,
