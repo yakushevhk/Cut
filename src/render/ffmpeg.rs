@@ -5212,7 +5212,13 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                     format_number(white_out), format_number(white_out), format_number(white_out)
                 ));
                 if (gamma - 1.0).abs() > 0.001 {
-                    filters.push(format!("gamma=gamma={}", format_number(gamma)));
+                    // ffmpeg 4.4 has no standalone gamma filter; approximate
+                    // the power curve through the master curves channel.
+                    let midpoint = 0.5_f64.powf(1.0 / gamma);
+                    filters.push(format!(
+                        "curves=m='0/0 0.5/{} 1/1'",
+                        format_number(midpoint)
+                    ));
                 }
             }
             EffectKind::Vibrance => {
