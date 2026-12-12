@@ -74,6 +74,7 @@ struct RustcutApp {
     preview_time: f64,
     preview_scale: f64,
     gpu_preview_enabled: bool,
+    adaptive_preview: bool,
     show_safe_guides: bool,
     preview_texture: Option<egui::TextureHandle>,
     preview_image: Option<ColorImage>,
@@ -166,6 +167,7 @@ impl Default for RustcutApp {
             preview_time: -1.0,
             preview_scale: 0.5,
             gpu_preview_enabled: true,
+            adaptive_preview: true,
             show_safe_guides: false,
             preview_texture: None,
             preview_image: None,
@@ -682,6 +684,14 @@ impl RustcutApp {
                 };
             }
             Err(error) => self.status = format!("frame render failed: {error}"),
+        }
+    }
+
+    fn effective_preview_scale(&self) -> f64 {
+        if self.adaptive_preview && self.playing {
+            self.preview_scale.min(0.5)
+        } else {
+            self.preview_scale
         }
     }
 
@@ -3136,7 +3146,7 @@ impl eframe::App for RustcutApp {
                     let composited = rustcut::gpu::composite_project_gpu_over_base(
                         project,
                         frame_time,
-                        self.preview_scale,
+                        self.effective_preview_scale(),
                         &bytes,
                         stream.width,
                         stream.height,
@@ -3145,7 +3155,7 @@ impl eframe::App for RustcutApp {
                         rustcut::gpu::render_project_gpu_preview(
                             project,
                             frame_time,
-                            self.preview_scale,
+                            self.effective_preview_scale(),
                         )
                     });
                     if let Ok(frame) = composited {
@@ -6623,6 +6633,7 @@ impl eframe::App for RustcutApp {
                         ui.selectable_value(&mut self.preview_scale, 1.0, "full");
                     });
                 ui.checkbox(&mut self.gpu_preview_enabled, "gpu");
+                ui.checkbox(&mut self.adaptive_preview, "adaptive");
                 ui.checkbox(&mut self.show_safe_guides, "safe guides");
                 ui.checkbox(&mut self.motion_pick_enabled, "pick track point");
             });
@@ -6633,7 +6644,7 @@ impl eframe::App for RustcutApp {
                     && self.preview_stream.is_none()
                 {
                     let stream_config = ExportConfig {
-                        preview_scale: self.preview_scale,
+                        preview_scale: self.effective_preview_scale(),
                         ..ExportConfig::default()
                     };
                     match start_primary_preview_stream(&project, self.playhead, &stream_config)
@@ -6656,7 +6667,7 @@ impl eframe::App for RustcutApp {
                 {
                     let project = project.clone();
                     let time = self.playhead;
-                    let preview_scale = self.preview_scale;
+                    let preview_scale = self.effective_preview_scale();
                     let gpu_preview = self.gpu_preview_enabled;
                     let (sender, receiver) = mpsc::channel();
                     std::thread::spawn(move || {
