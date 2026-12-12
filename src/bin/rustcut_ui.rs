@@ -1717,21 +1717,10 @@ impl RustcutApp {
                 .sum::<f64>())
         .max(0.0);
         if removed_duration > 0.000_001 {
-            for following in track
-                .clips
-                .iter()
-                .filter(|candidate| {
-                    candidate.id != selected && candidate.timeline_start >= clip.end() - 0.000_001
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-            {
-                commands.push(Command::MoveClip {
-                    clip_id: following.id,
-                    target_track_id: track.id.clone(),
-                    new_start: (following.timeline_start - removed_duration).max(0.0),
-                });
-            }
+            commands.push(Command::RippleShiftAfter {
+                at: clip.end(),
+                delta: -removed_duration,
+            });
         }
         self.execute(Command::Batch { commands });
         self.selected_clip = None;

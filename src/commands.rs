@@ -110,6 +110,10 @@ pub enum Command {
         at: f64,
         duration: f64,
     },
+    RippleShiftAfter {
+        at: f64,
+        delta: f64,
+    },
     OverwriteRange {
         track_id: String,
         start: f64,
@@ -597,6 +601,33 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 if clip.timeline_start >= removed.end() - 1e-9 {
                     clip.timeline_start -= shift;
                 }
+            }
+        }
+        Command::RippleShiftAfter { at, delta } => {
+            if !at.is_finite() || at < 0.0 || !delta.is_finite() || at + delta < -1e-9 {
+                return Err(CommandError::Invalid(
+                    "ripple shift requires a finite time and non-negative resulting position"
+                        .into(),
+                ));
+            }
+            for track in &mut project.tracks {
+                if track.locked {
+                    continue;
+                }
+                for clip in track
+                    .clips
+                    .iter_mut()
+                    .filter(|clip| clip.timeline_start >= at - 1e-9)
+                {
+                    clip.timeline_start = (clip.timeline_start + delta).max(0.0);
+                }
+            }
+            for marker in project
+                .markers
+                .iter_mut()
+                .filter(|marker| marker.time >= at - 1e-9)
+            {
+                marker.time = (marker.time + delta).max(0.0);
             }
         }
         Command::SlipClip {

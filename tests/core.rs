@@ -79,6 +79,30 @@ fn json_roundtrip_preserves_project() {
 }
 
 #[test]
+fn ripple_shift_after_moves_clips_and_markers() {
+    let mut project = project();
+    project.markers.push(Marker {
+        id: "marker".into(),
+        name: "marker".into(),
+        time: 4.0,
+        color: "#ffcc00".into(),
+    });
+    let mut engine = CommandEngine::new(project);
+    engine
+        .execute(Command::RippleShiftAfter {
+            at: 3.0,
+            delta: -1.0,
+        })
+        .unwrap();
+    let project = engine.project();
+    assert_eq!(project.tracks[0].clips[0].timeline_start, 0.0);
+    assert_eq!(project.tracks[0].clips[1].timeline_start, 2.0);
+    assert_eq!(project.markers[0].time, 3.0);
+    assert!(engine.undo());
+    assert_eq!(engine.project().tracks[0].clips[1].timeline_start, 3.0);
+}
+
+#[test]
 fn split_trim_undo_redo_are_transactional() {
     let mut engine = CommandEngine::new(project());
     engine
