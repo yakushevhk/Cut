@@ -316,10 +316,23 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                 ));
             }
             EffectKind::Distortion => {
+                let specs = [
+                    ("drive", "param", 1.5, 0.01, 3.0),
+                    ("threshold", "threshold", 0.65, 0.01, 1.0),
+                ];
+                let (sendcmd, instance) = keyframed_asendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "distortion",
+                    &specs,
+                    "asoftclip",
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
                 let drive = number_param(&effect.params, "drive", 1.5).clamp(0.01, 3.0);
                 let threshold = number_param(&effect.params, "threshold", 0.65).clamp(0.01, 1.0);
                 filters.push(format!(
-                    "asoftclip=type=tanh:threshold={}:param={}:oversample=4",
+                    "{sendcmd}asoftclip{instance}=type=tanh:threshold={}:param={}:oversample=4",
                     format_number(threshold),
                     format_number(drive)
                 ));
