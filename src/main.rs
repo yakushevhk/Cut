@@ -666,6 +666,46 @@ fn parse_edit_operation(
                 duration,
             }
         }
+        "effect" => {
+            let clip_id = clip_id()?;
+            let kind_name = arg(args, 2, operation)?;
+            let kind: rustcut::model::EffectKind =
+                serde_json::from_value(serde_json::Value::String(kind_name.clone()))
+                    .map_err(|_| format!("unknown effect kind: {kind_name}"))?;
+            let params = args
+                .get(3)
+                .map(|raw| {
+                    serde_json::from_str::<serde_json::Value>(raw)
+                        .map_err(|error| format!("invalid effect params json: {error}"))
+                })
+                .transpose()?
+                .unwrap_or(serde_json::Value::Null);
+            let existing = project
+                .tracks
+                .iter()
+                .flat_map(|track| track.clips.iter())
+                .find(|clip| clip.id == clip_id)
+                .ok_or_else(|| format!("clip not found: {clip_id}"))?;
+            let mut effects = existing.effects.clone();
+            let effect_id = format!(
+                "cli-effect-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|time| time.as_nanos())
+                    .unwrap_or(0)
+            );
+            effects.push(rustcut::model::Effect {
+                id: effect_id,
+                kind,
+                enabled: true,
+                params,
+            });
+            EditCommand::SetEffects { clip_id, effects }
+        }
+        "effect-clear" => EditCommand::SetEffects {
+            clip_id: clip_id()?,
+            effects: Vec::new(),
+        },
         "roll-edit" => EditCommand::RollEdit {
             clip_id: clip_id()?,
             delta: number(arg(args, 2, operation)?, operation)?,
