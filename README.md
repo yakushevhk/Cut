@@ -38,7 +38,7 @@ Implemented:
 Remaining gaps versus a finished commercial editor:
 
 - no GPU-accelerated incremental compositor or hardware encoding abstraction yet; realtime playback and export are FFmpeg/CPU oriented
-- polygon mask removal remaps indexed deformation tracks, but inserting points in the middle does not yet remap older tracks and some pivot semantics are approximations
+- polygon mask point insertion/removal remaps indexed deformation tracks, though some pivot semantics are approximations
 - motion tracking is a local template tracker rather than a production point/planar/face/object tracker
 - audio is filtergraph/cached-mix based rather than a fully sample-accurate incremental audio engine
 - HDR support is metadata/preset oriented, not complete scene-referred color management or tone mapping

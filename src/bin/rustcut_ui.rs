@@ -4502,6 +4502,7 @@ impl eframe::App for RustcutApp {
                                 if value.kind == MaskKind::Polygon {
                                     ui.label("polygon points");
                                     let mut remove_point = None;
+                                    let mut insert_after = None;
                                     let point_count = value.points.len();
                                     for (index, point) in value.points.iter_mut().enumerate() {
                                         ui.horizontal(|ui| {
@@ -4538,12 +4539,26 @@ impl eframe::App for RustcutApp {
                                                     keyframes,
                                                 });
                                             }
+                                            if point_count < 12
+                                                && ui.small_button("+").clicked()
+                                            {
+                                                insert_after = Some(index);
+                                            }
                                             if point_count > 3
                                                 && ui.small_button("x").clicked()
                                             {
                                                 remove_point = Some(index);
                                             }
                                         });
+                                    }
+                                    if let Some(index) = insert_after {
+                                        value.points.insert(index + 1, [0.5, 0.5]);
+                                        remapped_mask_keyframes = Some(
+                                            remap_polygon_point_keyframes_after_insertion(
+                                                &clip.keyframes,
+                                                index + 1,
+                                            ),
+                                        );
                                     }
                                     if let Some(index) = remove_point {
                                         value.points.remove(index);
@@ -8153,6 +8168,31 @@ fn track_center_motion(
             points: rotation_points,
         },
     ])
+}
+
+fn remap_polygon_point_keyframes_after_insertion(
+    tracks: &[KeyframeTrack],
+    inserted_index: usize,
+) -> Vec<KeyframeTrack> {
+    tracks
+        .iter()
+        .map(|track| {
+            let Some(suffix) = track.property.strip_prefix("mask.point.") else {
+                return track.clone();
+            };
+            let Some((index_text, axis)) = suffix.split_once('.') else {
+                return track.clone();
+            };
+            let Ok(index) = index_text.parse::<usize>() else {
+                return track.clone();
+            };
+            let mut remapped = track.clone();
+            if index >= inserted_index {
+                remapped.property = format!("mask.point.{}.{}", index + 1, axis);
+            }
+            remapped
+        })
+        .collect()
 }
 
 fn remap_polygon_point_keyframes_after_removal(
