@@ -1248,6 +1248,45 @@ impl RustcutApp {
         self.status = "clip attributes pasted".into();
     }
 
+    fn arrange_selected_clips_grid(&mut self) {
+        let ids = self.selected_clips.clone();
+        if ids.len() < 2 {
+            self.status = "select multiple clips to arrange in a grid".into();
+            return;
+        }
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let count = ids.len();
+        let columns = (count as f64).sqrt().ceil() as usize;
+        let rows = count.div_ceil(columns);
+        let width = project.canvas.width as f64;
+        let height = project.canvas.height as f64;
+        let scale = (1.0 / columns as f64).min(1.0 / rows as f64);
+        let mut commands = Vec::new();
+        for (index, clip_id) in ids.iter().enumerate() {
+            let Some((_, clip)) = project.find_clip(clip_id) else {
+                continue;
+            };
+            let row = index / columns;
+            let column = index % columns;
+            let mut transform = clip.transform.clone();
+            transform.x = (column as f64 + 0.5) * width / columns as f64 - width / 2.0;
+            transform.y = (row as f64 + 0.5) * height / rows as f64 - height / 2.0;
+            transform.scale_x = scale;
+            transform.scale_y = scale;
+            commands.push(Command::SetTransform {
+                clip_id: clip_id.clone(),
+                transform,
+            });
+        }
+        if commands.is_empty() {
+            return;
+        }
+        self.execute(Command::Batch { commands });
+        self.status = format!("arranged {count} clips in a {columns}x{rows} grid");
+    }
+
     fn group_selected_clips(&mut self) {
         let ids = if self.selected_clips.is_empty() {
             self.selected_clip.clone().into_iter().collect::<Vec<_>>()
@@ -7356,6 +7395,9 @@ impl eframe::App for RustcutApp {
                                 }
                                 if ui.small_button("group").clicked() {
                                     self.group_selected_clips();
+                                }
+                                if ui.small_button("grid").clicked() {
+                                    self.arrange_selected_clips_grid();
                                 }
                                 if ui.small_button("multicam").clicked() {
                                     self.multicam_group_selected_clips();
