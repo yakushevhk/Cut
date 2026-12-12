@@ -4773,6 +4773,38 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                     ));
                 }
             }
+            EffectKind::CameraShake => {
+                let amount = number_param(&effect.params, "amount", 0.5).clamp(0.0, 1.0);
+                let amplitude = 2.0 + amount * 10.0;
+                let margin = (amplitude + 2.0).ceil();
+                filters.push(format!(
+                    "crop=w='iw-{}':h='ih-{}':x='{}+sin(t*17)*{}':y='{}+cos(t*23)*{}'",
+                    format_number(margin * 2.0),
+                    format_number(margin * 2.0),
+                    format_number(margin),
+                    format_number(amplitude),
+                    format_number(margin),
+                    format_number(amplitude)
+                ));
+            }
+            EffectKind::Emboss => {
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 1.0);
+                let strength = 1.0 + amount * 2.0;
+                let matrix = format!("-{s} -1 0 -1 1 1 0 1 {s}", s = format_number(strength));
+                filters.push(format!(
+                    "convolution='{m}:{m}:{m}:{m}:1:1:1:1:128:128:128:0'",
+                    m = matrix
+                ));
+            }
+            EffectKind::Scanlines => {
+                let amount = number_param(&effect.params, "amount", 0.4).clamp(0.0, 1.0);
+                let depth = (1.0 - amount.clamp(0.0, 0.95)).max(0.05);
+                filters.push(format!(
+                    "geq=lum='lum(X,Y)*({}+{}*mod(Y,2))':cb='cb(X,Y)':cr='cr(X,Y)'",
+                    format_number(depth),
+                    format_number(1.0 - depth)
+                ));
+            }
             EffectKind::Glitch => {
                 let amount = number_param(&effect.params, "amount", 0.5).clamp(0.0, 1.0);
                 filters.push(format!(
