@@ -3518,3 +3518,29 @@ fn trim_and_split_keep_keyframes_in_range() {
         }
     }
 }
+
+#[test]
+fn export_renders_nested_compound_clips() {
+    let unique = format!("rustcut-compound-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut inner = matrix_project_with_media(&media);
+    inner.name = "inner".into();
+    let inner_path = std::env::temp_dir().join(format!("{unique}-inner.json"));
+    inner.save_json(&inner_path).unwrap();
+    let mut outer = matrix_project_with_media(&media);
+    outer.tracks[0].clips[0].duration = 1.0;
+    outer.tracks[0].clips[0].asset.media_type = AssetType::Compound;
+    outer.tracks[0].clips[0].asset.path = inner_path.to_string_lossy().into_owned();
+    let output = std::env::temp_dir().join(&unique).with_extension("mp4");
+    rustcut::render::export_project_with_config(
+        &outer,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .expect("compound export");
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 1.0).abs() < 0.3,
+        "compound export duration {duration}, expected 1.0"
+    );
+}
