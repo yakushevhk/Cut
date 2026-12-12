@@ -651,6 +651,9 @@ fn decode_primary_layer(
             "scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=increase,crop={canvas_width}:{canvas_height}"
         ),
         FitMode::Stretch => format!("scale={canvas_width}x{canvas_height}"),
+        FitMode::BlurFill => format!(
+            "split[blurbg][blurfg];[blurbg]scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=increase,crop={canvas_width}:{canvas_height},gblur=sigma=28[blurbackground];[blurfg]scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=decrease[blurforeground];[blurbackground][blurforeground]overlay=(W-w)/2:(H-h)/2"
+        ),
     };
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
     let mut prefilters = clip_visual_prefilters(clip, -local_time);

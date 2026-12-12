@@ -329,6 +329,7 @@ pub enum FitMode {
     Fit,
     Fill,
     Stretch,
+    BlurFill,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

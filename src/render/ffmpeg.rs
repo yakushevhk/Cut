@@ -1163,6 +1163,28 @@ fn preview_input_path(clip: &Clip) -> String {
         .to_owned()
 }
 
+fn temporal_video_prefix(
+    project: &Project,
+    clip: &Clip,
+    missing_pre_seconds: f64,
+    missing_post_seconds: f64,
+) -> String {
+    let mut prefix = if clip.reverse {
+        "reverse,".to_string()
+    } else {
+        String::new()
+    };
+    let pre_frames = (missing_pre_seconds * clip.speed * project.frame_rate).round() as u32;
+    let post_frames = (missing_post_seconds * clip.speed * project.frame_rate).round() as u32;
+    if pre_frames > 0 || post_frames > 0 {
+        prefix.push_str(&format!(
+            "tpad=start={}:start_mode=clone:stop={}:stop_mode=clone,",
+            pre_frames, post_frames
+        ));
+    }
+    prefix
+}
+
 fn padded_video_filter(
     project: &Project,
     clip: &Clip,
@@ -1170,24 +1192,65 @@ fn padded_video_filter(
     missing_pre_seconds: f64,
     missing_post_seconds: f64,
 ) -> String {
-    let mut video_filter = video_filter_chain(project, clip, config);
-    if clip.reverse {
-        video_filter = format!("reverse,{video_filter}");
+    format!(
+        "{}{}",
+        temporal_video_prefix(project, clip, missing_pre_seconds, missing_post_seconds),
+        video_filter_chain(project, clip, config)
+    )
+}
+
+fn blur_fill_video_graph(
+    project: &Project,
+    clip: &Clip,
+    config: &ExportConfig,
+    missing_pre_seconds: f64,
+    missing_post_seconds: f64,
+) -> String {
+    let temporal = temporal_video_prefix(project, clip, missing_pre_seconds, missing_post_seconds);
+    let mut foreground_pre = Vec::new();
+    if let Some(crop) = crop_filter(clip) {
+        foreground_pre.push(crop);
     }
-    let pre_frames = (missing_pre_seconds * clip.speed * project.frame_rate).round() as u32;
-    let post_frames = (missing_post_seconds * clip.speed * project.frame_rate).round() as u32;
-    if pre_frames > 0 || post_frames > 0 {
-        let padding = format!(
-            "tpad=start={}:start_mode=clone:stop={}:stop_mode=clone",
-            pre_frames, post_frames
-        );
-        if clip.reverse {
-            video_filter = video_filter.replacen("reverse,", &format!("reverse,{padding},"), 1);
-        } else {
-            video_filter = format!("{padding},{video_filter}");
+    if let Some(mask) = mask_filter(clip, true, 0.0) {
+        foreground_pre.push(mask);
+    }
+    let foreground_pre = if foreground_pre.is_empty() {
+        String::new()
+    } else {
+        format!("{},", foreground_pre.join(","))
+    };
+    let regular = video_filter_chain(project, clip, config);
+    let fit_start = match clip.fit_mode {
+        crate::model::FitMode::BlurFill => {
+            let fit_prefix = format!(
+                "scale={}x{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:color={}",
+                project.canvas.width,
+                project.canvas.height,
+                project.canvas.width,
+                project.canvas.height,
+                project.canvas.background
+            );
+            regular.find(&fit_prefix).unwrap_or(0)
         }
-    }
-    video_filter
+        _ => 0,
+    };
+    let post_fit = regular.get(fit_start..).unwrap_or_default();
+    // Remove the normal fit scale/pad prefix from the post-fit chain. Foreground
+    // scaling happens in the dedicated foreground branch below.
+    let fit_prefix = format!(
+        "scale={}x{}:force_original_aspect_ratio=decrease,pad={}:{}:(ow-iw)/2:(oh-ih)/2:color={},",
+        project.canvas.width,
+        project.canvas.height,
+        project.canvas.width,
+        project.canvas.height,
+        project.canvas.background
+    );
+    let post_fit = post_fit.strip_prefix(&fit_prefix).unwrap_or(post_fit);
+    format!(
+        "[0:v]{temporal}split=2[blurbg][blurfg];[blurbg]scale={w}x{h}:force_original_aspect_ratio=increase,crop={w}:{h},gblur=sigma=28[blurbackground];[blurfg]{foreground_pre}scale={w}x{h}:force_original_aspect_ratio=decrease[blurforeground];[blurbackground][blurforeground]overlay=(W-w)/2:(H-h)/2[blurfitted];[blurfitted]{post_fit}[blurout]",
+        w = project.canvas.width,
+        h = project.canvas.height,
+    )
 }
 
 fn final_video_filter(config: &ExportConfig) -> String {
@@ -2848,13 +2911,31 @@ fn render_clip(
             format_number(missing_post_seconds)
         ));
     }
-    args.extend(["-vf".into(), video_filter]);
+    let use_blur_fill = clip.fit_mode == crate::model::FitMode::BlurFill;
+    if use_blur_fill {
+        args.extend([
+            "-filter_complex".into(),
+            blur_fill_video_graph(
+                project,
+                clip,
+                config,
+                missing_pre_seconds,
+                missing_post_seconds,
+            ),
+        ]);
+    } else {
+        args.extend(["-vf".into(), video_filter]);
+    }
     if has_audio {
         args.extend(["-af".into(), audio_filter]);
     }
     args.extend([
         "-map".into(),
-        "0:v:0".into(),
+        if use_blur_fill {
+            "[blurout]".into()
+        } else {
+            "0:v:0".into()
+        },
         "-map".into(),
         if has_audio {
             "0:a:0".into()
@@ -3732,7 +3813,7 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
         filters.push(mask);
     }
     match clip.fit_mode {
-        crate::model::FitMode::Fit => {
+        crate::model::FitMode::Fit | crate::model::FitMode::BlurFill => {
             filters.extend([
                 format!(
                     "scale={}x{}:force_original_aspect_ratio=decrease",

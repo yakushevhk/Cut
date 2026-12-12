@@ -796,6 +796,82 @@ fn export_scale_produces_smaller_output_dimensions() {
 }
 
 #[test]
+fn blur_fill_export_uses_media_as_padding() {
+    let unique = format!("rustcut-blur-fill-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:size=90x160:duration=1:rate=30",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("blur-project", "blur", 160, 90, 30.0);
+    let mut blur_clip = clip("blur", 0.0, 1.0);
+    blur_clip.asset.path = media.to_string_lossy().into_owned();
+    blur_clip.fit_mode = rustcut::model::FitMode::BlurFill;
+    project.tracks.push(Track {
+        id: "video-blur".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![blur_clip],
+    });
+    project.validate().unwrap();
+    let output = std::env::temp_dir().join(unique).with_extension("blur.mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let frame = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            output.to_str().unwrap(),
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "pipe:1",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(frame.stdout.len(), 160 * 90 * 3);
+    let edge = (45 * 160 + 5) * 3;
+    assert!(
+        frame.stdout[edge] > 100,
+        "edge red channel {} should be blurred media padding",
+        frame.stdout[edge]
+    );
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn hdr_export_converts_color_metadata() {
     let unique = format!("rustcut-hdr-export-{}", std::process::id());
     let media = std::env::temp_dir().join(&unique).with_extension("mp4");

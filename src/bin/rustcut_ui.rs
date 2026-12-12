@@ -4995,11 +4995,13 @@ impl eframe::App for RustcutApp {
                                     FitMode::Fit => "fit",
                                     FitMode::Fill => "fill",
                                     FitMode::Stretch => "stretch",
+                                    FitMode::BlurFill => "blur fill",
                                 })
                                 .show_ui(ui, |ui| {
                                     ui.selectable_value(&mut fit_mode, FitMode::Fit, "fit");
                                     ui.selectable_value(&mut fit_mode, FitMode::Fill, "fill");
                                     ui.selectable_value(&mut fit_mode, FitMode::Stretch, "stretch");
+                                    ui.selectable_value(&mut fit_mode, FitMode::BlurFill, "blur fill");
                                 });
                             if fit_mode != clip.fit_mode {
                                 self.execute(Command::SetFitMode {
