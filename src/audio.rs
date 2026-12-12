@@ -401,6 +401,21 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
     filters
 }
 
+fn audio_fade_curve(params: &serde_json::Value) -> &'static str {
+    const CURVES: &[&str] = &[
+        "tri", "qsin", "esin", "hsin", "log", "ipar", "qua", "cub", "squ", "cbr", "par", "exp",
+    ];
+    let curve = params
+        .get("curve")
+        .and_then(|value| value.as_str())
+        .unwrap_or("tri");
+    CURVES
+        .iter()
+        .copied()
+        .find(|candidate| *candidate == curve)
+        .unwrap_or("tri")
+}
+
 pub(crate) fn clip_audio_filter_chain(clip: &Clip) -> String {
     let mut filters = vec!["aresample=48000,aformat=channel_layouts=stereo".to_string()];
     if clip.reverse {
@@ -437,14 +452,19 @@ pub(crate) fn clip_audio_filter_chain(clip: &Clip) -> String {
             EffectKind::FadeIn => {
                 let duration =
                     number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
-                filters.push(format!("afade=t=in:st=0:d={}", format_number(duration)));
+                let curve = audio_fade_curve(&effect.params);
+                filters.push(format!(
+                    "afade=t=in:st=0:d={}:curve={curve}",
+                    format_number(duration)
+                ));
             }
             EffectKind::FadeOut => {
                 let duration =
                     number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
                 let start = (clip.duration - duration).max(0.0);
+                let curve = audio_fade_curve(&effect.params);
                 filters.push(format!(
-                    "afade=t=out:st={}:d={}",
+                    "afade=t=out:st={}:d={}:curve={curve}",
                     format_number(start),
                     format_number(duration)
                 ));

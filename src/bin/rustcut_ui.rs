@@ -6852,7 +6852,32 @@ impl eframe::App for RustcutApp {
                                             )
                                             .changed()
                                         {
-                                            effect.params = json!({"duration": duration});
+                                            effect.params["duration"] = json!(duration);
+                                        }
+                                        let mut curve = effect
+                                            .params
+                                            .get("curve")
+                                            .and_then(|value| value.as_str())
+                                            .unwrap_or("tri")
+                                            .to_string();
+                                        egui::ComboBox::from_label("curve")
+                                            .selected_text(&curve)
+                                            .show_ui(ui, |ui| {
+                                                for option in [
+                                                    "tri", "qsin", "esin", "hsin", "log", "ipar",
+                                                    "qua", "cub", "squ", "cbr", "par", "exp",
+                                                ] {
+                                                    ui.selectable_value(&mut curve, option.into(), option);
+                                                }
+                                            });
+                                        if curve
+                                            != effect
+                                                .params
+                                                .get("curve")
+                                                .and_then(|value| value.as_str())
+                                                .unwrap_or("tri")
+                                        {
+                                            effect.params["curve"] = json!(curve);
                                         }
                                     }
                                     EffectKind::Custom(_) => {
