@@ -102,6 +102,8 @@ struct RustcutApp {
     show_safe_guides: bool,
     preview_texture: Option<egui::TextureHandle>,
     preview_image: Option<ColorImage>,
+    preview_cache: HashMap<(u64, u64, u64, bool), ColorImage>,
+    preview_cache_order: std::collections::VecDeque<(u64, u64, u64, bool)>,
     export_path: String,
     export_video_codec: String,
     export_pixel_format: String,
@@ -214,6 +216,8 @@ impl Default for RustcutApp {
             show_safe_guides: false,
             preview_texture: None,
             preview_image: None,
+            preview_cache: HashMap::new(),
+            preview_cache_order: std::collections::VecDeque::new(),
             export_path: "out/export.mp4".into(),
             export_video_codec: "libx264".into(),
             export_pixel_format: "yuv420p".into(),
@@ -300,6 +304,26 @@ impl Default for RustcutApp {
 }
 
 impl RustcutApp {
+    fn preview_cache_key(&self, project: &Project, time: f64, gpu: bool) -> (u64, u64, u64, bool) {
+        let revision = project_revision(project);
+        let frame_step = (time * project.frame_rate.max(1.0) * 2.0).round().max(0.0) as u64;
+        let scale_bits = self.effective_preview_scale().to_bits();
+        (revision, frame_step, scale_bits, gpu)
+    }
+
+    fn cache_preview_frame(&mut self, key: (u64, u64, u64, bool), image: &ColorImage) {
+        if self.preview_cache.contains_key(&key) {
+            return;
+        }
+        self.preview_cache.insert(key, image.clone());
+        self.preview_cache_order.push_back(key);
+        while self.preview_cache_order.len() > 48 {
+            if let Some(oldest) = self.preview_cache_order.pop_front() {
+                self.preview_cache.remove(&oldest);
+            }
+        }
+    }
+
     fn export_current_frame_gpu(&mut self) {
         let Some(project) = self.project().cloned() else {
             self.status = "open a project first".into();
@@ -3679,6 +3703,10 @@ impl eframe::App for RustcutApp {
         if let Some((time, image)) = preview_finished {
             self.preview_task = None;
             if let Some(image) = image {
+                if let Some(project) = self.project() {
+                    let key = self.preview_cache_key(project, time, self.gpu_preview_enabled);
+                    self.cache_preview_frame(key, &image);
+                }
                 self.preview_image = Some(image.clone());
                 self.preview_texture =
                     Some(ctx.load_texture("rustcut-preview", image, egui::TextureOptions::LINEAR));
@@ -7918,11 +7946,27 @@ impl eframe::App for RustcutApp {
                     }
                 }
                 let refresh_threshold = if self.playing { 0.18 } else { 0.04 };
-                if ((self.preview_time - self.playhead).abs() > refresh_threshold
+                let needs_preview_refresh = ((self.preview_time - self.playhead).abs()
+                    > refresh_threshold
                     || self.preview_texture.is_none())
                     && self.preview_task.is_none()
-                    && self.preview_stream.is_none()
-                {
+                    && self.preview_stream.is_none();
+                let mut cache_hit = false;
+                if needs_preview_refresh {
+                    let cache_key =
+                        self.preview_cache_key(&project, self.playhead, self.gpu_preview_enabled);
+                    if let Some(image) = self.preview_cache.get(&cache_key).cloned() {
+                        self.preview_image = Some(image.clone());
+                        self.preview_texture = Some(ctx.load_texture(
+                            "rustcut-preview",
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        ));
+                        self.preview_time = self.playhead;
+                        cache_hit = true;
+                    }
+                }
+                if needs_preview_refresh && !cache_hit {
                     let project = project.clone();
                     let time = self.playhead;
                     let preview_scale = self.effective_preview_scale();
