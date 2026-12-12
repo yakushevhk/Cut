@@ -2212,3 +2212,82 @@ fn two_pass_loudness_normalizes_master_export() {
     let _ = std::fs::remove_file(media);
     let _ = std::fs::remove_file(output);
 }
+
+#[test]
+fn export_embeds_caption_track_subtitles() {
+    let unique = format!("rustcut-softsubs-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x64:rate=10:duration=1",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let mut project = Project::new("subtitle-project", "subtitles", 64, 64, 10.0);
+    let mut source = clip("source", 0.0, 1.0);
+    source.asset.path = media.to_string_lossy().into_owned();
+    project.tracks.push(Track {
+        id: "video-subtitles".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![source],
+    });
+    let mut caption = clip("caption", 0.0, 1.0);
+    caption.asset.media_type = AssetType::Text;
+    caption.asset.path = "caption".into();
+    caption.text_content = Some("soft caption".into());
+    project.tracks.push(Track {
+        id: "captions".into(),
+        name: "Captions".into(),
+        kind: TrackKind::Text,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![caption],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    let config = rustcut::render::ExportConfig {
+        embed_subtitles: true,
+        ..rustcut::render::ExportConfig::default()
+    };
+    rustcut::render::export_project_with_config(&project, &output, &config).unwrap();
+    let probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "s:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "csv=p=0",
+            output.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "mov_text");
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}

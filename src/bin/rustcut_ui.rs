@@ -108,6 +108,7 @@ struct RustcutApp {
     export_color_space: String,
     export_normalize_audio: bool,
     export_tone_map_hdr: bool,
+    export_embed_subtitles: bool,
     gpu_export: bool,
     export_preset: String,
     export_crf: u8,
@@ -218,6 +219,7 @@ impl Default for RustcutApp {
             export_color_space: "bt709".into(),
             export_normalize_audio: false,
             export_tone_map_hdr: true,
+            export_embed_subtitles: false,
             gpu_export: false,
             export_preset: "veryfast".into(),
             export_crf: 20,
@@ -773,6 +775,7 @@ impl RustcutApp {
             render_workers: self.export_workers,
             normalize_audio: self.export_normalize_audio,
             tone_map_hdr: self.export_tone_map_hdr,
+            embed_subtitles: self.export_embed_subtitles,
         }
     }
 
@@ -4602,6 +4605,7 @@ impl eframe::App for RustcutApp {
                 );
                 ui.checkbox(&mut self.export_normalize_audio, "normalize");
                 ui.checkbox(&mut self.export_tone_map_hdr, "tone map");
+                ui.checkbox(&mut self.export_embed_subtitles, "subtitles");
                 ui.checkbox(&mut self.gpu_export, "GPU export");
                 egui::ComboBox::from_label("color")
                     .selected_text(self.export_color_space.clone())

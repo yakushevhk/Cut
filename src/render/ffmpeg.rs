@@ -114,6 +114,7 @@ pub struct ExportConfig {
     pub render_workers: usize,
     pub normalize_audio: bool,
     pub tone_map_hdr: bool,
+    pub embed_subtitles: bool,
 }
 
 impl Default for ExportConfig {
@@ -136,6 +137,7 @@ impl Default for ExportConfig {
                 .unwrap_or(2),
             normalize_audio: false,
             tone_map_hdr: true,
+            embed_subtitles: false,
         }
     }
 }
@@ -414,7 +416,8 @@ pub fn export_project_gpu_with_config_cancelled(
     }
     embed_marker_chapters(project, &output, config)
         .and_then(|_| apply_master_volume_export(project, &output, config))
-        .and_then(|_| apply_two_pass_loudness_export(&output, config))?;
+        .and_then(|_| apply_two_pass_loudness_export(&output, config))
+        .and_then(|_| embed_caption_subtitles(project, &output, config))?;
     Ok(ExportReport {
         output,
         rendered_clips: project
@@ -516,6 +519,7 @@ fn export_project_with_depth(
         embed_marker_chapters(project, &output, config)
             .and_then(|_| apply_master_volume_export(project, &output, config))
             .and_then(|_| apply_two_pass_loudness_export(&output, config))
+            .and_then(|_| embed_caption_subtitles(project, &output, config))
             .and(result)
     } else {
         result
@@ -602,6 +606,7 @@ fn clip_segment_cache_path(
             .unwrap_or_else(|| "source".into()),
         config.normalize_audio.to_string(),
         config.tone_map_hdr.to_string(),
+        config.embed_subtitles.to_string(),
         pre_extension.to_string(),
         post_extension.to_string(),
     ] {
@@ -877,6 +882,7 @@ fn export_inner(
             render_workers: 1,
             normalize_audio: false,
             tone_map_hdr: true,
+            embed_subtitles: false,
         };
         &intermediate_config
     } else {
@@ -1128,6 +1134,86 @@ fn apply_master_volume_export(
         let _ = fs::remove_file(&temporary);
     }
     result
+}
+
+fn embed_caption_subtitles(
+    project: &Project,
+    output: &Path,
+    config: &ExportConfig,
+) -> Result<(), ExportError> {
+    if !config.embed_subtitles {
+        return Ok(());
+    }
+    let extension = output
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let subtitle_codec = match extension.as_str() {
+        "mp4" | "mov" | "m4v" => "mov_text",
+        "mkv" => "subrip",
+        _ => return Ok(()),
+    };
+    let export_start = config.export_start.unwrap_or(0.0).max(0.0);
+    let export_end = config.export_end.unwrap_or(f64::INFINITY);
+    let mut captions = Vec::new();
+    for track in &project.tracks {
+        if !track.name.to_ascii_lowercase().contains("caption") {
+            continue;
+        }
+        for clip in &track.clips {
+            let Some(text) = clip
+                .text_content
+                .as_ref()
+                .filter(|text| !text.trim().is_empty())
+            else {
+                continue;
+            };
+            let start = clip.timeline_start.max(export_start);
+            let end = clip.end().min(export_end);
+            if end > start {
+                captions.push(crate::captions::Caption {
+                    start: start - export_start,
+                    end: end - export_start,
+                    text: text.clone(),
+                });
+            }
+        }
+    }
+    if captions.is_empty() {
+        return Ok(());
+    }
+    captions.sort_by(|left, right| left.start.total_cmp(&right.start));
+    let subtitle_path = output.with_extension(format!("subtitles-{}.srt", std::process::id()));
+    std::fs::write(&subtitle_path, crate::captions::write_srt(&captions))
+        .map_err(ExportError::Io)?;
+    let temporary = output.with_extension(format!("subtitled-{}.mp4", std::process::id()));
+    let result = run_ffmpeg(
+        &[
+            "-hide_banner".into(),
+            "-y".into(),
+            "-i".into(),
+            output.to_string_lossy().into_owned(),
+            "-i".into(),
+            subtitle_path.to_string_lossy().into_owned(),
+            "-map".into(),
+            "0".into(),
+            "-map".into(),
+            "1:0".into(),
+            "-c".into(),
+            "copy".into(),
+            "-c:s".into(),
+            subtitle_codec.into(),
+            temporary.to_string_lossy().into_owned(),
+        ],
+        "embed captions",
+    );
+    let _ = std::fs::remove_file(&subtitle_path);
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
+    std::fs::rename(&temporary, output).map_err(ExportError::Io)
 }
 
 fn embed_marker_chapters(
