@@ -367,11 +367,31 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .and_then(|extension| extension.to_str())
                 .map(|extension| extension.eq_ignore_ascii_case("gif"))
                 .unwrap_or(false);
+            let progress = std::sync::Arc::new(rustcut::render::ExportProgress::default());
+            let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let reporter = progress.clone();
+            let reporter_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let reporter_flag = reporter_done.clone();
+            let reporter_thread = std::thread::spawn(move || {
+                let mut last = -1.0f32;
+                while !reporter_flag.load(std::sync::atomic::Ordering::Relaxed) {
+                    let fraction = reporter.fraction();
+                    if (fraction - last).abs() > 0.02 {
+                        eprintln!("export {:.0}% — {}", fraction * 100.0, reporter.stage());
+                        last = fraction;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+            });
             let report = if is_gif {
                 rustcut::render::export_gif_with_config(&project, &output, &config)?
             } else {
-                export_project_with_config(&project, &output, &config)?
+                rustcut::render::export_project_with_config_cancelled(
+                    &project, &output, &config, cancelled, progress,
+                )?
             };
+            reporter_done.store(true, std::sync::atomic::Ordering::Relaxed);
+            let _ = reporter_thread.join();
             println!(
                 "exported {} ({} clips, {} gaps, {:.3}s)",
                 report.output.display(),
