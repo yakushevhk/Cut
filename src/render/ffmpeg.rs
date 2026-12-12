@@ -3789,8 +3789,9 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, _frame_rate: f64
                 filters.push(format!("hue=h='{expression}'"));
             }
             EffectKind::Vignette => {
-                let angle = number_param(&effect.params, "angle", 0.7).clamp(0.0, 1.57);
-                filters.push(format!("vignette=angle={}", format_number(angle)));
+                let expression =
+                    effect_amount_expression(clip, effect, "vignette", "angle", 0.7, time_origin);
+                filters.push(format!("vignette=angle='{expression}':eval=frame"));
             }
             EffectKind::Noise => {
                 let strength = number_param(&effect.params, "strength", 10.0).clamp(0.0, 100.0);
@@ -4092,10 +4093,10 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                 ));
             }
             EffectKind::Pixelate => {
-                let size = number_param(&effect.params, "size", 8.0).clamp(1.0, 128.0);
-                let size = format_number(size);
+                let size =
+                    effect_amount_expression(clip, effect, "pixelate", "size", 8.0, time_origin);
                 filters.push(format!(
-                    "scale=w='max(1,trunc(iw/{size}))':h='max(1,trunc(ih/{size}))',scale=w='iw*{size}':h='ih*{size}':flags=neighbor"
+                    "scale=w='max(1,trunc(iw/({size})))':h='max(1,trunc(ih/({size})))':eval=frame,scale=w='iw*({size})':h='ih*({size})':flags=neighbor:eval=frame"
                 ));
             }
             EffectKind::Stabilize => {

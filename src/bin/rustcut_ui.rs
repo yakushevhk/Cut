@@ -6519,13 +6519,16 @@ impl eframe::App for RustcutApp {
                                     EffectKind::Saturation => Some("saturation"),
                                     EffectKind::Gamma => Some("gamma"),
                                     EffectKind::HueRotate => Some("hue_rotate"),
+                                    EffectKind::Vignette => Some("vignette"),
+                                    EffectKind::Pixelate => Some("pixelate"),
                                     _ => None,
                                 };
                                 if let Some(effect_name) = effect_name {
-                                    let parameter = if effect_name == "hue_rotate" {
-                                        "degrees"
-                                    } else {
-                                        "amount"
+                                    let parameter = match effect_name {
+                                        "hue_rotate" => "degrees",
+                                        "vignette" => "angle",
+                                        "pixelate" => "size",
+                                        _ => "amount",
                                     };
                                     properties.push(format!(
                                         "effect.{effect_name}.{parameter}"
@@ -8040,6 +8043,8 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
                                 | (EffectKind::Saturation, "saturation")
                                 | (EffectKind::Gamma, "gamma")
                                 | (EffectKind::HueRotate, "hue_rotate")
+                                | (EffectKind::Vignette, "vignette")
+                                | (EffectKind::Pixelate, "pixelate")
                         )
                     })
                     .and_then(|effect| effect.params.get(parameter))
