@@ -493,6 +493,22 @@ fn preflight_media_bounds(project: &Project) -> Result<(), ExportError> {
     Ok(())
 }
 
+pub fn compatible_audio_codec(video_codec: &str, audio_codec: &str) -> String {
+    let video = video_codec.to_ascii_lowercase();
+    if (video.contains("vpx")
+        || video.contains("vp8")
+        || video.contains("vp9")
+        || video.contains("av1"))
+        && !matches!(audio_codec, "libopus" | "libvorbis" | "opus" | "vorbis")
+    {
+        return "libopus".into();
+    }
+    if video.contains("prores") && audio_codec == "aac" {
+        return "pcm_s16le".into();
+    }
+    audio_codec.to_string()
+}
+
 fn export_project_with_depth(
     project: &Project,
     output: impl AsRef<Path>,
@@ -507,6 +523,17 @@ fn export_project_with_depth(
     project.validate()?;
     preflight_hardware_encoder(config)?;
     preflight_media_bounds(project)?;
+    let adjusted_audio = compatible_audio_codec(&config.video_codec, &config.audio_codec);
+    let adjusted;
+    let config = if adjusted_audio != config.audio_codec {
+        adjusted = ExportConfig {
+            audio_codec: adjusted_audio,
+            ..config.clone()
+        };
+        &adjusted
+    } else {
+        config
+    };
     let output = output.as_ref().to_path_buf();
     let track = project
         .primary_video_track()
