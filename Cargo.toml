@@ -13,3 +13,6 @@ thiserror = "2"
 eframe = "0.32"
 rodio = "0.20"
 rfd = "0.15"
+
+wgpu = "25"
+pollster = "0.4"

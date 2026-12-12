@@ -5,6 +5,7 @@ pub mod captions;
 pub mod commands;
 pub mod compositor;
 pub mod edl;
+pub mod gpu;
 pub mod graph;
 pub mod media;
 pub mod model;
