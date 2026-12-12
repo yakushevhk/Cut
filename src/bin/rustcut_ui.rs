@@ -7038,6 +7038,46 @@ impl eframe::App for RustcutApp {
                             }
                             });
                             ui.horizontal_wrapped(|ui| {
+                                ui.label("looks");
+                                for (label, adjustments) in [
+                                    ("cinematic", vec![
+                                        (EffectKind::Contrast, serde_json::json!({"amount": 1.2})),
+                                        (EffectKind::Saturation, serde_json::json!({"amount": 0.85})),
+                                        (EffectKind::Temperature, serde_json::json!({"kelvin": 5200.0, "mix": 0.5})),
+                                        (EffectKind::Vignette, serde_json::json!({"angle": 0.5})),
+                                    ]),
+                                    ("vivid", vec![
+                                        (EffectKind::Saturation, serde_json::json!({"amount": 1.5})),
+                                        (EffectKind::Contrast, serde_json::json!({"amount": 1.15})),
+                                    ]),
+                                    ("vintage", vec![
+                                        (EffectKind::Sepia, serde_json::json!({})),
+                                        (EffectKind::Noise, serde_json::json!({"strength": 6.0})),
+                                        (EffectKind::Vignette, serde_json::json!({"angle": 0.6})),
+                                    ]),
+                                    ("noir", vec![
+                                        (EffectKind::Grayscale, serde_json::json!({})),
+                                        (EffectKind::Contrast, serde_json::json!({"amount": 1.4})),
+                                    ]),
+                                    ("warm", vec![
+                                        (EffectKind::Temperature, serde_json::json!({"kelvin": 4200.0, "mix": 0.8})),
+                                    ]),
+                                    ("cool", vec![
+                                        (EffectKind::Temperature, serde_json::json!({"kelvin": 8500.0, "mix": 0.8})),
+                                    ]),
+                                ] {
+                                    if ui.small_button(label).clicked() {
+                                        for (kind, params) in adjustments {
+                                            let mut effect = make_effect(kind);
+                                            if !params.as_object().is_none_or(|map| map.is_empty()) {
+                                                effect.params = params;
+                                            }
+                                            push_effect_once(&mut effects, effect);
+                                        }
+                                    }
+                                }
+                            });
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("voice presets");
                                 for (label, semitones, bits) in [
                                     ("deep", -5.0f64, 0.0f64),
