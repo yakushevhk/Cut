@@ -350,6 +350,129 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             write_rgba_png(&frame.rgba, frame.width, frame.height, Path::new(&output))?;
             println!("gpu snapshot exported: {output}");
         }
+        Some("captions-export") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut captions-export PROJECT.json OUTPUT.(srt|vtt)")?;
+            let output = args
+                .next()
+                .ok_or("usage: rustcut captions-export PROJECT.json OUTPUT.(srt|vtt)")?;
+            let project = Project::load_json(&project_path)?;
+            let mut captions: Vec<rustcut::captions::Caption> = project
+                .tracks
+                .iter()
+                .filter(|track| track.kind == rustcut::model::TrackKind::Text)
+                .flat_map(|track| track.clips.iter())
+                .filter_map(|clip| {
+                    clip.text_content.as_ref().map(|text| rustcut::captions::Caption {
+                        start: clip.timeline_start,
+                        end: clip.end(),
+                        text: text.clone(),
+                    })
+                })
+                .collect();
+            captions.sort_by(|left, right| left.start.total_cmp(&right.start));
+            if captions.is_empty() {
+                return Err("no text captions to export".into());
+            }
+            let contents = if output.ends_with(".vtt") {
+                rustcut::captions::write_vtt(&captions)
+            } else {
+                rustcut::captions::write_srt(&captions)
+            };
+            std::fs::write(&output, contents)?;
+            println!("exported {} captions: {output}", captions.len());
+        }
+        Some("captions-import") => {
+            let input = args
+                .next()
+                .ok_or("usage: rustcut captions-import INPUT.(srt|vtt) PROJECT.json")?;
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut captions-import INPUT.(srt|vtt) PROJECT.json")?;
+            let contents = std::fs::read_to_string(&input)?;
+            let captions = if input.ends_with(".vtt") {
+                rustcut::captions::parse_vtt(&contents)
+            } else {
+                rustcut::captions::parse_srt(&contents)
+            };
+            if captions.is_empty() {
+                return Err("no captions found in input".into());
+            }
+            let mut project = Project::load_json(&project_path)?;
+            let track_id = if let Some(track) = project
+                .tracks
+                .iter()
+                .find(|track| track.kind == rustcut::model::TrackKind::Text)
+            {
+                track.id.clone()
+            } else {
+                let track_id = format!("caption-track-{}", project.tracks.len() + 1);
+                project.tracks.push(rustcut::model::Track {
+                    id: track_id.clone(),
+                    name: "Captions".into(),
+                    kind: rustcut::model::TrackKind::Text,
+                    muted: false,
+                    visible: true,
+                    solo: false,
+                    locked: false,
+                    volume: 1.0,
+                    volume_keyframes: Vec::new(),
+                    ducking: 0.0,
+                    height: 42.0,
+                    clips: Vec::new(),
+                });
+                track_id
+            };
+            let count = captions.len();
+            for (index, caption) in captions.iter().enumerate() {
+                let clip = rustcut::model::Clip {
+                    id: format!("caption-{}-{index}", project.tracks.len()),
+                    name: format!("Caption {}", index + 1),
+                    enabled: true,
+                    color: Some("yellow".into()),
+                    asset: rustcut::model::AssetRef {
+                        path: String::new(),
+                        proxy_path: None,
+                        media_type: rustcut::model::AssetType::Text,
+                    },
+                    text_content: Some(caption.text.clone()),
+                    text_style: Some(Default::default()),
+                    timeline_start: caption.start,
+                    duration: caption.end - caption.start,
+                    source_in: 0.0,
+                    speed: 1.0,
+                    reverse: false,
+                    loop_source: false,
+                    optical_flow: false,
+                    fit_mode: rustcut::model::FitMode::Fit,
+                    crop: Default::default(),
+                    mask: None,
+                    transition_out: None,
+                    blend_mode: rustcut::model::BlendMode::Normal,
+                    transform: rustcut::model::Transform {
+                        y: 145.0,
+                        ..Default::default()
+                    },
+                    opacity: 1.0,
+                    volume: 0.0,
+                    pan: 0.0,
+                    effects: Vec::new(),
+                    keyframes: Vec::new(),
+                    group_id: None,
+                };
+                if let Some(track) = project
+                    .tracks
+                    .iter_mut()
+                    .find(|track| track.id == track_id)
+                {
+                    track.clips.push(clip);
+                }
+            }
+            project.validate()?;
+            project.save_json(&project_path)?;
+            println!("imported {count} captions into {project_path}");
+        }
         Some("loudness") => {
             let media = args.next().ok_or("usage: rustcut loudness MEDIA")?;
             let lufs = rustcut::media::measure_integrated_loudness(&media)
@@ -699,7 +822,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             eprintln!(
-                "rustcut — clean-room Rust video editor\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut scenes MEDIA [THRESHOLD]\n  rustcut beats MEDIA\n  rustcut silences MEDIA [THRESHOLD_DB] [MIN_DURATION]\n  rustcut loudness MEDIA\n  rustcut cover-set PROJECT.json TIME\n  rustcut cover-export PROJECT.json OUTPUT.png\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut preview PROJECT.json TIME OUTPUT.ppm\n  rustcut snapshot PROJECT.json TIME OUTPUT.png\n  rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png\n  rustcut export PROJECT.json OUTPUT.(mp4|mov|webm|gif) [START END] [--codec C] [--preset P] [--crf N] [--size WxH] [--watermark T] [--normalize] [--quality low|medium|high|lossless]\n  rustcut gpu-export PROJECT.json OUTPUT.mp4\n  rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)\n  rustcut frames-export PROJECT.json DIRECTORY [START END]\n  rustcut markers-export PROJECT.json OUTPUT.csv\n  rustcut markers-import PROJECT.json MARKERS.csv [--out OUTPUT.json]\n  rustcut edl-export PROJECT.json OUTPUT.edl\n  rustcut fcpxml-export PROJECT.json OUTPUT.fcpxml\n  rustcut fcpxml-import INPUT.fcpxml PROJECT.json\n  rustcut otio-export PROJECT.json OUTPUT.otio\n  rustcut otio-import INPUT.otio PROJECT.json\n  rustcut bundle PROJECT.json OUTPUT.zip\n  rustcut unbundle INPUT.zip DIRECTORY\n  rustcut demo [OUTPUT.mp4]"
+                "rustcut — clean-room Rust video editor\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut scenes MEDIA [THRESHOLD]\n  rustcut beats MEDIA\n  rustcut silences MEDIA [THRESHOLD_DB] [MIN_DURATION]\n  rustcut loudness MEDIA\n  rustcut captions-export PROJECT.json OUTPUT.(srt|vtt)\n  rustcut captions-import INPUT.(srt|vtt) PROJECT.json\n  rustcut cover-set PROJECT.json TIME\n  rustcut cover-export PROJECT.json OUTPUT.png\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut preview PROJECT.json TIME OUTPUT.ppm\n  rustcut snapshot PROJECT.json TIME OUTPUT.png\n  rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png\n  rustcut export PROJECT.json OUTPUT.(mp4|mov|webm|gif) [START END] [--codec C] [--preset P] [--crf N] [--size WxH] [--watermark T] [--normalize] [--quality low|medium|high|lossless]\n  rustcut gpu-export PROJECT.json OUTPUT.mp4\n  rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)\n  rustcut frames-export PROJECT.json DIRECTORY [START END]\n  rustcut markers-export PROJECT.json OUTPUT.csv\n  rustcut markers-import PROJECT.json MARKERS.csv [--out OUTPUT.json]\n  rustcut edl-export PROJECT.json OUTPUT.edl\n  rustcut fcpxml-export PROJECT.json OUTPUT.fcpxml\n  rustcut fcpxml-import INPUT.fcpxml PROJECT.json\n  rustcut otio-export PROJECT.json OUTPUT.otio\n  rustcut otio-import INPUT.otio PROJECT.json\n  rustcut bundle PROJECT.json OUTPUT.zip\n  rustcut unbundle INPUT.zip DIRECTORY\n  rustcut demo [OUTPUT.mp4]"
             );
             std::process::exit(2);
         }
