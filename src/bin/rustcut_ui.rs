@@ -5712,6 +5712,37 @@ impl eframe::App for RustcutApp {
                                             effect.params = json!({"color": color});
                                         }
                                     }
+                                    EffectKind::ChromaticAberration => {
+                                        for (key, label) in [("horizontal", "horizontal px"), ("vertical", "vertical px")] {
+                                            let mut value = effect_amount(effect, key, if key == "horizontal" { 2.0 } else { 0.0 });
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, -32.0..=32.0).text(label))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
+                                    EffectKind::EdgeDetect => {
+                                        for (key, label, default) in [("low", "low threshold", 0.1), ("high", "high threshold", 0.4)] {
+                                            let mut value = effect_amount(effect, key, default);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, 0.01..=1.0).text(label))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
+                                    EffectKind::Posterize => {
+                                        let mut colors = effect_amount(effect, "colors", 8.0);
+                                        if ui
+                                            .add(egui::Slider::new(&mut colors, 2.0..=32.0).text("colors"))
+                                            .changed()
+                                        {
+                                            effect.params = json!({"colors": colors.round()});
+                                        }
+                                    }
                                     EffectKind::CornerPin => {
                                         for (corner, x_key, y_key) in [
                                             ("top left", "x0", "y0"),
@@ -6187,6 +6218,9 @@ impl eframe::App for RustcutApp {
                                     ("+color balance", EffectKind::ColorBalance),
                                     ("+selective", EffectKind::SelectiveColor),
                                     ("+corner pin", EffectKind::CornerPin),
+                                    ("+chroma shift", EffectKind::ChromaticAberration),
+                                    ("+edges", EffectKind::EdgeDetect),
+                                    ("+posterize", EffectKind::Posterize),
                                     ("+chroma", EffectKind::ChromaKey),
                                     ("+fade in", EffectKind::FadeIn),
                                     ("+fade out", EffectKind::FadeOut),
@@ -8112,6 +8146,9 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::ColorBalance => "color balance",
         EffectKind::SelectiveColor => "selective color",
         EffectKind::CornerPin => "corner pin",
+        EffectKind::ChromaticAberration => "chromatic aberration",
+        EffectKind::EdgeDetect => "edge detect",
+        EffectKind::Posterize => "posterize",
         EffectKind::FadeIn => "fade in",
         EffectKind::FadeOut => "fade out",
         EffectKind::ChromaKey => "chroma key",
@@ -8159,6 +8196,9 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::CornerPin => {
             json!({"x0": 0.0, "y0": 0.0, "x1": 1.0, "y1": 0.0, "x2": 0.0, "y2": 1.0, "x3": 1.0, "y3": 1.0})
         }
+        EffectKind::ChromaticAberration => json!({"horizontal": 2.0, "vertical": 0.0}),
+        EffectKind::EdgeDetect => json!({"low": 0.1, "high": 0.4}),
+        EffectKind::Posterize => json!({"colors": 8.0}),
         EffectKind::ChromaKey => {
             json!({"color": "green", "similarity": 0.3, "blend": 0.1, "spill": 0.5})
         }

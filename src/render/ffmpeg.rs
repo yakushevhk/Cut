@@ -3976,6 +3976,34 @@ fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
             EffectKind::SelectiveColor => {
                 filters.push(selective_color_filter(effect));
             }
+            EffectKind::ChromaticAberration => {
+                let horizontal = number_param(&effect.params, "horizontal", 2.0).clamp(-64.0, 64.0);
+                let vertical = number_param(&effect.params, "vertical", 0.0).clamp(-64.0, 64.0);
+                filters.push(format!(
+                    "rgbashift=rh={}:rv={}:gh={}:gv={}:bh={}:bv={}:edge=wrap",
+                    format_number(horizontal),
+                    format_number(vertical),
+                    format_number(-horizontal),
+                    format_number(0.0),
+                    format_number(0.0),
+                    format_number(-vertical)
+                ));
+            }
+            EffectKind::EdgeDetect => {
+                let low = number_param(&effect.params, "low", 0.1).clamp(0.0, 1.0);
+                let high = number_param(&effect.params, "high", 0.4).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "edgedetect=low={}:high={}",
+                    format_number(low),
+                    format_number(high.max(low + 0.01))
+                ));
+            }
+            EffectKind::Posterize => {
+                let colors = number_param(&effect.params, "colors", 8.0)
+                    .clamp(2.0, 64.0)
+                    .round();
+                filters.push(format!("elbg=l={}:n=1", format_number(colors)));
+            }
             EffectKind::CornerPin => {
                 filters.push(corner_pin_filter(clip, effect, time_origin));
             }
