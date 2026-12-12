@@ -8482,11 +8482,29 @@ fn draw_clip(
         }
         new_end = quantize_to_frame(new_end, project.frame_rate);
         if (new_end - clip.end()).abs() > 0.000_001 {
-            return Some(Command::TrimClip {
+            let trim = Command::TrimClip {
                 clip_id: clip.id.clone(),
                 new_timeline_start: clip.timeline_start,
                 new_end,
-            });
+            };
+            if ui.input(|input| input.modifiers.alt) {
+                let delta = new_end - clip.end();
+                let mut commands = vec![trim];
+                if let Some((track, _)) = project.find_clip(&clip.id) {
+                    for following in track.clips.iter().filter(|candidate| {
+                        candidate.id != clip.id
+                            && candidate.timeline_start >= clip.end() - 0.000_001
+                    }) {
+                        commands.push(Command::MoveClip {
+                            clip_id: following.id.clone(),
+                            target_track_id: track.id.clone(),
+                            new_start: (following.timeline_start + delta).max(0.0),
+                        });
+                    }
+                }
+                return Some(Command::Batch { commands });
+            }
+            return Some(trim);
         }
     }
     None
