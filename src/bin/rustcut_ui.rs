@@ -78,6 +78,7 @@ struct RustcutApp {
     export_pixel_format: String,
     export_color_space: String,
     export_normalize_audio: bool,
+    export_tone_map_hdr: bool,
     export_preset: String,
     export_crf: u8,
     export_audio_codec: String,
@@ -153,6 +154,7 @@ impl Default for RustcutApp {
             export_pixel_format: "yuv420p".into(),
             export_color_space: "bt709".into(),
             export_normalize_audio: false,
+            export_tone_map_hdr: false,
             export_preset: "veryfast".into(),
             export_crf: 20,
             export_audio_codec: "aac".into(),
@@ -451,6 +453,7 @@ impl RustcutApp {
                 export_end: self.export_range_enabled.then_some(self.export_range_end),
                 preview_scale: 1.0,
                 normalize_audio: self.export_normalize_audio,
+                tone_map_hdr: self.export_tone_map_hdr,
             };
             let (sender, receiver) = mpsc::channel();
             let cancelled = Arc::new(AtomicBool::new(false));
@@ -3194,6 +3197,7 @@ impl eframe::App for RustcutApp {
                     egui::TextEdit::singleline(&mut self.export_audio_bitrate).desired_width(45.0),
                 );
                 ui.checkbox(&mut self.export_normalize_audio, "normalize");
+                ui.checkbox(&mut self.export_tone_map_hdr, "tone map");
                 egui::ComboBox::from_label("color")
                     .selected_text(self.export_color_space.clone())
                     .show_ui(ui, |ui| {

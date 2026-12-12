@@ -108,6 +108,7 @@ pub struct ExportConfig {
     pub export_end: Option<f64>,
     pub preview_scale: f64,
     pub normalize_audio: bool,
+    pub tone_map_hdr: bool,
 }
 
 impl Default for ExportConfig {
@@ -124,6 +125,7 @@ impl Default for ExportConfig {
             export_end: None,
             preview_scale: 1.0,
             normalize_audio: false,
+            tone_map_hdr: false,
         }
     }
 }
@@ -453,6 +455,7 @@ fn export_inner(
             export_end: None,
             preview_scale: 1.0,
             normalize_audio: false,
+            tone_map_hdr: false,
         };
         &intermediate_config
     } else {
@@ -880,8 +883,9 @@ fn render_primary_filter(
         audio_label = output_audio;
     }
     filters.push(format!(
-        "[{}]format={}[vfinal]",
-        video_label, config.pixel_format
+        "[{}]{}[vfinal]",
+        video_label,
+        final_video_filter(config)
     ));
     let final_audio_chain = if config.normalize_audio {
         "loudnorm=I=-16:TP=-1.5:LRA=11,aformat=sample_rates=48000:channel_layouts=stereo"
@@ -976,6 +980,17 @@ fn padded_video_filter(
         }
     }
     video_filter
+}
+
+fn final_video_filter(config: &ExportConfig) -> String {
+    if config.tone_map_hdr {
+        format!(
+            "setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,zscale=transfer=linear:npl=100,tonemap=hable,zscale=transfer=bt709:matrix=bt709:primaries=bt709,format={}",
+            config.pixel_format
+        )
+    } else {
+        format!("format={}", config.pixel_format)
+    }
 }
 
 pub struct PreviewStream {
@@ -2172,13 +2187,13 @@ fn apply_composite_pass(
         "[aout]".to_string()
     };
     let filter_complex = if parts.is_empty() {
-        format!("[0:v]format={}[vfinal]", config.pixel_format)
+        format!("[0:v]{}[vfinal]", final_video_filter(config))
     } else {
         format!(
-            "{};[{}]format={}[vfinal]",
+            "{};[{}]{}[vfinal]",
             parts.join(";"),
             current,
-            config.pixel_format
+            final_video_filter(config)
         )
     };
     args.extend([
