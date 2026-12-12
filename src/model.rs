@@ -509,6 +509,8 @@ pub enum EffectKind {
     Vibrato,
     Distortion,
     ParametricEq,
+    AudioEcho,
+    Bitcrusher,
     StereoWidth,
     VideoDenoise,
     Curves,

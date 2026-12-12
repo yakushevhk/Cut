@@ -339,6 +339,24 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                     format_number(drive)
                 ));
             }
+            EffectKind::AudioEcho => {
+                let delay = number_param(&effect.params, "delay", 180.0).clamp(1.0, 5000.0);
+                let decay = number_param(&effect.params, "decay", 0.4).clamp(0.0, 0.95);
+                let wet = number_param(&effect.params, "wet", 0.5).clamp(0.0, 1.0);
+                filters.push(format!(
+                    "aecho=in_gain=0.8:out_gain={}:delays={}:decays={}",
+                    format_number(0.6 + wet * 0.4),
+                    format_number(delay),
+                    format_number(decay)
+                ));
+            }
+            EffectKind::Bitcrusher => {
+                let bits = number_param(&effect.params, "bits", 6.0).clamp(1.0, 16.0);
+                filters.push(format!(
+                    "acrusher=level_in=1:level_out=1:bits={}:mode=log:aa=1",
+                    format_number(bits)
+                ));
+            }
             EffectKind::ParametricEq => {
                 let specs = [
                     ("frequency", "f", 1000.0, 20.0, 20000.0),

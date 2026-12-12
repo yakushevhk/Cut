@@ -9039,6 +9039,8 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::CameraShake => "camera shake",
         EffectKind::Emboss => "emboss",
         EffectKind::Scanlines => "scanlines",
+        EffectKind::AudioEcho => "audio echo",
+        EffectKind::Bitcrusher => "bitcrusher",
         EffectKind::Glitch => "glitch",
         EffectKind::Vhs => "vhs",
         EffectKind::OldFilm => "old film",
@@ -9109,6 +9111,8 @@ fn make_effect(kind: EffectKind) -> Effect {
         EffectKind::CameraShake => json!({"amount": 0.5}),
         EffectKind::Emboss => json!({"amount": 1.0}),
         EffectKind::Scanlines => json!({"amount": 0.4}),
+        EffectKind::AudioEcho => json!({"delay": 180.0, "decay": 0.4, "wet": 0.5}),
+        EffectKind::Bitcrusher => json!({"bits": 6.0}),
         EffectKind::EdgeDetect => json!({"low": 0.1, "high": 0.4}),
         EffectKind::Posterize => json!({"colors": 8.0}),
         EffectKind::ChromaKey => {
