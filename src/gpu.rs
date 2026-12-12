@@ -774,31 +774,56 @@ fn collect_gpu_items(
             continue;
         }
         for clip in &track.clips {
-            if !clip.enabled || !(clip.timeline_start <= time && time < clip.end()) {
+            if !clip.enabled {
+                continue;
+            }
+            let envelope = overlay_transition_envelope(track, clip);
+            let (window_start, window_end) = match envelope {
+                Some((start, end, outgoing)) => (
+                    if outgoing {
+                        clip.timeline_start
+                    } else {
+                        clip.timeline_start.min(start)
+                    },
+                    if outgoing { clip.end().max(end) } else { clip.end() },
+                ),
+                None => (clip.timeline_start, clip.end()),
+            };
+            if !(window_start <= time && time < window_end) {
                 continue;
             }
             if clip.asset.media_type == AssetType::Audio {
                 continue;
             }
+            let envelope_opacity = overlay_envelope_opacity(envelope, time) as f32;
+            let scale_layer_opacity = |layer: &mut GpuLayer| {
+                layer.opacity *= envelope_opacity;
+            };
             match clip.asset.media_type {
                 AssetType::Video | AssetType::Image => {
-                    items.push(GpuPreviewItem::Layer(decode_overlay_layer(
+                    let mut layer = decode_overlay_layer(
                         clip,
                         time,
                         canvas_width,
                         canvas_height,
                         scale_factor,
                         project.frame_rate,
-                    )?));
+                    )?;
+                    scale_layer_opacity(&mut layer);
+                    items.push(GpuPreviewItem::Layer(layer));
                 }
-                AssetType::Text => items.push(GpuPreviewItem::Layer(decode_text_layer(
-                    clip,
-                    time,
-                    canvas_width,
-                    canvas_height,
-                    scale_factor,
-                    project.frame_rate,
-                )?)),
+                AssetType::Text => {
+                    let mut layer = decode_text_layer(
+                        clip,
+                        time,
+                        canvas_width,
+                        canvas_height,
+                        scale_factor,
+                        project.frame_rate,
+                    )?;
+                    scale_layer_opacity(&mut layer);
+                    items.push(GpuPreviewItem::Layer(layer));
+                }
                 AssetType::Generated => {
                     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
                     items.push(GpuPreviewItem::Adjustment(
@@ -1822,6 +1847,45 @@ fn escape_gpu_drawtext(value: &str) -> String {
         .replace(']', "\\]")
         .replace(',', "\\,")
         .replace(';', "\\;")
+}
+
+
+/// Crossfade factor for overlay-track transitions at a timeline position,
+/// mirroring the FFmpeg composite path: windows extend into the transition
+/// handles and opacity ramps linearly across them.
+fn overlay_transition_envelope(
+    track: &crate::model::Track,
+    clip: &crate::model::Clip,
+) -> Option<(f64, f64, bool)> {
+    let ordered = track.ordered_clips();
+    for pair in ordered.windows(2) {
+        let outgoing = pair[0];
+        let incoming = pair[1];
+        let Some(transition) = outgoing.transition_out.as_ref() else {
+            continue;
+        };
+        if !outgoing.enabled || !incoming.enabled {
+            continue;
+        }
+        let cut = incoming.timeline_start;
+        let start = cut - transition.incoming_handle();
+        let end = start + transition.duration.max(0.000_001);
+        if outgoing.id == clip.id {
+            return Some((start, end, true));
+        }
+        if incoming.id == clip.id {
+            return Some((start, end, false));
+        }
+    }
+    None
+}
+
+fn overlay_envelope_opacity(envelope: Option<(f64, f64, bool)>, time: f64) -> f64 {
+    let Some((start, end, outgoing)) = envelope else {
+        return 1.0;
+    };
+    let progress = ((time - start) / (end - start).max(0.000_001)).clamp(0.0, 1.0);
+    if outgoing { 1.0 - progress } else { progress }
 }
 
 fn decode_overlay_layer(
