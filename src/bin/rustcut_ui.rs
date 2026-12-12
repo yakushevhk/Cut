@@ -3793,7 +3793,7 @@ impl eframe::App for RustcutApp {
                     });
                 ui.horizontal_wrapped(|ui| {
                     ui.label("scale");
-                    for scale in [0.25, 0.5, 0.75, 1.0] {
+                    for scale in [0.25, 0.5, 0.75, 1.0, 1.5, 2.0] {
                         ui.selectable_value(
                             &mut self.export_scale,
                             scale,

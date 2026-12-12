@@ -1032,7 +1032,7 @@ fn final_video_filter(config: &ExportConfig) -> String {
         })
         .unwrap_or_default();
     let scale_filter = if (config.preview_scale - 1.0).abs() > 0.000_001 {
-        let scale = config.preview_scale.clamp(0.1, 1.0);
+        let scale = config.preview_scale.clamp(0.1, 4.0);
         format!(
             "scale='max(2,trunc(iw*{})/2*2)':'max(2,trunc(ih*{})/2*2)',",
             format_number(scale),
