@@ -4430,3 +4430,17 @@ fn otio_roundtrip_preserves_clip_positions() {
     assert!((clips[0].duration - 1.5).abs() < 0.02);
     assert!((clips[1].timeline_start - 1.5).abs() < 0.02);
 }
+
+#[test]
+fn webm_output_forces_vp9_and_opus() {
+    use rustcut::render::ffmpeg::{compatible_audio_codec, compatible_video_codec};
+    use std::path::Path;
+    let video = compatible_video_codec(Path::new("out.webm"), "libx264");
+    assert_eq!(video, "libvpx-vp9");
+    assert_eq!(compatible_audio_codec(&video, "aac"), "libopus");
+    // mp4 keeps the defaults untouched
+    assert_eq!(
+        compatible_video_codec(Path::new("out.mp4"), "libx264"),
+        "libx264"
+    );
+}

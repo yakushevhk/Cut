@@ -503,6 +503,27 @@ fn preflight_media_bounds(project: &Project) -> Result<(), ExportError> {
     Ok(())
 }
 
+/// Containers constrain which video codecs they can carry. WebM only
+/// accepts VP8/VP9/AV1, so a default (or mistaken) codec selection is
+/// upgraded instead of failing inside ffmpeg's header writer.
+pub fn compatible_video_codec(output: &Path, video_codec: &str) -> String {
+    let extension = output
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let codec = video_codec.to_ascii_lowercase();
+    if extension == "webm"
+        && !codec.contains("vpx")
+        && !codec.contains("vp8")
+        && !codec.contains("vp9")
+        && !codec.contains("av1")
+    {
+        return "libvpx-vp9".into();
+    }
+    video_codec.to_string()
+}
+
 pub fn compatible_audio_codec(video_codec: &str, audio_codec: &str) -> String {
     let video = video_codec.to_ascii_lowercase();
     if (video.contains("vpx")
@@ -533,10 +554,12 @@ fn export_project_with_depth(
     project.validate()?;
     preflight_hardware_encoder(config)?;
     preflight_media_bounds(project)?;
-    let adjusted_audio = compatible_audio_codec(&config.video_codec, &config.audio_codec);
+    let adjusted_video = compatible_video_codec(output.as_ref(), &config.video_codec);
+    let adjusted_audio = compatible_audio_codec(&adjusted_video, &config.audio_codec);
     let adjusted;
-    let config = if adjusted_audio != config.audio_codec {
+    let config = if adjusted_video != config.video_codec || adjusted_audio != config.audio_codec {
         adjusted = ExportConfig {
+            video_codec: adjusted_video,
             audio_codec: adjusted_audio,
             ..config.clone()
         };
