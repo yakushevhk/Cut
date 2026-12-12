@@ -395,6 +395,40 @@ impl Studio {
         .detach();
     }
 
+    fn add_media_at_playhead(&mut self, path: &str, media_type: AssetType, cx: &mut Context<Self>) {
+        let track_id = self
+            .project()
+            .tracks
+            .iter()
+            .find(|track| {
+                track
+                    .clips
+                    .first()
+                    .map(|c| c.asset.media_type == media_type)
+                    .unwrap_or(false)
+            })
+            .or_else(|| self.project().tracks.first())
+            .map(|track| track.id.clone());
+        let Some(track_id) = track_id else {
+            self.status = "no track".into();
+            cx.notify();
+            return;
+        };
+        self.execute(
+            Command::AddClip {
+                track_id,
+                clip: rustcut::model::Clip::new_media(
+                    format!("clip-{}", uuid_like()),
+                    path.to_string(),
+                    media_type,
+                    self.playhead,
+                    5.0,
+                ),
+            },
+            cx,
+        );
+    }
+
     fn add_media_to_timeline(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
         let media_path = path.to_string_lossy().into_owned();
         let Some(track_id) = self
@@ -545,6 +579,69 @@ impl Studio {
             _ => {}
         }
         cx.notify();
+    }
+
+    fn toggle_keyframe_at_playhead(&mut self, clip_id: &str, property: &str, cx: &mut Context<Self>) {
+        let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t, c.clone())) else {
+            return;
+        };
+        let local_time = (self.playhead - clip.timeline_start).max(0.0);
+        let mut keyframes = clip.keyframes.clone();
+        let track_index = keyframes
+            .iter()
+            .position(|track| track.property == property);
+        if let Some(index) = track_index {
+            let points = &mut keyframes[index].points;
+            if let Some(point_index) = points
+                .iter()
+                .position(|point| (point.time - local_time).abs() < 0.05)
+            {
+                points.remove(point_index);
+                if points.is_empty() {
+                    keyframes.remove(index);
+                }
+                self.execute(
+                    Command::SetKeyframes {
+                        clip_id: clip_id.to_string(),
+                        keyframes,
+                    },
+                    cx,
+                );
+                return;
+            }
+        }
+        let value = match property {
+            "opacity" => clip.opacity,
+            "scale" => clip.transform.scale_x,
+            "position_x" => clip.transform.x,
+            "position_y" => clip.transform.y,
+            "rotation" => clip.transform.rotation_degrees,
+            _ => 1.0,
+        };
+        let point = rustcut::model::Keyframe {
+            time: local_time,
+            value,
+            easing: rustcut::model::Easing::Linear,
+            bezier: None,
+        };
+        if let Some(index) = track_index {
+            keyframes[index].points.push(point);
+            keyframes[index]
+                .points
+                .sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+        } else {
+            keyframes.push(rustcut::model::KeyframeTrack {
+                property: property.to_string(),
+                points: vec![point],
+            });
+        }
+        self.execute(
+            Command::SetKeyframes {
+                clip_id: clip_id.to_string(),
+                keyframes,
+            },
+            cx,
+        );
     }
 
     fn paste_at_playhead(&mut self, cx: &mut Context<Self>) {
@@ -734,8 +831,11 @@ impl Studio {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| clip.asset.path.clone());
+                    let path = clip.asset.path.clone();
+                    let media_type = clip.asset.media_type;
                     column = column.child(
                         div()
+                            .id(format!("media-{}", name))
                             .w_full()
                             .px_2()
                             .py_1()
@@ -744,7 +844,13 @@ impl Studio {
                             .text_xs()
                             .text_color(theme.secondary_foreground)
                             .overflow_hidden()
-                            .child(name),
+                            .child(name)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.add_media_at_playhead(&path, media_type, cx);
+                                }),
+                            ),
                     );
                 }
             }
@@ -1044,6 +1150,46 @@ impl Studio {
                     );
                 }
                 column = column.child(tr_list);
+                // keyframes: add/remove at playhead for animatable properties
+                column = column.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("keyframes at playhead"),
+                );
+                let clip_id_kf = clip_id.clone();
+                let keyframe_props = ["opacity", "scale", "position_x", "position_y", "rotation"];
+                let mut kf_column = v_flex().gap_1();
+                for property in keyframe_props {
+                    let clip_id_p = clip_id_kf.clone();
+                    let existing = clip
+                        .keyframes
+                        .iter()
+                        .find(|track| track.property == property)
+                        .map(|track| track.points.len())
+                        .unwrap_or(0);
+                    kf_column = kf_column.child(
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(
+                                Button::new(format!("kf-{}", property))
+                                    .label("◆")
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.toggle_keyframe_at_playhead(&clip_id_p, property, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("{} ({})", property, existing)),
+                            ),
+                    );
+                }
+                column = column.child(kf_column);
                 column = column.child(
                     div()
                         .text_xs()
