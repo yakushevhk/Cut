@@ -650,6 +650,21 @@ impl Studio {
         cx.notify();
     }
 
+    fn step_font_size(&mut self, clip_id: &str, delta: f64, cx: &mut Context<Self>) {
+        if let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t, c.clone())) {
+            if let Some(mut style) = clip.text_style.clone() {
+                style.font_size = (style.font_size + delta).max(8.0);
+                self.execute(
+                    Command::SetTextStyle {
+                        clip_id: clip_id.to_string(),
+                        style,
+                    },
+                    cx,
+                );
+            }
+        }
+    }
+
     fn add_track(&mut self, kind: rustcut::model::TrackKind, cx: &mut Context<Self>) {
         let label = match kind {
             rustcut::model::TrackKind::Video => "video",
@@ -1183,6 +1198,77 @@ impl Studio {
                 );
                 if clip.text_content.is_some() {
                     column = column.child(Input::new(&self.text_input).small().w_full());
+                    if let Some(style) = &clip.text_style {
+                        let clip_id_ts = clip_id.clone();
+                        let clip_id_ts2 = clip_id.clone();
+                        let clip_id_ts3 = clip_id.clone();
+                        let font_size = style.font_size;
+                        column = column.child(
+                            h_flex()
+                                .gap_1()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(format!("font size {:.0}", font_size)),
+                                )
+                                .child(
+                                    Button::new("font-down")
+                                        .icon(IconName::Minus)
+                                        .xsmall()
+                                        .ghost()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.step_font_size(&clip_id_ts, -4.0, cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("font-up")
+                                        .icon(IconName::Plus)
+                                        .xsmall()
+                                        .ghost()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.step_font_size(&clip_id_ts2, 4.0, cx);
+                                        })),
+                                ),
+                        );
+                        let colors = ["white", "black", "red", "yellow", "#66ccff", "#ff88cc"];
+                        let mut color_row = h_flex().gap_1().items_center().child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("color"),
+                        );
+                        for color in colors {
+                            let clip_id_c = clip_id_ts3.clone();
+                            let color_string = color.to_string();
+                            color_row = color_row.child(
+                                Button::new(format!("tcol-{}", color))
+                                    .label("●")
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some((_, clip)) = this
+                                            .project()
+                                            .find_clip(&clip_id_c)
+                                            .map(|(t, c)| (t, c.clone()))
+                                        {
+                                            if let Some(mut style) = clip.text_style.clone() {
+                                                style.color = color_string.clone();
+                                                this.execute(
+                                                    Command::SetTextStyle {
+                                                        clip_id: clip_id_c.clone(),
+                                                        style,
+                                                    },
+                                                    cx,
+                                                );
+                                            }
+                                        }
+                                    })),
+                            );
+                        }
+                        column = column.child(color_row);
+                    }
                 }
                 column = column.child(
                     v_flex()
