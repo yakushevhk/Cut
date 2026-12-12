@@ -7037,6 +7037,41 @@ impl eframe::App for RustcutApp {
                                 }
                             }
                             });
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("voice presets");
+                                for (label, semitones, bits) in [
+                                    ("deep", -5.0f64, 0.0f64),
+                                    ("helium", 6.0, 0.0),
+                                    ("chipmunk", 8.0, 0.0),
+                                    ("robot", -2.0, 4.0),
+                                    ("radio", 0.0, 0.0),
+                                ] {
+                                    if ui.small_button(label).clicked() {
+                                        let mut voice_effects = Vec::new();
+                                        if semitones.abs() > 0.01 {
+                                            let mut pitch = make_effect(EffectKind::PitchShift);
+                                            pitch.params = serde_json::json!({"semitones": semitones});
+                                            voice_effects.push(pitch);
+                                        }
+                                        if bits > 0.0 {
+                                            let mut crusher = make_effect(EffectKind::Bitcrusher);
+                                            crusher.params = serde_json::json!({"bits": bits});
+                                            voice_effects.push(crusher);
+                                        }
+                                        if label == "radio" {
+                                            let mut eq_low = make_effect(EffectKind::ParametricEq);
+                                            eq_low.params = serde_json::json!({"frequency": 400.0, "gain": 12.0, "width": 0.7});
+                                            let mut eq_high = make_effect(EffectKind::ParametricEq);
+                                            eq_high.params = serde_json::json!({"frequency": 3200.0, "gain": 8.0, "width": 0.8});
+                                            voice_effects.push(eq_low);
+                                            voice_effects.push(eq_high);
+                                        }
+                                        for effect in voice_effects {
+                                            push_effect_once(&mut effects, effect);
+                                        }
+                                    }
+                                }
+                            });
                             if effects != original_effects {
                                 self.execute(Command::SetEffects {
                                     clip_id: selected.clone(),
