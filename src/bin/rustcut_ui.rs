@@ -112,6 +112,7 @@ struct RustcutApp {
     export_tone_map_hdr: bool,
     export_embed_subtitles: bool,
     export_watermark: String,
+    export_fps: String,
     gpu_export: bool,
     export_preset: String,
     export_crf: u8,
@@ -226,6 +227,7 @@ impl Default for RustcutApp {
             export_tone_map_hdr: true,
             export_embed_subtitles: false,
             export_watermark: String::new(),
+            export_fps: String::new(),
             gpu_export: false,
             export_preset: "veryfast".into(),
             export_crf: 20,
@@ -810,6 +812,7 @@ impl RustcutApp {
                     Some(text.to_string())
                 }
             },
+            output_fps: self.export_fps.trim().parse::<f64>().ok().filter(|fps| *fps > 0.0),
         }
     }
 
@@ -4852,6 +4855,11 @@ impl eframe::App for RustcutApp {
                 ui.checkbox(&mut self.export_normalize_audio, "normalize");
                 ui.checkbox(&mut self.export_tone_map_hdr, "tone map");
                 ui.checkbox(&mut self.export_embed_subtitles, "subtitles");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.export_fps)
+                        .desired_width(36.0)
+                        .hint_text("fps"),
+                );
                 ui.add(
                     egui::TextEdit::singleline(&mut self.export_watermark)
                         .hint_text("watermark")

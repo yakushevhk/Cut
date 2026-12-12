@@ -325,6 +325,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut size = None;
             let mut watermark = None;
             let mut normalize = false;
+            let mut output_fps = None;
             while let Some(value) = args.next() {
                 match value.as_str() {
                     "--codec" => codec = args.next(),
@@ -333,6 +334,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "--size" => size = args.next(),
                     "--watermark" => watermark = args.next(),
                     "--normalize" => normalize = true,
+                    "--fps" => {
+                        if let Some(value) = args.next().and_then(|fps| fps.parse::<f64>().ok()) {
+                            output_fps = Some(value);
+                        }
+                    }
                     _ if value.starts_with("--") => {
                         return Err(format!("unknown export flag: {value}").into());
                     }
@@ -373,6 +379,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             if normalize {
                 config.normalize_audio = true;
+            }
+            if let Some(fps) = output_fps {
+                config.output_fps = Some(fps);
             }
             let project = Project::load_json(project_path)?;
             let is_gif = std::path::Path::new(&output)

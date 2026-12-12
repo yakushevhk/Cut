@@ -115,6 +115,7 @@ pub struct ExportConfig {
     pub tone_map_hdr: bool,
     pub embed_subtitles: bool,
     pub watermark_text: Option<String>,
+    pub output_fps: Option<f64>,
 }
 
 impl Default for ExportConfig {
@@ -139,6 +140,7 @@ impl Default for ExportConfig {
             tone_map_hdr: true,
             embed_subtitles: false,
             watermark_text: None,
+            output_fps: None,
         }
     }
 }
@@ -1029,6 +1031,7 @@ fn export_inner(
             tone_map_hdr: true,
             embed_subtitles: false,
             watermark_text: None,
+            output_fps: None,
         };
         &intermediate_config
     } else {
@@ -2175,6 +2178,11 @@ fn write_builtin_lut(dir: &std::path::Path, name: &str) -> Option<std::path::Pat
 }
 
 fn final_video_filter(config: &ExportConfig) -> String {
+    let fps_filter = config
+        .output_fps
+        .filter(|fps| fps.is_finite() && *fps > 0.0)
+        .map(|fps| format!("fps={},", format_number(fps)))
+        .unwrap_or_default();
     let aspect_filter = config
         .output_aspect
         .filter(|(width, height)| *width > 0 && *height > 0)
@@ -2223,7 +2231,7 @@ fn final_video_filter(config: &ExportConfig) -> String {
             _ => "",
         };
         format!(
-            "{aspect_filter}{scale_filter}{watermark_filter}{hdr_conversion}format={}",
+            "{fps_filter}{aspect_filter}{scale_filter}{watermark_filter}{hdr_conversion}format={}",
             config.pixel_format
         )
     }
