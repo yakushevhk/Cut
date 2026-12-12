@@ -7,6 +7,7 @@ extern crate gpui_kit as gpui;
 
 use gpui::component::button::{Button, ButtonVariants};
 use gpui::component::label::Label;
+use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::slider::{Slider, SliderEvent, SliderState};
 use gpui::component::theme::{Theme, ThemeMode};
 use gpui::component::{ActiveTheme, IconName, Sizable};
@@ -85,6 +86,9 @@ struct Studio {
     window_width: f32,
     clipboard: Option<rustcut::model::Clip>,
     waveforms: std::collections::HashMap<String, Option<ImageSource>>,
+    text_input: Entity<InputState>,
+    text_input_clip: Option<String>,
+    _text_sub: Subscription,
     playback_anchor: Option<(std::time::Instant, f64)>,
     render_in_flight: bool,
     control_rx: std::sync::mpsc::Receiver<String>,
@@ -104,6 +108,17 @@ impl Studio {
         });
         let volume_slider = cx.new(|_| {
             SliderState::new().min(0.0).max(2.0).default_value(1.0).step(0.01)
+        });
+        let text_input = cx.new(|cx| InputState::new(window, cx).placeholder("text"));
+        let text_sub = cx.subscribe(&text_input, |this, _state, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                if let Some(clip_id) = this.text_input_clip.clone() {
+                    if this.selected_clip.as_deref() == Some(clip_id.as_str()) {
+                        let value = this.text_input.read(cx).value().to_string();
+                        this.execute(Command::SetTextContent { clip_id, text: value }, cx);
+                    }
+                }
+            }
         });
         let mut subs = Vec::new();
         subs.push(cx.subscribe(&opacity_slider, |this, _state, event: &SliderEvent, cx| {
@@ -141,6 +156,9 @@ impl Studio {
             window_width: 1500.0,
             clipboard: None,
             waveforms: std::collections::HashMap::new(),
+            text_input,
+            text_input_clip: None,
+            _text_sub: text_sub,
             playback_anchor: None,
             render_in_flight: false,
             control_rx: spawn_control_listener(),
@@ -865,6 +883,9 @@ impl Studio {
                         .text_color(theme.foreground)
                         .child(clip_name),
                 );
+                if clip.text_content.is_some() {
+                    column = column.child(Input::new(&self.text_input).small().w_full());
+                }
                 column = column.child(
                     v_flex()
                         .gap_1()
@@ -1260,6 +1281,18 @@ impl Studio {
                                     this.volume_slider.update(cx, |state, cx| {
                                         state.set_value(volume, window, cx);
                                     });
+                                    if let Some(text) = &clip.text_content {
+                                        let text = text.clone();
+                                        this.text_input_clip = Some(clip_id.clone());
+                                        let current = this.text_input.read(cx).value().to_string();
+                                        if current != text {
+                                            this.text_input.update(cx, |state, cx| {
+                                                state.set_value(text, window, cx);
+                                            });
+                                        }
+                                    } else {
+                                        this.text_input_clip = None;
+                                    }
                                 }
                                 if let Some(bounds) = this.timeline_bounds {
                                     let local_x: f32 = (event.position.x - bounds.origin.x).into();
