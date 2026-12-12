@@ -25,7 +25,7 @@ use std::time::Duration;
 const TRACK_HEADER_WIDTH: f32 = 110.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
-actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete]);
+actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject]);
 
 fn main() {
     gpui::application()
@@ -49,6 +49,7 @@ fn main() {
                 KeyBinding::new("ctrl-=", ZoomIn, None),
                 KeyBinding::new("s", SplitAtPlayhead, None),
                 KeyBinding::new("ctrl-s", SaveProject, None),
+                KeyBinding::new("ctrl-o", OpenProject, None),
                 KeyBinding::new("ctrl-c", CopyClip, None),
                 KeyBinding::new("ctrl-v", PasteClip, None),
                 KeyBinding::new("shift-backspace", RippleDelete, None),
@@ -619,6 +620,42 @@ impl Studio {
             },
             cx,
         );
+    }
+
+    fn open_project_dialog(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Open project".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await {
+                if let Some(path) = paths.first() {
+                    let path = path.clone();
+                    this.update(cx, |this, cx| {
+                        match Project::load_json(&path) {
+                            Ok(project) => {
+                                this.engine = CommandEngine::new(project);
+                                this.project_path = Some(path.clone());
+                                this.selected_clip = None;
+                                this.playhead = 0.0;
+                                this.preview_at = -1.0;
+                                this.waveforms.clear();
+                                this.status = format!("opened {}", path.display()).into();
+                                this.render_preview_frame(cx);
+                            }
+                            Err(error) => {
+                                this.status = format!("open failed: {error}").into();
+                            }
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        })
+        .detach();
     }
 
     fn save_project(&mut self, cx: &mut Context<Self>) {
@@ -1430,8 +1467,15 @@ impl Studio {
                                 return;
                             };
                             let local_x: f32 = (event.position.x - bounds.origin.x).into();
-                            let cursor_time =
+                            let raw_cursor_time =
                                 ((local_x + this.timeline_scroll) / px_per_second) as f64;
+                            let cursor_time = snap_time(
+                                this.project(),
+                                raw_cursor_time,
+                                &clip_id,
+                                8.0 / px_per_second as f64,
+                                this.playhead,
+                            );
                             let (new_start, new_end) = match side {
                                 TrimSide::Start => (
                                     cursor_time
@@ -1470,12 +1514,35 @@ impl Studio {
                         let grab_offset = grab_time - clip.timeline_start;
                         let new_start = (cursor_time - grab_offset).max(0.0);
                         if (new_start - clip.timeline_start).abs() > 0.001 {
+                            let threshold = 8.0 / px_per_second as f64;
+                            let snapped = snap_time(
+                                this.project(),
+                                new_start,
+                                &clip_id,
+                                threshold,
+                                this.playhead,
+                            );
+                            // also try aligning the clip END to edges
+                            let end = snapped + clip.duration;
+                            let snapped_end = snap_time(
+                                this.project(),
+                                end,
+                                &clip_id,
+                                threshold,
+                                this.playhead,
+                            );
+                            let final_start = if (snapped_end - end).abs() < (snapped - new_start).abs()
+                            {
+                                (snapped_end - clip.duration).max(0.0)
+                            } else {
+                                snapped
+                            };
                             let track_id = clip_track(this, &clip_id);
                             this.execute(
                                 Command::MoveClip {
                                     clip_id: clip_id.clone(),
                                     target_track_id: track_id,
-                                    new_start,
+                                    new_start: final_start,
                                 },
                                 cx,
                             );
@@ -1564,6 +1631,9 @@ impl Render for Studio {
             }))
             .on_action(cx.listener(|this, _: &SaveProject, _, cx| {
                 this.save_project(cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenProject, window, cx| {
+                this.open_project_dialog(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CopyClip, _, cx| {
                 if let Some(selected) = &this.selected_clip {
@@ -1662,6 +1732,30 @@ fn spawn_control_listener() -> std::sync::mpsc::Receiver<String> {
         }
     });
     rx
+}
+
+fn snap_time(project: &Project, time: f64, exclude_clip: &str, threshold: f64, playhead: f64) -> f64 {
+    let mut best = time;
+    let mut best_delta = threshold;
+    let mut consider = |candidate: f64, reference: f64| {
+        let delta = (candidate - reference).abs();
+        if delta < best_delta {
+            best_delta = delta;
+            best = reference;
+        }
+    };
+    consider(time, playhead);
+    consider(time, 0.0);
+    for track in &project.tracks {
+        for clip in &track.clips {
+            if clip.id == exclude_clip {
+                continue;
+            }
+            consider(time, clip.timeline_start);
+            consider(time, clip.timeline_start + clip.duration);
+        }
+    }
+    best
 }
 
 fn waveform_png(path: &str, width: u32, height: u32) -> Option<Vec<u8>> {
