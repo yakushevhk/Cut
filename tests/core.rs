@@ -2755,3 +2755,130 @@ fn export_chains_full_transition_catalog() {
     .unwrap();
     assert!(output.exists());
 }
+
+#[test]
+fn export_supports_simultaneous_keyframed_effects() {
+    let unique = format!("rustcut-keyframe-matrix-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x64:rate=10:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-pix_fmt",
+            "yuv420p",
+            "-shortest",
+            media.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let effects = [
+        (EffectKind::Brightness, "brightness", "amount", 0.0, 0.4),
+        (EffectKind::Contrast, "contrast", "amount", 0.8, 1.4),
+        (EffectKind::Saturation, "saturation", "amount", 0.6, 1.5),
+        (EffectKind::Gamma, "gamma", "amount", 0.8, 1.3),
+        (EffectKind::HueRotate, "hue_rotate", "degrees", 0.0, 90.0),
+        (EffectKind::Blur, "blur", "sigma", 0.2, 1.5),
+        (
+            EffectKind::Temperature,
+            "temperature",
+            "kelvin",
+            4500.0,
+            7500.0,
+        ),
+        (
+            EffectKind::VideoDenoise,
+            "video_denoise",
+            "strength",
+            1.0,
+            6.0,
+        ),
+        (
+            EffectKind::LensDistortion,
+            "lens_distortion",
+            "k1",
+            0.0,
+            0.3,
+        ),
+        (EffectKind::Amplify, "amplify", "factor", 1.0, 4.0),
+        (EffectKind::ChromaKey, "chroma_key", "similarity", 0.1, 0.4),
+        (EffectKind::Bass, "bass", "gain", 0.0, 6.0),
+        (EffectKind::Compressor, "compressor", "ratio", 1.5, 4.0),
+        (EffectKind::Distortion, "distortion", "drive", 0.2, 2.0),
+        (EffectKind::ParametricEq, "parametric_eq", "gain", 0.0, -8.0),
+    ];
+    let mut project = Project::new("keyframe-matrix", "matrix", 64, 64, 10.0);
+    let mut source = clip("keyframe-source", 0.0, 2.0);
+    source.asset.path = media.to_string_lossy().into_owned();
+    source.effects = effects
+        .iter()
+        .enumerate()
+        .map(|(index, (kind, _, _, _, _))| Effect {
+            id: format!("kf{index}"),
+            kind: kind.clone(),
+            enabled: true,
+            params: serde_json::json!({}),
+        })
+        .collect();
+    source.keyframes = effects
+        .iter()
+        .map(|(_, effect, parameter, start, end)| KeyframeTrack {
+            property: format!("effect.{effect}.{parameter}"),
+            points: vec![
+                Keyframe {
+                    time: 0.0,
+                    value: *start,
+                    easing: Easing::Linear,
+                    bezier: None,
+                },
+                Keyframe {
+                    time: 2.0,
+                    value: *end,
+                    easing: Easing::Linear,
+                    bezier: None,
+                },
+            ],
+        })
+        .collect();
+    project.tracks.push(Track {
+        id: "video-keyframes".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![source],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    assert!(output.exists());
+    let gpu_output = std::env::temp_dir().join(&unique).with_extension("gpu.mp4");
+    if rustcut::gpu::render_project_gpu_preview(&project, 0.5, 1.0).is_ok() {
+        rustcut::render::export_project_gpu_with_config(
+            &project,
+            &gpu_output,
+            &rustcut::render::ExportConfig::default(),
+        )
+        .unwrap();
+        assert!(gpu_output.exists());
+    }
+}

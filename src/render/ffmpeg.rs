@@ -4750,14 +4750,20 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                     .clamp(1.0, 63.0)
                     .round();
                 let factor = number_param(&effect.params, "factor", 2.0).clamp(0.0, 64.0);
+                // amplify is temporal: it buffers `radius` frames before emitting,
+                // so clone the tail frames to avoid starving the end of the clip.
+                let tail_pad = format!("tpad=stop_mode=clone:stop={}", radius as u32 * 2 + 1);
                 if let Some((filter, _)) = keyframed_sendcmd_prefix(
                     clip, effect, "amplify", "factor", "factor", 2.0, "amplify", frame_rate, 0.0,
                     64.0,
                 ) {
-                    filters.push(format!("{filter}:radius={}", format_number(radius)));
+                    filters.push(format!(
+                        "{tail_pad},{filter}:radius={}",
+                        format_number(radius)
+                    ));
                 } else {
                     filters.push(format!(
-                        "amplify=radius={}:factor={}",
+                        "{tail_pad},amplify=radius={}:factor={}",
                         format_number(radius),
                         format_number(factor)
                     ));

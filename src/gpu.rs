@@ -1933,7 +1933,12 @@ impl GpuStreamDecoder {
             ])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(if std::env::var_os("RUSTCUT_GPU_DEBUG").is_some() {
+                eprintln!("gpu stream filter: {filter}");
+                Stdio::inherit()
+            } else {
+                Stdio::null()
+            })
             .spawn()
             .map_err(|error| format!("ffmpeg stream decode failed: {error}"))?;
         let stdout = child
@@ -2078,8 +2083,9 @@ fn decode_rgba_frame(
             .map_err(|error| format!("ffmpeg frame decode failed: {error}"))
     };
     let mut output = run_decode(source_time)?;
-    if output.status.success()
-        && output.stdout.is_empty()
+    // Temporal filters (amplify/hqdn3d) can crash or starve when a seek lands
+    // past the last input frame, so retry tail misses from the last real frame.
+    if output.stdout.is_empty()
         && let Some(time) = source_time
         && let Ok(info) = probe_media(path)
         && let Some(frame_rate) = info.frame_rate.filter(|rate| *rate > 0.0)
