@@ -24,7 +24,7 @@ use std::time::Duration;
 const TRACK_HEADER_WIDTH: f32 = 110.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
-actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject]);
+actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete]);
 
 fn main() {
     gpui::application()
@@ -48,6 +48,9 @@ fn main() {
                 KeyBinding::new("ctrl-=", ZoomIn, None),
                 KeyBinding::new("s", SplitAtPlayhead, None),
                 KeyBinding::new("ctrl-s", SaveProject, None),
+                KeyBinding::new("ctrl-c", CopyClip, None),
+                KeyBinding::new("ctrl-v", PasteClip, None),
+                KeyBinding::new("shift-backspace", RippleDelete, None),
             ]);
             gpui::open_window(options, cx, move |window, cx| {
                 Theme::change(ThemeMode::Dark, Some(window), cx);
@@ -80,6 +83,8 @@ struct Studio {
     trimming_clip: Option<(String, TrimSide)>,
     timeline_scroll: f32,
     window_width: f32,
+    clipboard: Option<rustcut::model::Clip>,
+    waveforms: std::collections::HashMap<String, Option<ImageSource>>,
     playback_anchor: Option<(std::time::Instant, f64)>,
     render_in_flight: bool,
     control_rx: std::sync::mpsc::Receiver<String>,
@@ -134,6 +139,8 @@ impl Studio {
             trimming_clip: None,
             timeline_scroll: 0.0,
             window_width: 1500.0,
+            clipboard: None,
+            waveforms: std::collections::HashMap::new(),
             playback_anchor: None,
             render_in_flight: false,
             control_rx: spawn_control_listener(),
@@ -486,6 +493,20 @@ impl Studio {
                     );
                 }
             }
+            "copy" => {
+                if let Some(selected) = &self.selected_clip {
+                    if let Some((_, clip)) = self.project().find_clip(selected) {
+                        self.clipboard = Some(clip.clone());
+                    }
+                }
+            }
+            "paste" => self.paste_at_playhead(cx),
+            "rippledelete" => {
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    self.execute(Command::RippleDeleteClip { clip_id }, cx);
+                    self.selected_clip = None;
+                }
+            }
             "delete" => {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     self.execute(Command::RemoveClip { clip_id }, cx);
@@ -505,6 +526,38 @@ impl Studio {
             _ => {}
         }
         cx.notify();
+    }
+
+    fn paste_at_playhead(&mut self, cx: &mut Context<Self>) {
+        let Some(template) = self.clipboard.clone() else {
+            self.status = "clipboard empty".into();
+            cx.notify();
+            return;
+        };
+        let source_track = self
+            .project()
+            .find_clip(&template.id)
+            .map(|(track, _)| track.id.clone());
+        let track_id = source_track.or_else(|| {
+            self.project()
+                .tracks
+                .iter()
+                .find(|track| {
+                    track.clips.iter().next().map(|c| &c.asset.media_type)
+                        == Some(&template.asset.media_type)
+                })
+                .map(|track| track.id.clone())
+        });
+        let Some(track_id) = track_id else {
+            self.status = "no matching track for paste".into();
+            cx.notify();
+            return;
+        };
+        let mut clip = template.clone();
+        clip.id = format!("clip-{}", uuid_like());
+        clip.timeline_start = self.playhead;
+        clip.transition_out = None;
+        self.execute(Command::AddClip { track_id, clip }, cx);
     }
 
     fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
@@ -1158,6 +1211,25 @@ impl Studio {
                         .text_xs()
                         .text_color(gpui::white())
                         .overflow_hidden()
+                        .when(
+                            clip.asset.media_type == AssetType::Audio,
+                            |el| {
+                                if let Some(Some(source)) =
+                                    self.waveforms.get(&clip.asset.path).cloned()
+                                {
+                                    el.child(
+                                        img(source)
+                                            .absolute()
+                                            .left(px(0.0))
+                                            .top(px(0.0))
+                                            .w(px(width))
+                                            .h(px(track_height - 8.0)),
+                                    )
+                                } else {
+                                    el
+                                }
+                            },
+                        )
                         .child(clip.name.clone())
                         .when(clip.transition_out.is_some(), |el| {
                             el.child(
@@ -1432,6 +1504,21 @@ impl Render for Studio {
         let theme = cx.theme();
         let width: f32 = window.bounds().size.width.into();
         self.window_width = width;
+        let mut missing = Vec::new();
+        for track in &self.project().tracks {
+            for clip in &track.clips {
+                if clip.asset.media_type == AssetType::Audio
+                    && !self.waveforms.contains_key(&clip.asset.path)
+                {
+                    missing.push(clip.asset.path.clone());
+                }
+            }
+        }
+        for path in missing {
+            let source = waveform_png(&path, 512, 36)
+                .map(|bytes| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)).into());
+            self.waveforms.insert(path, source);
+        }
         v_flex()
             .id("studio-root")
             .track_focus(&self.focus_handle)
@@ -1444,6 +1531,25 @@ impl Render for Studio {
             }))
             .on_action(cx.listener(|this, _: &SaveProject, _, cx| {
                 this.save_project(cx);
+            }))
+            .on_action(cx.listener(|this, _: &CopyClip, _, cx| {
+                if let Some(selected) = &this.selected_clip {
+                    if let Some((_, clip)) = this.project().find_clip(selected) {
+                        this.clipboard = Some(clip.clone());
+                        this.status = "clip copied".into();
+                    }
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &PasteClip, _, cx| {
+                this.paste_at_playhead(cx);
+            }))
+            .on_action(cx.listener(|this, _: &RippleDelete, _, cx| {
+                if let Some(clip_id) = this.selected_clip.clone() {
+                    this.execute(Command::RippleDeleteClip { clip_id }, cx);
+                    this.selected_clip = None;
+                }
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &StepBack, _, cx| {
                 let step = 1.0 / this.project().frame_rate.max(1.0);
@@ -1523,6 +1629,25 @@ fn spawn_control_listener() -> std::sync::mpsc::Receiver<String> {
         }
     });
     rx
+}
+
+fn waveform_png(path: &str, width: u32, height: u32) -> Option<Vec<u8>> {
+    let peaks = rustcut::media::extract_waveform(path, width as usize).ok()?;
+    let mut img = image::RgbaImage::new(width, height);
+    let mid = height as f32 / 2.0;
+    for (x, peak) in peaks.iter().enumerate() {
+        let amplitude = (*peak as f32 * mid).max(1.0);
+        let top = (mid - amplitude).max(0.0) as u32;
+        let bottom = (mid + amplitude).min(height as f32) as u32;
+        for y in top..bottom {
+            img.put_pixel(x as u32, y, image::Rgba([255, 255, 255, 140]));
+        }
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .ok()?;
+    Some(png.into_inner())
 }
 
 fn uuid_like() -> String {
