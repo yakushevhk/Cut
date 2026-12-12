@@ -3827,6 +3827,72 @@ fn split_clip_moves_outgoing_transition_to_right_half() {
 }
 
 #[test]
+fn move_clip_breaking_adjacency_strips_transition_instead_of_failing() {
+    let unique = format!("rustcut-movetr-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].clips[0].duration = 1.0;
+    let mut second = clip("second", 1.0, 1.0);
+    second.asset.path = media.to_string_lossy().into_owned();
+    project.tracks[0].clips[0].transition_out = Some(rustcut::model::Transition {
+        id: "tr".into(),
+        kind: rustcut::model::TransitionKind::Dissolve,
+        duration: 0.2,
+        alignment: rustcut::model::TransitionAlignment::Center,
+    });
+    project.tracks[0].clips.push(second);
+    let mut engine = rustcut::commands::CommandEngine::new(project);
+    // Moving the second clip away opens a gap: the transition bridging the
+    // cut can no longer exist, so the edit strips it rather than being
+    // rejected outright (standard NLE semantics).
+    engine
+        .execute(rustcut::commands::Command::MoveClip {
+            clip_id: "second".into(),
+            target_track_id: "base-track".into(),
+            new_start: 2.0,
+        })
+        .expect("move breaking adjacency should succeed by stripping the transition");
+    let clips = &engine.project().tracks[0].clips;
+    assert!(
+        clips
+            .iter()
+            .all(|clip| clip.transition_out.is_none()),
+        "broken transition should be stripped"
+    );
+    // Undo restores both the position and the transition.
+    assert!(engine.undo());
+    let restored = &engine.project().tracks[0].clips[0];
+    assert!(restored.transition_out.is_some());
+}
+
+#[test]
+fn trim_end_breaking_adjacency_strips_transition_instead_of_failing() {
+    let unique = format!("rustcut-trimtr-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].clips[0].duration = 1.0;
+    let mut second = clip("second", 1.0, 1.0);
+    second.asset.path = media.to_string_lossy().into_owned();
+    project.tracks[0].clips[0].transition_out = Some(rustcut::model::Transition {
+        id: "tr".into(),
+        kind: rustcut::model::TransitionKind::Dissolve,
+        duration: 0.2,
+        alignment: rustcut::model::TransitionAlignment::Center,
+    });
+    project.tracks[0].clips.push(second);
+    let mut engine = rustcut::commands::CommandEngine::new(project);
+    engine
+        .execute(rustcut::commands::Command::TrimClip {
+            clip_id: "base".into(),
+            new_timeline_start: 0.0,
+            new_end: 0.5,
+        })
+        .expect("trim breaking adjacency should succeed by stripping the transition");
+    let clips = &engine.project().tracks[0].clips;
+    assert!(clips[0].transition_out.is_none());
+}
+
+#[test]
 fn duplicate_clip_rekeys_transition_ids() {
     let unique = format!("rustcut-duptr-{}", std::process::id());
     let media = tiny_media(&unique);

@@ -322,6 +322,7 @@ impl CommandEngine {
         let before = self.project.clone();
         let mut next = before.clone();
         apply(&mut next, command)?;
+        strip_broken_transitions(&mut next, &before);
         next.validate()?;
         self.project = next;
         if !should_coalesce {
@@ -354,6 +355,59 @@ impl CommandEngine {
             true
         } else {
             false
+        }
+    }
+}
+
+/// Drop transitions whose adjacency or duration constraints were broken by
+/// an edit. NLE semantics: moving, trimming, or deleting clips breaks the
+/// transitions touching the edit rather than rejecting the edit itself —
+/// the same rule already applied by split/duplicate/ripple-insert. Undo
+/// still restores the original transition because stripping happens on the
+/// post-edit snapshot only.
+fn strip_broken_transitions(project: &mut Project, before: &Project) {
+    for track in &mut project.tracks {
+        let ordered = track.ordered_clips();
+        let mut broken = Vec::new();
+        for (index, clip) in ordered.iter().enumerate() {
+            let Some(transition) = &clip.transition_out else {
+                continue;
+            };
+            // Only strip transitions the edit broke as a side effect. A
+            // transition the command itself just created or modified must
+            // still face validation so explicit mistakes (a transition onto
+            // a non-adjacent clip) produce an error instead of a silent no-op.
+            let preexisting = before
+                .find_clip(&clip.id)
+                .and_then(|(_, prior)| prior.transition_out.as_ref())
+                .is_some_and(|prior| {
+                    prior.id == transition.id
+                        && prior.kind == transition.kind
+                        && (prior.duration - transition.duration).abs() < 0.000_001
+                });
+            if !preexisting {
+                continue;
+            }
+            let invalid = transition.id.trim().is_empty()
+                || !transition.duration.is_finite()
+                || transition.duration <= 0.0
+                || match ordered.get(index + 1) {
+                    None => true,
+                    Some(next) => {
+                        (clip.end() - next.timeline_start).abs() > 0.000_001
+                            || transition.duration > clip.duration.min(next.duration)
+                    }
+                };
+            if invalid {
+                broken.push(clip.id.clone());
+            }
+        }
+        if !broken.is_empty() {
+            for clip in &mut track.clips {
+                if broken.contains(&clip.id) {
+                    clip.transition_out = None;
+                }
+            }
         }
     }
 }
