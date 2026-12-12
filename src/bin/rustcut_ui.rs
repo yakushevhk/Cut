@@ -7755,6 +7755,17 @@ fn track_center_motion(
         }
         sum / count.max(1) as f64
     };
+    let template_sample_energy = {
+        let mut sum = 0.0;
+        for ty in (0..template_size).step_by(2) {
+            for tx in (0..template_size).step_by(2) {
+                let value =
+                    frames[(start_y + ty) * width + start_x + tx] as f64 - template_sample_mean;
+                sum += value * value;
+            }
+        }
+        sum.max(0.000_001)
+    };
     let radius = 12isize;
     let mut smooth_x = center_x;
     let mut smooth_y = center_y;
@@ -7807,16 +7818,21 @@ fn track_center_motion(
                             }
                         }
                         let candidate_mean = candidate_sum / sample_count.max(1) as f64;
-                        let mut error = 0.0;
+                        let mut dot = 0.0;
+                        let mut candidate_energy = 0.0;
                         for ty in (0..template_size).step_by(2) {
                             for tx in (0..template_size).step_by(2) {
                                 let template_value = frames[(start_y + ty) * width + start_x + tx]
                                     as f64
                                     - template_sample_mean;
                                 let candidate_value = sample_at(tx, ty) - candidate_mean;
-                                error += (template_value - candidate_value).abs();
+                                dot += template_value * candidate_value;
+                                candidate_energy += candidate_value * candidate_value;
                             }
                         }
+                        let correlation =
+                            dot / (template_sample_energy * candidate_energy.max(0.000_001)).sqrt();
+                        let error = 1.0 - correlation;
                         if error < best_error {
                             best_error = error;
                             best_x = candidate_x;
@@ -7850,15 +7866,20 @@ fn track_center_motion(
                     }
                 }
                 let candidate_mean = candidate_sum / sample_count.max(1) as f64;
-                let mut error = 0.0;
+                let mut dot = 0.0;
+                let mut candidate_energy = 0.0;
                 for ty in (0..template_size).step_by(2) {
                     for tx in (0..template_size).step_by(2) {
                         let template_value = frames[(start_y + ty) * width + start_x + tx] as f64
                             - template_sample_mean;
                         let candidate_value = sample_at(tx, ty) - candidate_mean;
-                        error += (template_value - candidate_value).abs();
+                        dot += template_value * candidate_value;
+                        candidate_energy += candidate_value * candidate_value;
                     }
                 }
+                let correlation =
+                    dot / (template_sample_energy * candidate_energy.max(0.000_001)).sqrt();
+                let error = 1.0 - correlation;
                 if error < best_error {
                     best_error = error;
                     best_rotation = smooth_rotation + degrees;
