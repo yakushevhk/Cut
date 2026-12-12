@@ -107,6 +107,7 @@ pub struct ExportConfig {
     pub export_start: Option<f64>,
     pub export_end: Option<f64>,
     pub preview_scale: f64,
+    pub output_aspect: Option<(u32, u32)>,
     pub normalize_audio: bool,
     pub tone_map_hdr: bool,
 }
@@ -124,6 +125,7 @@ impl Default for ExportConfig {
             export_start: None,
             export_end: None,
             preview_scale: 1.0,
+            output_aspect: None,
             normalize_audio: false,
             tone_map_hdr: false,
         }
@@ -454,6 +456,7 @@ fn export_inner(
             export_start: None,
             export_end: None,
             preview_scale: 1.0,
+            output_aspect: None,
             normalize_audio: false,
             tone_map_hdr: false,
         };
@@ -1017,6 +1020,17 @@ fn padded_video_filter(
 }
 
 fn final_video_filter(config: &ExportConfig) -> String {
+    let aspect_filter = config
+        .output_aspect
+        .filter(|(width, height)| *width > 0 && *height > 0)
+        .map(|(width, height)| {
+            let aspect = width as f64 / height as f64;
+            format!(
+                "crop=w='trunc(if(gt(iw/ih,{aspect}),ih*{aspect},iw)/2)*2':h='trunc(if(gt(iw/ih,{aspect}),ih,iw/{aspect})/2)*2':x='(iw-ow)/2':y='(ih-oh)/2',",
+                aspect = format_number(aspect)
+            )
+        })
+        .unwrap_or_default();
     let scale_filter = if (config.preview_scale - 1.0).abs() > 0.000_001 {
         let scale = config.preview_scale.clamp(0.1, 1.0);
         format!(
@@ -1029,11 +1043,14 @@ fn final_video_filter(config: &ExportConfig) -> String {
     };
     if config.tone_map_hdr {
         format!(
-            "{}setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,zscale=transfer=linear:npl=100,tonemap=hable,zscale=transfer=bt709:matrix=bt709:primaries=bt709,format={}",
-            scale_filter, config.pixel_format
+            "{aspect_filter}{scale_filter}setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,zscale=transfer=linear:npl=100,tonemap=hable,zscale=transfer=bt709:matrix=bt709:primaries=bt709,format={}",
+            config.pixel_format
         )
     } else {
-        format!("{}format={}", scale_filter, config.pixel_format)
+        format!(
+            "{aspect_filter}{scale_filter}format={}",
+            config.pixel_format
+        )
     }
 }
 
