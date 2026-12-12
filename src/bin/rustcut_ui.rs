@@ -73,6 +73,7 @@ struct RustcutApp {
     status: String,
     preview_time: f64,
     preview_scale: f64,
+    gpu_preview_enabled: bool,
     show_safe_guides: bool,
     preview_texture: Option<egui::TextureHandle>,
     preview_image: Option<ColorImage>,
@@ -160,6 +161,7 @@ impl Default for RustcutApp {
             status: "open a project file or start with out/demo.project.json".into(),
             preview_time: -1.0,
             preview_scale: 0.5,
+            gpu_preview_enabled: false,
             show_safe_guides: false,
             preview_texture: None,
             preview_image: None,
@@ -6425,6 +6427,7 @@ impl eframe::App for RustcutApp {
                         ui.selectable_value(&mut self.preview_scale, 0.5, "half");
                         ui.selectable_value(&mut self.preview_scale, 1.0, "full");
                     });
+                ui.checkbox(&mut self.gpu_preview_enabled, "gpu");
                 ui.checkbox(&mut self.show_safe_guides, "safe guides");
                 ui.checkbox(&mut self.motion_pick_enabled, "pick track point");
             });
@@ -6459,9 +6462,23 @@ impl eframe::App for RustcutApp {
                     let project = project.clone();
                     let time = self.playhead;
                     let preview_scale = self.preview_scale;
+                    let gpu_preview = self.gpu_preview_enabled;
                     let (sender, receiver) = mpsc::channel();
                     std::thread::spawn(move || {
-                        let _ = sender.send((time, load_preview_frame(&project, time, preview_scale)));
+                        let image = if gpu_preview {
+                            rustcut::gpu::render_project_gpu_preview(&project, time, preview_scale)
+                                .ok()
+                                .map(|frame| {
+                                    ColorImage::from_rgba_unmultiplied(
+                                        [frame.width as usize, frame.height as usize],
+                                        &frame.rgba,
+                                    )
+                                })
+                                .or_else(|| load_preview_frame(&project, time, preview_scale))
+                        } else {
+                            load_preview_frame(&project, time, preview_scale)
+                        };
+                        let _ = sender.send((time, image));
                     });
                     self.preview_task = Some(receiver);
                 }

@@ -8,7 +8,9 @@ use crate::animation::{animated_property, speed_ramp_source_offset};
 use crate::media::probe_media;
 use crate::model::{AssetType, Clip, FitMode, Project};
 use crate::render::{adjustment_effect_filters, clip_visual_prefilters};
+use std::collections::HashMap;
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use wgpu::util::DeviceExt;
 
 #[derive(Debug, Clone)]
@@ -877,6 +879,33 @@ fn decode_overlay_layer(
     })
 }
 
+fn gpu_frame_cache() -> &'static Mutex<HashMap<String, Vec<u8>>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, Vec<u8>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn gpu_frame_cache_key(
+    path: &str,
+    source_time: Option<f64>,
+    filter: &str,
+    width: u32,
+    height: u32,
+) -> String {
+    let mut key = format!(
+        "{path}|{:?}|{filter}|{width}x{height}",
+        source_time.map(|time| (time * 1000.0).round() as u64)
+    );
+    if let Ok(metadata) = std::fs::metadata(path) {
+        key.push_str(&format!("|{}", metadata.len()));
+        if let Ok(modified) = metadata.modified()
+            && let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH)
+        {
+            key.push_str(&format!("|{}", duration.as_nanos()));
+        }
+    }
+    key
+}
+
 fn decode_rgba_frame(
     path: &str,
     source_time: Option<f64>,
@@ -884,6 +913,12 @@ fn decode_rgba_frame(
     width: u32,
     height: u32,
 ) -> Result<Vec<u8>, String> {
+    let cache_key = gpu_frame_cache_key(path, source_time, filter, width, height);
+    if let Ok(cache) = gpu_frame_cache().lock()
+        && let Some(pixels) = cache.get(&cache_key)
+    {
+        return Ok(pixels.clone());
+    }
     let mut args = vec![
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
@@ -918,6 +953,12 @@ fn decode_rgba_frame(
             "decoded frame size mismatch: got {}, expected {expected}",
             output.stdout.len()
         ));
+    }
+    if let Ok(mut cache) = gpu_frame_cache().lock() {
+        if cache.len() >= 12 {
+            cache.clear();
+        }
+        cache.insert(cache_key, output.stdout.clone());
     }
     Ok(output.stdout)
 }
