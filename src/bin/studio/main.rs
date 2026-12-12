@@ -652,6 +652,7 @@ impl Studio {
                 };
                 self.add_track(kind, cx);
             }
+            "addtext" => self.add_text_at_playhead(cx),
             "reverse" => {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     if let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t, c.clone())) {
@@ -744,6 +745,45 @@ impl Studio {
             .ok();
         })
         .detach();
+    }
+
+    fn add_text_at_playhead(&mut self, cx: &mut Context<Self>) {
+        // Prefer the topmost video/title track; create one if none exists.
+        // Topmost text/video track with no clip under the playhead wins;
+        // otherwise create a fresh text track so the add never fails.
+        let playhead = self.playhead;
+        let track_id = self
+            .project()
+            .tracks
+            .iter()
+            .rev()
+            .find(|t| {
+                matches!(t.kind, rustcut::model::TrackKind::Text | rustcut::model::TrackKind::Video)
+                    && !t.clips.iter().any(|c| {
+                        playhead >= c.timeline_start && playhead < c.timeline_start + c.duration
+                    })
+            })
+            .map(|t| t.id.clone());
+        let track_id = match track_id {
+            Some(id) => id,
+            None => {
+                self.add_track(rustcut::model::TrackKind::Text, cx);
+                match self.project().tracks.last() {
+                    Some(t) => t.id.clone(),
+                    None => return,
+                }
+            }
+        };
+        let clip = rustcut::model::Clip::new_text(
+            format!("clip-{}", uuid_simple()),
+            "Title text",
+            self.playhead,
+            3.0,
+        );
+        let clip_id = clip.id.clone();
+        self.execute(Command::AddClip { track_id, clip }, cx);
+        self.selected_clip = Some(clip_id);
+        cx.notify();
     }
 
     fn close_gap_at_playhead(&mut self, cx: &mut Context<Self>) {
@@ -1302,6 +1342,15 @@ impl Studio {
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.add_track(rustcut::model::TrackKind::Video, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("add-text-clip")
+                            .label("+text")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.add_text_at_playhead(cx);
                             })),
                     )
                     .child(
@@ -2655,6 +2704,15 @@ fn spawn_control_listener() -> std::sync::mpsc::Receiver<String> {
         }
     });
     rx
+}
+
+fn uuid_simple() -> u32 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    COUNTER.fetch_add(1, Ordering::Relaxed) + (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0) % 1_000_000)
 }
 
 fn snap_time(project: &Project, time: f64, exclude_clip: &str, threshold: f64, playhead: f64) -> f64 {
