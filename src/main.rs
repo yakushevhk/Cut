@@ -69,7 +69,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .next()
                 .ok_or("usage: rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)")?;
             let project = Project::load_json(project_path)?;
-            let output = export_audio_mix(&project, &output, "aac", "160k")?;
+            let extension = std::path::Path::new(&output)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(|extension| extension.to_ascii_lowercase())
+                .unwrap_or_default();
+            let (codec, bitrate) = match extension.as_str() {
+                "mp3" => ("libmp3lame", "192k"),
+                "wav" => ("pcm_s16le", "0"),
+                _ => ("aac", "160k"),
+            };
+            let output = export_audio_mix(&project, &output, codec, bitrate)?;
             println!("audio exported: {}", output.display());
         }
         Some("import") => {
