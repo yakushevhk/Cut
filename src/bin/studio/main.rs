@@ -21,6 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+const TRACK_HEADER_WIDTH: f32 = 110.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
 actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject]);
@@ -828,9 +829,9 @@ impl Studio {
             mark_time += mark_step;
         }
         let ruler_entity = cx.entity();
-        let ruler = div()
+        let ruler_inner = div()
             .id("ruler")
-            .w_full()
+            .flex_1()
             .h(px(22.0))
             .bg(theme.secondary)
             .border_b_1()
@@ -850,6 +851,10 @@ impl Studio {
                     }
                 }),
             );
+        let ruler = h_flex()
+            .w_full()
+            .child(div().w(px(TRACK_HEADER_WIDTH)).h_full().bg(theme.secondary).border_b_1().border_color(theme.border))
+            .child(ruler_inner);
 
         // Clip rows: absolutely positioned blocks per track.
         let mut rows = v_flex().flex_1().w_full();
@@ -949,6 +954,82 @@ impl Studio {
             .child(ruler)
             .child({
                 let rows_entity = cx.entity();
+                let mut headers = v_flex().w(px(TRACK_HEADER_WIDTH)).flex_none();
+                for track in &self.project().tracks {
+                    let track_id = track.id.clone();
+                    let muted = track.muted;
+                    let visible = track.visible;
+                    headers = headers.child(
+                        h_flex()
+                            .w_full()
+                            .h(px(track_height))
+                            .px_2()
+                            .gap_1()
+                            .items_center()
+                            .border_b_1()
+                            .border_color(theme.border)
+                            .bg(theme.sidebar)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_xs()
+                                    .text_color(theme.foreground)
+                                    .overflow_hidden()
+                                    .child(track.name.clone()),
+                            )
+                            .child(
+                                Button::new(format!("mute-{}", track.id))
+                                    .label(if muted { "M·" } else { "M" })
+                                    .xsmall()
+                                    .when(muted, |b| b.primary())
+                                    .on_click(cx.listener({
+                                        let track_id = track_id.clone();
+                                        move |this, _, _, cx| {
+                                            let current = this
+                                                .project()
+                                                .tracks
+                                                .iter()
+                                                .find(|t| t.id == track_id)
+                                                .map(|t| t.muted)
+                                                .unwrap_or(false);
+                                            this.execute(
+                                                Command::SetTrackMuted {
+                                                    track_id: track_id.clone(),
+                                                    muted: !current,
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Button::new(format!("vis-{}", track.id))
+                                    .label(if visible { "V" } else { "V·" })
+                                    .xsmall()
+                                    .when(!visible, |b| b.primary())
+                                    .on_click(cx.listener({
+                                        let track_id = track_id.clone();
+                                        move |this, _, _, cx| {
+                                            let current = this
+                                                .project()
+                                                .tracks
+                                                .iter()
+                                                .find(|t| t.id == track_id)
+                                                .map(|t| t.visible)
+                                                .unwrap_or(true);
+                                            this.execute(
+                                                Command::SetTrackVisible {
+                                                    track_id: track_id.clone(),
+                                                    visible: !current,
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                            ),
+                    );
+                }
+                h_flex().flex_1().w_full().child(headers).child(
                 div()
                     .id("timeline-rows")
                     .relative()
@@ -1043,7 +1124,8 @@ impl Studio {
                             .w(px(2.0))
                             .h_full()
                             .bg(gpui::red()),
-                    )
+                    ),
+                )
             })
             .child(
                 div()
