@@ -398,7 +398,8 @@ pub fn render_project_gpu_preview(
     time: f64,
     preview_scale: f64,
 ) -> Result<GpuPreviewFrame, String> {
-    render_project_gpu_preview_depth(project, time, preview_scale, 0)
+    let compositor = GpuCompositor::new()?;
+    render_project_gpu_preview_depth(project, time, preview_scale, 0, &compositor)
 }
 
 fn render_project_gpu_preview_depth(
@@ -406,6 +407,7 @@ fn render_project_gpu_preview_depth(
     time: f64,
     preview_scale: f64,
     depth: usize,
+    compositor: &GpuCompositor,
 ) -> Result<GpuPreviewFrame, String> {
     if depth >= 5 {
         return Err("compound GPU preview nesting exceeds five levels".into());
@@ -417,7 +419,6 @@ fn render_project_gpu_preview_depth(
     let canvas_height = ((project.canvas.height as f64) * scale_factor)
         .round()
         .max(2.0) as u32;
-    let compositor = GpuCompositor::new()?;
     let mut items = Vec::new();
     let Some(primary_track) = project.primary_video_track() else {
         return Err("GPU preview requires a primary video track".into());
@@ -476,6 +477,7 @@ fn render_project_gpu_preview_depth(
                     time,
                     scale_factor,
                     depth,
+                    compositor,
                 )?)),
                 _ => {
                     return Err(
@@ -486,7 +488,7 @@ fn render_project_gpu_preview_depth(
             }
         }
     }
-    let rgba = composite_gpu_items(&compositor, canvas_width, canvas_height, items)?;
+    let rgba = composite_gpu_items(compositor, canvas_width, canvas_height, items)?;
     Ok(GpuPreviewFrame {
         width: canvas_width,
         height: canvas_height,
@@ -688,6 +690,7 @@ fn decode_compound_layer(
     time: f64,
     preview_scale: f64,
     depth: usize,
+    compositor: &GpuCompositor,
 ) -> Result<GpuLayer, String> {
     let nested = Project::load_json(&clip.asset.path)
         .map_err(|error| format!("compound project load failed: {error}"))?;
@@ -699,7 +702,13 @@ fn decode_compound_layer(
         clip.source_in + elapsed
     }
     .clamp(0.0, nested.duration().max(0.0));
-    let frame = render_project_gpu_preview_depth(&nested, nested_time, preview_scale, depth + 1)?;
+    let frame = render_project_gpu_preview_depth(
+        &nested,
+        nested_time,
+        preview_scale,
+        depth + 1,
+        compositor,
+    )?;
     let (x, y, scale_x, scale_y, rotation, opacity) = animated_transform(clip, time);
     Ok(GpuLayer {
         width: frame.width,
