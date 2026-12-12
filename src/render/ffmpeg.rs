@@ -5611,9 +5611,40 @@ fn run_ffmpeg(args: &[String], context: &str) -> Result<(), ExportError> {
     } else {
         Err(ExportError::Ffmpeg {
             context: context.into(),
-            stderr: tail(&String::from_utf8_lossy(&output.stderr), 4000),
+            stderr: summarize_ffmpeg_error(&String::from_utf8_lossy(&output.stderr)),
         })
     }
+}
+
+fn summarize_ffmpeg_error(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines().collect();
+    let meaningful: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| {
+            let lower = line.to_ascii_lowercase();
+            (lower.contains("error")
+                || lower.contains("invalid")
+                || lower.contains("failed")
+                || lower.contains("not divisible")
+                || lower.contains("no such")
+                || lower.contains("unsupported")
+                || lower.contains("conversion")
+                || lower.contains("does not")
+                || lower.contains("do not match"))
+                && !lower.contains("error resilience")
+                && !lower.contains("error concealment")
+        })
+        .collect();
+    let summary = if meaningful.is_empty() {
+        tail(stderr, 600)
+    } else {
+        meaningful.join(
+            "
+",
+        )
+    };
+    tail(&summary, 1600)
 }
 
 fn number_param(params: &serde_json::Value, key: &str, default: f64) -> f64 {
