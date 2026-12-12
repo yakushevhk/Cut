@@ -6409,6 +6409,38 @@ impl eframe::App for RustcutApp {
                         }
                         if let Some(selected) = &self.selected_clip
                             && let Some((_, clip)) = project.find_clip(selected)
+                            && matches!(
+                                clip.asset.media_type,
+                                AssetType::Video
+                                    | AssetType::Image
+                                    | AssetType::Generated
+                                    | AssetType::Compound
+                            )
+                        {
+                            let center = Pos2::new(
+                                response.rect.center().x
+                                    + (clip.transform.x as f32 / project.canvas.width.max(1) as f32)
+                                        * response.rect.width(),
+                                response.rect.center().y
+                                    + (clip.transform.y as f32 / project.canvas.height.max(1) as f32)
+                                        * response.rect.height(),
+                            );
+                            ui.painter().circle_stroke(
+                                center,
+                                5.0,
+                                Stroke::new(1.5_f32, Color32::from_rgb(255, 100, 220)),
+                            );
+                            ui.painter().line_segment(
+                                [Pos2::new(center.x - 10.0, center.y), Pos2::new(center.x + 10.0, center.y)],
+                                Stroke::new(1.0_f32, Color32::from_rgb(255, 100, 220)),
+                            );
+                            ui.painter().line_segment(
+                                [Pos2::new(center.x, center.y - 10.0), Pos2::new(center.x, center.y + 10.0)],
+                                Stroke::new(1.0_f32, Color32::from_rgb(255, 100, 220)),
+                            );
+                        }
+                        if let Some(selected) = &self.selected_clip
+                            && let Some((_, clip)) = project.find_clip(selected)
                             && let Some(mask) = &clip.mask
                         {
                             let mask_rect = Rect::from_min_size(
