@@ -2032,7 +2032,81 @@ impl Studio {
                     let effect_id = effect.id.clone();
                     let clip_id_rm = clip_id_fx.clone();
                     let all = current_effects.clone();
+                    // numeric parameter steppers under the effect header
+                    let mut param_rows = v_flex().gap_1();
+                    if let Some(map) = effect.params.as_object() {
+                        for (key, value) in map.iter() {
+                            let Some(number) = value.as_f64() else { continue };
+                            let key_name = key.clone();
+                            let effect_id_p = effect.id.clone();
+                            let clip_id_p = clip_id_fx.clone();
+                            let effects_base = current_effects.clone();
+                            let step = if number.abs() < 2.0 { 0.1 } else { 1.0 };
+                            let mut row = h_flex()
+                                .gap_1()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .w(px(64.0))
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(key_name.clone()),
+                                );
+                            for (label, delta) in [("-", -step), ("+", step)] {
+                                let key_d = key_name.clone();
+                                let effect_id_d = effect_id_p.clone();
+                                let clip_id_d = clip_id_p.clone();
+                                let effects_d = effects_base.clone();
+                                row = row.child(
+                                    Button::new(format!("fxp-{}-{}{}", effect_id_p, key_name, label))
+                                        .label(label)
+                                        .xsmall()
+                                        .ghost()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some((_, clip)) = this
+                                                .project()
+                                                .find_clip(&clip_id_d)
+                                                .map(|(t, c)| (t, c.clone()))
+                                            {
+                                                let mut effects = clip.effects.clone();
+                                                if let Some(fx) =
+                                                    effects.iter_mut().find(|e| e.id == effect_id_d)
+                                                {
+                                                    if let Some(obj) = fx.params.as_object_mut() {
+                                                        let cur = obj
+                                                            .get(&key_d)
+                                                            .and_then(|v| v.as_f64())
+                                                            .unwrap_or(0.0);
+                                                        obj.insert(
+                                                            key_d.clone(),
+                                                            serde_json::json!((cur + delta)),
+                                                        );
+                                                    }
+                                                }
+                                                this.execute(
+                                                    Command::SetEffects {
+                                                        clip_id: clip_id_d.clone(),
+                                                        effects,
+                                                    },
+                                                    cx,
+                                                );
+                                            }
+                                        })),
+                                );
+                            }
+                            row = row.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.foreground)
+                                    .child(format!("{:.2}", number)),
+                            );
+                            param_rows = param_rows.child(row);
+                        }
+                    }
                     fx_list = fx_list.child(
+                        v_flex()
+                            .gap_1()
+                            .child(
                         h_flex()
                             .gap_1()
                             .items_center()
@@ -2071,6 +2145,8 @@ impl Studio {
                                         }
                                     })),
                             ),
+                        )
+                            .child(param_rows),
                     );
                 }
                 column = column.child(fx_list);
