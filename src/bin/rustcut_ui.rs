@@ -9507,11 +9507,15 @@ fn draw_timeline(
         );
         let mute_rect = Rect::from_min_size(
             Pos2::new(rect.left() + 8.0, top + 24.0),
-            Vec2::new(42.0, 14.0),
+            Vec2::new(36.0, 14.0),
         );
         let lock_rect = Rect::from_min_size(
-            Pos2::new(rect.left() + 56.0, top + 24.0),
-            Vec2::new(42.0, 14.0),
+            Pos2::new(rect.left() + 48.0, top + 24.0),
+            Vec2::new(36.0, 14.0),
+        );
+        let visible_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 88.0, top + 24.0),
+            Vec2::new(12.0, 14.0),
         );
         let mute_response = ui.interact(
             mute_rect,
@@ -9612,6 +9616,33 @@ fn draw_timeline(
                 muted: !track.muted,
             });
         }
+        let visible_response = ui.interact(
+            visible_rect,
+            ui.id().with(("track-visible", &track.id)),
+            egui::Sense::click(),
+        );
+        if visible_response.clicked() {
+            commands.push(Command::SetTrackVisible {
+                track_id: track.id.clone(),
+                visible: !track.visible,
+            });
+        }
+        painter.rect_filled(
+            visible_rect,
+            2.0,
+            if track.visible {
+                Color32::from_rgb(55, 60, 70)
+            } else {
+                Color32::from_rgb(120, 60, 110)
+            },
+        );
+        painter.text(
+            visible_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "v",
+            egui::FontId::proportional(10.0),
+            Color32::WHITE,
+        );
         if lock_response.clicked() {
             commands.push(Command::SetTrackLocked {
                 track_id: track.id.clone(),

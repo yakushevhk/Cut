@@ -58,6 +58,10 @@ pub enum Command {
         track_id: String,
         muted: bool,
     },
+    SetTrackVisible {
+        track_id: String,
+        visible: bool,
+    },
     SetTrackSolo {
         track_id: String,
         solo: bool,
@@ -445,6 +449,14 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 .find(|track| track.id == *track_id)
                 .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
             track.muted = muted;
+        }
+        Command::SetTrackVisible { track_id, visible } => {
+            let track = project
+                .tracks
+                .iter_mut()
+                .find(|track| track.id == *track_id)
+                .ok_or_else(|| CommandError::TrackNotFound(track_id.clone()))?;
+            track.visible = visible;
         }
         Command::RemoveTrack { track_id } => {
             let index = project
