@@ -1109,7 +1109,7 @@ fn hdr_input_tone_maps_to_bt709_output() {
         height: 42.0,
         clips: vec![hdr_clip],
     });
-    let output = std::env::temp_dir().join(unique).with_extension("out.mp4");
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
     rustcut::render::export_project(&project, &output).unwrap();
     let probe = std::process::Command::new("ffprobe")
         .args([
@@ -1128,8 +1128,35 @@ fn hdr_input_tone_maps_to_bt709_output() {
     let metadata = String::from_utf8_lossy(&probe.stdout);
     assert!(metadata.contains("bt709"), "{metadata}");
     assert!(!metadata.contains("smpte2084"), "{metadata}");
+
+    let hdr_output = std::env::temp_dir()
+        .join(format!("{unique}-hdr"))
+        .with_extension("mp4");
+    let config = rustcut::render::ExportConfig {
+        color_space: "bt2020pq".into(),
+        ..Default::default()
+    };
+    rustcut::render::export_project_with_config(&project, &hdr_output, &config).unwrap();
+    let hdr_probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=color_transfer,color_primaries,color_space",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&hdr_output)
+        .output()
+        .unwrap();
+    let hdr_metadata = String::from_utf8_lossy(&hdr_probe.stdout);
+    assert!(hdr_metadata.contains("smpte2084"), "{hdr_metadata}");
+    assert!(hdr_metadata.contains("bt2020"), "{hdr_metadata}");
     let _ = std::fs::remove_file(media);
     let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_file(hdr_output);
 }
 
 #[test]

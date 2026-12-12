@@ -41,7 +41,7 @@ Remaining gaps versus a finished commercial editor:
 - polygon mask point insertion/removal remaps indexed deformation tracks, though some pivot semantics are approximations
 - motion tracking includes local template and multi-point planar tracking, but not production face/object tracking or occlusion-proof planar solving
 - audio is filtergraph/cached-mix based rather than a fully sample-accurate incremental audio engine
-- HDR support is metadata/preset oriented, not complete scene-referred color management or tone mapping
+- HDR input is tone-mapped into the BT.709 working space and can be re-encoded with BT.2020 PQ/HLG metadata, but this is not complete scene-referred HDR color management
 - no cloud collaboration, template marketplace, generative AI, or account/entitlement system; these are deliberate clean-room non-goals unless implemented as open/user-configured services
 - exact CapCut UI, proprietary effect catalog, server interoperability, telemetry, ads, paywalls, and signing/provenance enforcement are not copied
 

@@ -4494,7 +4494,7 @@ fn input_color_normalize_filter(clip: &Clip, config: &ExportConfig) -> Option<St
         return None;
     }
     let hdr_transfer = matches!(transfer, "smpte2084" | "arib-std-b67");
-    if hdr_transfer && config.tone_map_hdr && config.color_space == "bt709" {
+    if hdr_transfer && config.tone_map_hdr {
         return Some(format!(
             "setparams=color_primaries={primaries}:color_trc={transfer}:colorspace={matrix},zscale=rangein={range}:transfer=linear:npl=100,tonemap=hable,zscale=transfer=bt709:matrix=bt709:primaries=bt709:range=limited"
         ));
