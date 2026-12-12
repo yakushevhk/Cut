@@ -4,6 +4,10 @@
 //! decoded RGBA layers on GPU with canvas-space translation, scale, rotation,
 //! opacity, and the main blend modes used by the editor model.
 
+use crate::animation::{animated_property, speed_ramp_source_offset};
+use crate::media::probe_media;
+use crate::model::{AssetType, Clip, FitMode, Project};
+use std::process::Command;
 use wgpu::util::DeviceExt;
 
 #[derive(Debug, Clone)]
@@ -368,6 +372,231 @@ impl GpuCompositor {
         buffer.unmap();
         Ok(output)
     }
+}
+
+pub struct GpuPreviewFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Render a decoded project frame through the experimental GPU compositor.
+///
+/// This path intentionally supports the core media compositing subset first:
+/// primary/overlay video and image layers, transforms, opacity and blend modes.
+/// Text, adjustment layers and pixel effects remain owned by the FFmpeg
+/// correctness backend until their GPU passes are implemented.
+pub fn render_project_gpu_preview(
+    project: &Project,
+    time: f64,
+    preview_scale: f64,
+) -> Result<GpuPreviewFrame, String> {
+    let scale_factor = preview_scale.clamp(0.1, 1.0);
+    let canvas_width = ((project.canvas.width as f64) * scale_factor)
+        .round()
+        .max(2.0) as u32;
+    let canvas_height = ((project.canvas.height as f64) * scale_factor)
+        .round()
+        .max(2.0) as u32;
+    let compositor = GpuCompositor::new()?;
+    let mut layers = Vec::new();
+    let Some(primary_track) = project.primary_video_track() else {
+        return Err("GPU preview requires a primary video track".into());
+    };
+    if let Some(clip) = primary_track
+        .clips
+        .iter()
+        .find(|clip| clip.enabled && clip.timeline_start <= time && time < clip.end())
+    {
+        layers.push(decode_primary_layer(
+            project,
+            clip,
+            time,
+            canvas_width,
+            canvas_height,
+            scale_factor,
+        )?);
+    }
+    for track in &project.tracks {
+        if track.id == primary_track.id || track.muted {
+            continue;
+        }
+        for clip in &track.clips {
+            if !clip.enabled || !(clip.timeline_start <= time && time < clip.end()) {
+                continue;
+            }
+            if !matches!(clip.asset.media_type, AssetType::Video | AssetType::Image) {
+                return Err(
+                    "experimental GPU preview currently supports video/image layers; use FFmpeg preview for text, adjustment or generated layers"
+                        .into(),
+                );
+            }
+            layers.push(decode_overlay_layer(
+                clip,
+                time,
+                canvas_width,
+                canvas_height,
+                scale_factor,
+            )?);
+        }
+    }
+    let rgba = compositor.composite(canvas_width, canvas_height, &layers)?;
+    Ok(GpuPreviewFrame {
+        width: canvas_width,
+        height: canvas_height,
+        rgba,
+    })
+}
+
+fn clip_source_time(clip: &Clip, time: f64) -> f64 {
+    let local = (time - clip.timeline_start).max(0.0);
+    let elapsed = speed_ramp_source_offset(clip, local);
+    if clip.reverse {
+        clip.source_out() - elapsed
+    } else {
+        clip.source_in + elapsed
+    }
+}
+
+fn animated_transform(clip: &Clip, time: f64) -> (f64, f64, f64, f64, f64, f64) {
+    let local = (time - clip.timeline_start).clamp(0.0, clip.duration);
+    (
+        animated_property(clip, "transform.x", local, clip.transform.x),
+        animated_property(clip, "transform.y", local, clip.transform.y),
+        animated_property(clip, "transform.scale_x", local, clip.transform.scale_x),
+        animated_property(clip, "transform.scale_y", local, clip.transform.scale_y),
+        animated_property(
+            clip,
+            "transform.rotation_degrees",
+            local,
+            clip.transform.rotation_degrees,
+        ),
+        animated_property(clip, "opacity", local, clip.opacity),
+    )
+}
+
+fn decode_primary_layer(
+    project: &Project,
+    clip: &Clip,
+    time: f64,
+    canvas_width: u32,
+    canvas_height: u32,
+    scale_factor: f64,
+) -> Result<GpuLayer, String> {
+    let fit_filter = match clip.fit_mode {
+        FitMode::Fit => format!(
+            "scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=decrease,pad={canvas_width}:{canvas_height}:(ow-iw)/2:(oh-ih)/2:color=black@0"
+        ),
+        FitMode::Fill => format!(
+            "scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=increase,crop={canvas_width}:{canvas_height}"
+        ),
+        FitMode::Stretch => format!("scale={canvas_width}x{canvas_height}"),
+    };
+    let pixels = decode_rgba_frame(
+        &clip.asset.path,
+        (clip.asset.media_type == AssetType::Video).then(|| clip_source_time(clip, time)),
+        &fit_filter,
+        canvas_width,
+        canvas_height,
+    )?;
+    let (x, y, scale_x, scale_y, rotation, opacity) = animated_transform(clip, time);
+    let _project_canvas = project.canvas.width;
+    Ok(GpuLayer {
+        width: canvas_width,
+        height: canvas_height,
+        pixels,
+        x: (x * scale_factor) as f32,
+        y: (y * scale_factor) as f32,
+        scale_x: scale_x as f32,
+        scale_y: scale_y as f32,
+        rotation_degrees: rotation as f32,
+        opacity: opacity as f32,
+        blend_mode: clip.blend_mode,
+    })
+}
+
+fn decode_overlay_layer(
+    clip: &Clip,
+    time: f64,
+    canvas_width: u32,
+    canvas_height: u32,
+    preview_scale: f64,
+) -> Result<GpuLayer, String> {
+    let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
+    let source_width = info.width.ok_or("overlay width unavailable")? as f64;
+    let source_height = info.height.ok_or("overlay height unavailable")? as f64;
+    let decode_scale = (canvas_width as f64 / source_width)
+        .min(canvas_height as f64 / source_height)
+        .clamp(0.01, 1.0);
+    let decode_width = (source_width * decode_scale).round().max(2.0) as u32;
+    let decode_height = (source_height * decode_scale).round().max(2.0) as u32;
+    let pixels = decode_rgba_frame(
+        &clip.asset.path,
+        (clip.asset.media_type == AssetType::Video).then(|| clip_source_time(clip, time)),
+        &format!("scale={decode_width}x{decode_height}"),
+        decode_width,
+        decode_height,
+    )?;
+    let (x, y, scale_x, scale_y, rotation, opacity) = animated_transform(clip, time);
+    let effective_scale_x = scale_x * preview_scale / decode_scale;
+    let effective_scale_y = scale_y * preview_scale / decode_scale;
+    Ok(GpuLayer {
+        width: decode_width,
+        height: decode_height,
+        pixels,
+        x: (x * preview_scale) as f32,
+        y: (y * preview_scale) as f32,
+        scale_x: effective_scale_x as f32,
+        scale_y: effective_scale_y as f32,
+        rotation_degrees: rotation as f32,
+        opacity: opacity as f32,
+        blend_mode: clip.blend_mode,
+    })
+}
+
+fn decode_rgba_frame(
+    path: &str,
+    source_time: Option<f64>,
+    filter: &str,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    let mut args = vec![
+        "-hide_banner".to_string(),
+        "-loglevel".to_string(),
+        "error".to_string(),
+    ];
+    if let Some(time) = source_time {
+        args.extend(["-ss".to_string(), format!("{time:.6}")]);
+    }
+    args.extend([
+        "-i".to_string(),
+        path.to_string(),
+        "-frames:v".to_string(),
+        "1".to_string(),
+        "-vf".to_string(),
+        filter.to_string(),
+        "-f".to_string(),
+        "rawvideo".to_string(),
+        "-pix_fmt".to_string(),
+        "rgba".to_string(),
+        "pipe:1".to_string(),
+    ]);
+    let output = Command::new("ffmpeg")
+        .args(args)
+        .output()
+        .map_err(|error| format!("ffmpeg frame decode failed: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    let expected = width as usize * height as usize * 4;
+    if output.stdout.len() != expected {
+        return Err(format!(
+            "decoded frame size mismatch: got {}, expected {expected}",
+            output.stdout.len()
+        ));
+    }
+    Ok(output.stdout)
 }
 
 fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {

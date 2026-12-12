@@ -2,6 +2,7 @@ use rustcut::audio::{export_audio_mix, render_audio_mix};
 use rustcut::commands::{Command as EditCommand, CommandEngine};
 use rustcut::edl::write_edl;
 use rustcut::fcpxml::write_fcpxml;
+use rustcut::gpu::render_project_gpu_preview;
 use rustcut::media::{extract_waveform, probe_media};
 use rustcut::model::{
     AssetRef, AssetType, Clip, Crop, Effect, EffectKind, KeyframeTrack, Project, Track, TrackKind,
@@ -145,6 +146,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or("usage: rustcut unbundle BUNDLE.tar.gz DIRECTORY")?;
             let project = unbundle_project(Path::new(&bundle_path), Path::new(&directory))?;
             println!("unbundled project: {}", project.display());
+        }
+        Some("gpu-snapshot") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png")?;
+            let time = args
+                .next()
+                .ok_or("usage: rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png")?
+                .parse::<f64>()?;
+            let output = args
+                .next()
+                .ok_or("usage: rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png")?;
+            let project = Project::load_json(project_path)?;
+            let frame = render_project_gpu_preview(&project, time, 1.0)?;
+            write_rgba_png(&frame.rgba, frame.width, frame.height, Path::new(&output))?;
+            println!("gpu snapshot exported: {output}");
         }
         Some("fcpxml-export") => {
             let project_path = args
@@ -479,6 +496,43 @@ fn export_markers(project_path: &Path, output: &Path) -> Result<(), Box<dyn std:
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(output, text)?;
+    Ok(())
+}
+
+fn write_rgba_png(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    output: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let raw_path = output.with_extension(format!("gpu-{}.raw", std::process::id()));
+    std::fs::write(&raw_path, rgba)?;
+    let result = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-s",
+            &format!("{width}x{height}"),
+            "-i",
+            &raw_path.to_string_lossy(),
+            "-frames:v",
+            "1",
+        ])
+        .arg(output)
+        .output()?;
+    let _ = std::fs::remove_file(&raw_path);
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr)
+            .trim()
+            .to_owned()
+            .into());
+    }
     Ok(())
 }
 
