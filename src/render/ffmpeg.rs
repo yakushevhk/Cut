@@ -3093,6 +3093,10 @@ enum VisualLayerKind {
 struct VisualLayer<'a> {
     clip: &'a Clip,
     kind: VisualLayerKind,
+    /// Opacity ramp for transitions between overlay clips on the same
+    /// track: (window start, window end, is_outgoing). Primary-track
+    /// transitions render through xfade instead.
+    transition_envelope: Option<(f64, f64, bool)>,
 }
 
 fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
@@ -3109,9 +3113,28 @@ fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
                 | crate::model::TrackKind::Text
                 | crate::model::TrackKind::Adjustment
         ) {
+            let ordered = track.ordered_clips();
+            let envelopes: std::collections::HashMap<String, (f64, f64, bool)> = {
+                let mut map = std::collections::HashMap::new();
+                for pair in ordered.windows(2) {
+                    let outgoing = pair[0];
+                    let incoming = pair[1];
+                    let Some(transition) = outgoing.transition_out.as_ref() else {
+                        continue;
+                    };
+                    if !outgoing.enabled || !incoming.enabled {
+                        continue;
+                    }
+                    let cut = incoming.timeline_start;
+                    let start = cut - transition.incoming_handle();
+                    let end = start + transition.duration.max(0.000_001);
+                    map.insert(outgoing.id.clone(), (start, end, true));
+                    map.insert(incoming.id.clone(), (start, end, false));
+                }
+                map
+            };
             layers.extend(
-                track
-                    .ordered_clips()
+                ordered
                     .into_iter()
                     .filter(|clip| clip.enabled)
                     .map(|clip| {
@@ -3123,12 +3146,40 @@ fn collect_visual_layers(project: &Project) -> Vec<VisualLayer<'_>> {
                             crate::model::AssetType::Generated => VisualLayerKind::Adjustment,
                             _ => VisualLayerKind::Media,
                         };
-                        VisualLayer { clip, kind }
+                        let transition_envelope = envelopes.get(&clip.id).copied();
+                        VisualLayer {
+                            clip,
+                            kind,
+                            transition_envelope,
+                        }
                     }),
             );
         }
     }
     layers
+}
+
+
+/// ffmpeg expression factor ramping overlay opacity across a transition
+/// window: fades the outgoing clip out and the incoming clip in.
+fn transition_envelope_expression(
+    envelope: Option<(f64, f64, bool)>,
+    time_var: &str,
+) -> String {
+    let Some((start, end, outgoing)) = envelope else {
+        return "1".into();
+    };
+    let duration = (end - start).max(0.000_001);
+    let progress = format!(
+        "min(max(({time_var}-({}))/{},0),1)",
+        format_number(start),
+        format_number(duration)
+    );
+    if outgoing {
+        format!("(1-{progress})")
+    } else {
+        format!("({progress})")
+    }
 }
 
 fn collect_audio_clips(project: &Project) -> Vec<(Clip, f64)> {
@@ -3230,9 +3281,11 @@ fn append_visual_composite_filters(
             } else {
                 format_number(base_font_size)
             };
+            let envelope = transition_envelope_expression(layer.transition_envelope, "t");
             let opacity_expression = format!(
-                "min(max({},0),1)",
-                keyframed_time_expression(clip, "opacity", clip.opacity, clip.timeline_start,)
+                "min(max(({})*({}),0),1)",
+                keyframed_time_expression(clip, "opacity", clip.opacity, clip.timeline_start,),
+                envelope
             );
             let content = clip
                 .text_content
@@ -3260,6 +3313,15 @@ fn append_visual_composite_filters(
                 clip.transform.y,
                 clip.timeline_start,
             );
+            let mut text_window_start = clip.timeline_start;
+            let mut text_window_end = clip.end();
+            if let Some((window_start, window_end, outgoing)) = layer.transition_envelope {
+                if outgoing {
+                    text_window_end = text_window_end.max(window_end);
+                } else {
+                    text_window_start = text_window_start.min(window_start);
+                }
+            }
             parts.push(format!(
             "[{}]drawtext=fontfile={}:text='{}':fontsize='{}':fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:alpha='{}':x='{}+{}':y='(h-text_h)/2+{}':enable='between(t,{},{})'[{}]",
             current,
@@ -3280,8 +3342,8 @@ fn append_visual_composite_filters(
             text_align_x_base(style.align),
             x_expression,
             y_expression,
-            format_number(clip.timeline_start),
-            format_number(clip.end()),
+            format_number(text_window_start),
+            format_number(text_window_end),
             output_label
         ));
             current = output_label;
@@ -3291,8 +3353,18 @@ fn append_visual_composite_filters(
             let input_index = first_input_index + index;
             let overlay_label = format!("ov{index}");
             let output_label = format!("vout{index}");
-            let start = clip.timeline_start;
-            let end = clip.end();
+            let mut start = clip.timeline_start;
+            let mut end = clip.end();
+            // Overlay transitions need the clips visible through the whole
+            // crossfade window, including the handle extension beyond each
+            // clip's own timeline extent.
+            if let Some((window_start, window_end, outgoing)) = layer.transition_envelope {
+                if outgoing {
+                    end = end.max(window_end);
+                } else {
+                    start = start.min(window_start);
+                }
+            }
             let scale_x_expression = format!(
                 "max({},0.001)",
                 keyframed_time_expression(clip, "transform.scale_x", clip.transform.scale_x, start,)
@@ -3310,9 +3382,11 @@ fn append_visual_composite_filters(
                     start,
                 )
             );
+            let envelope = transition_envelope_expression(layer.transition_envelope, "T");
             let opacity_expression = format!(
-                "min(max({},0),1)",
-                keyframed_time_expression_with_var(clip, "opacity", clip.opacity, start, "T")
+                "min(max(({})*({}),0),1)",
+                keyframed_time_expression_with_var(clip, "opacity", clip.opacity, start, "T"),
+                envelope
             );
             let mut effect_prefix = Vec::new();
             if let Some(color) = input_color_normalize_filter(clip, config) {
@@ -3508,14 +3582,26 @@ fn apply_composite_pass(
         .filter(|layer| layer.kind == VisualLayerKind::Media)
         .map(|layer| layer.clip)
         .collect();
-    for clip in &overlay_clips {
+    for layer in visual_layers
+        .iter()
+        .filter(|layer| layer.kind == VisualLayerKind::Media)
+    {
+        let clip = layer.clip;
+        // Outgoing overlay clips keep compositing through the transition's
+        // incoming handle, so the input must cover that extra tail.
+        let tail_extension = match layer.transition_envelope {
+            Some((_, window_end, true)) => {
+                ((window_end - clip.end()).max(0.0)) * clip.speed.max(0.000_001)
+            }
+            _ => 0.0,
+        };
         match clip.asset.media_type {
             crate::model::AssetType::Image => {
                 args.extend([
                     "-loop".into(),
                     "1".into(),
                     "-t".into(),
-                    format_time(clip.duration),
+                    format_time(clip.duration + tail_extension),
                     "-i".into(),
                     clip.asset.path.clone(),
                 ]);
@@ -3525,7 +3611,7 @@ fn apply_composite_pass(
                     "-ss".into(),
                     format_time(clip.source_in),
                     "-t".into(),
-                    format_time(clip.source_duration()),
+                    format_time(clip.source_duration() + tail_extension),
                     "-i".into(),
                     clip.asset.path.clone(),
                 ]);
