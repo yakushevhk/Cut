@@ -23,7 +23,7 @@ use std::time::Duration;
 
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
-actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut]);
+actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject]);
 
 fn main() {
     gpui::application()
@@ -45,6 +45,8 @@ fn main() {
                 KeyBinding::new("backspace", DeleteClip, None),
                 KeyBinding::new("ctrl--", ZoomOut, None),
                 KeyBinding::new("ctrl-=", ZoomIn, None),
+                KeyBinding::new("s", SplitAtPlayhead, None),
+                KeyBinding::new("ctrl-s", SaveProject, None),
             ]);
             gpui::open_window(options, cx, move |window, cx| {
                 Theme::change(ThemeMode::Dark, Some(window), cx);
@@ -70,6 +72,7 @@ struct Studio {
     dragging_clip: Option<(String, f64)>,
     playback_anchor: Option<(std::time::Instant, f64)>,
     render_in_flight: bool,
+    control_rx: std::sync::mpsc::Receiver<String>,
     opacity_slider: Entity<SliderState>,
     volume_slider: Entity<SliderState>,
     _slider_subs: Vec<Subscription>,
@@ -120,6 +123,7 @@ impl Studio {
             dragging_clip: None,
             playback_anchor: None,
             render_in_flight: false,
+            control_rx: spawn_control_listener(),
             opacity_slider,
             volume_slider,
             _slider_subs: subs,
@@ -148,6 +152,9 @@ impl Studio {
             loop {
                 cx.background_executor().timer(Duration::from_millis(33)).await;
                 let alive = this.update(cx, |this, cx| {
+                    while let Ok(command_line) = this.control_rx.try_recv() {
+                        this.handle_control_command(&command_line, cx);
+                    }
                     if this.playing {
                         if let Some((instant, anchor)) = this.playback_anchor {
                             let duration = this.duration();
@@ -264,6 +271,43 @@ impl Studio {
             )
             .child(div().flex_1())
             .child(
+                Button::new("undo")
+                    .icon(IconName::Undo)
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.engine.undo() {
+                            this.preview_at = -1.0;
+                            this.render_preview_frame(cx);
+                            this.status = "undo".into();
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("redo")
+                    .icon(IconName::Redo)
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.engine.redo() {
+                            this.preview_at = -1.0;
+                            this.render_preview_frame(cx);
+                            this.status = "redo".into();
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("save")
+                    .label("Save")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_project(cx);
+                    })),
+            )
+            .child(
                 Button::new("play-toggle")
                     .icon(if self.playing {
                         IconName::Pause
@@ -333,6 +377,129 @@ impl Studio {
             },
             cx,
         );
+    }
+
+    fn handle_control_command(&mut self, line: &str, cx: &mut Context<Self>) {
+        let mut parts = line.split_whitespace();
+        let Some(command) = parts.next() else {
+            return;
+        };
+        match command {
+            "play" => self.playing = true,
+            "pause" => self.playing = false,
+            "toggle" => self.playing = !self.playing,
+            "scrub" => {
+                if let Some(time) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
+                    self.scrub_to(time, cx);
+                }
+            }
+            "split" => self.split_at_playhead(cx),
+            "undo" => {
+                if self.engine.undo() {
+                    self.preview_at = -1.0;
+                    self.render_preview_frame(cx);
+                }
+            }
+            "redo" => {
+                if self.engine.redo() {
+                    self.preview_at = -1.0;
+                    self.render_preview_frame(cx);
+                }
+            }
+            "save" => self.save_project(cx),
+            "zoomin" => self.px_per_second = (self.px_per_second * 1.25).min(400.0),
+            "zoomout" => self.px_per_second = (self.px_per_second / 1.25).max(10.0),
+            "select" => {
+                if let Some(time) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
+                    let mut found = None;
+                    for track in &self.project().tracks {
+                        for clip in &track.clips {
+                            if time >= clip.timeline_start
+                                && time < clip.timeline_start + clip.duration
+                            {
+                                found = Some(clip.id.clone());
+                                break;
+                            }
+                        }
+                    }
+                    self.selected_clip = found;
+                }
+            }
+            "delete" => {
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    self.execute(Command::RemoveClip { clip_id }, cx);
+                    self.selected_clip = None;
+                }
+            }
+            "state" => {
+                eprintln!(
+                    "studio state: playhead={:.3} playing={} selected={:?} clips={} undo={}",
+                    self.playhead,
+                    self.playing,
+                    self.selected_clip,
+                    self.project().tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
+                    self.project().tracks.len(),
+                );
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
+        let time = self.playhead;
+        let mut target = None;
+        if let Some(selected) = &self.selected_clip {
+            if let Some((_, clip)) = self.project().find_clip(selected) {
+                if time > clip.timeline_start + 0.001
+                    && time < clip.timeline_start + clip.duration - 0.001
+                {
+                    target = Some(selected.clone());
+                }
+            }
+        }
+        if target.is_none() {
+            for track in &self.project().tracks {
+                for clip in &track.clips {
+                    if time > clip.timeline_start + 0.001
+                        && time < clip.timeline_start + clip.duration - 0.001
+                    {
+                        target = Some(clip.id.clone());
+                        break;
+                    }
+                }
+                if target.is_some() {
+                    break;
+                }
+            }
+        }
+        let Some(clip_id) = target else {
+            self.status = "nothing to split at playhead".into();
+            cx.notify();
+            return;
+        };
+        self.execute(
+            Command::SplitClip {
+                clip_id,
+                at: time,
+                left_id: format!("clip-{}", uuid_like()),
+                right_id: format!("clip-{}", uuid_like()),
+            },
+            cx,
+        );
+    }
+
+    fn save_project(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.project_path.clone() else {
+            self.status = "no project path".into();
+            cx.notify();
+            return;
+        };
+        match self.project().save_json(&path) {
+            Ok(()) => self.status = format!("saved {}", path.display()).into(),
+            Err(error) => self.status = format!("save failed: {error}").into(),
+        }
+        cx.notify();
     }
 
     fn export_project(&mut self, cx: &mut Context<Self>) {
@@ -837,6 +1004,12 @@ impl Render for Studio {
                 this.playing = !this.playing;
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &SplitAtPlayhead, _, cx| {
+                this.split_at_playhead(cx);
+            }))
+            .on_action(cx.listener(|this, _: &SaveProject, _, cx| {
+                this.save_project(cx);
+            }))
             .on_action(cx.listener(|this, _: &StepBack, _, cx| {
                 let step = 1.0 / this.project().frame_rate.max(1.0);
                 this.scrub_to(this.playhead - step, cx);
@@ -895,6 +1068,26 @@ impl Render for Studio {
             )
             .child(self.status_bar(cx))
     }
+}
+
+fn spawn_control_listener() -> std::sync::mpsc::Receiver<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let listener = match std::net::TcpListener::bind("127.0.0.1:7899") {
+            Ok(listener) => listener,
+            Err(_) => return,
+        };
+        for stream in listener.incoming().flatten() {
+            use std::io::{BufRead, BufReader};
+            let reader = BufReader::new(stream);
+            for line in reader.lines() {
+                if tx.send(line.unwrap_or_default()).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    rx
 }
 
 fn uuid_like() -> String {
