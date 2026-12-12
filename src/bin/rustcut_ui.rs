@@ -1691,14 +1691,34 @@ impl RustcutApp {
         let Some(project) = self.project().cloned() else {
             return;
         };
-        let Some((_, clip)) = project
+        let Some((target_track, target_clip)) = project
             .find_clip(&selected)
-            .map(|(track, clip)| (track, clip.clone()))
+            .map(|(track, clip)| (track.clone(), clip.clone()))
         else {
             return;
         };
-        if clip.asset.media_type != AssetType::Video {
-            self.status = "planar tracking requires a video clip".into();
+        let Some(primary_track) = project.primary_video_track() else {
+            self.status = "planar tracking requires a primary video track".into();
+            return;
+        };
+        let target_is_primary = target_track.id == primary_track.id;
+        let source_clip = if target_is_primary {
+            target_clip.clone()
+        } else {
+            let Some(source) = primary_track.ordered_clips().into_iter().find(|clip| {
+                clip.enabled && clip.timeline_start <= self.playhead && self.playhead < clip.end()
+            }) else {
+                self.status = "no primary video clip at playhead for planar tracking".into();
+                return;
+            };
+            let mut analysis = source.clone();
+            analysis.source_in +=
+                (target_clip.timeline_start - source.timeline_start).max(0.0) * source.speed;
+            analysis.duration = target_clip.duration;
+            analysis
+        };
+        if source_clip.asset.media_type != AssetType::Video {
+            self.status = "planar tracking source must be video".into();
             return;
         }
         if self.motion_track_tasks.contains_key(&selected) {
@@ -1710,12 +1730,16 @@ impl RustcutApp {
         let frame_rate = project.frame_rate;
         let center = self.motion_center;
         std::thread::spawn(move || {
-            let result = track_planar_motion(&clip, frame_rate, center)
+            let result = track_planar_motion(&source_clip, frame_rate, center)
                 .map(|(tracks, confidence)| (clip_id, tracks, false, true, confidence));
             let _ = sender.send(result);
         });
         self.motion_track_tasks.insert(selected, receiver);
-        self.status = "planar tracking selected video...".into();
+        self.status = if target_is_primary {
+            "planar tracking selected video...".into()
+        } else {
+            "planar tracking primary video for selected overlay...".into()
+        };
     }
 
     fn synchronize_audio_selected(&mut self) {
