@@ -1536,9 +1536,9 @@ impl RustcutApp {
                     segment.timeline_start = timeline_cursor;
                     segment.duration = (end - start) / speed;
                     segment.source_in = clip.source_in + start;
-                    segment.keyframes.clear();
+                    segment.keyframes =
+                        slice_constant_speed_keyframes(&clip.keyframes, *start, *end, speed);
                     segment.transition_out = None;
-                    segment.mask = segment.mask.clone();
                     timeline_cursor += segment.duration;
                     commands.push(Command::AddClip {
                         track_id: track.id.clone(),
@@ -8131,6 +8131,38 @@ fn track_center_motion(
             points: rotation_points,
         },
     ])
+}
+
+fn slice_constant_speed_keyframes(
+    tracks: &[KeyframeTrack],
+    source_start: f64,
+    source_end: f64,
+    speed: f64,
+) -> Vec<KeyframeTrack> {
+    let speed = speed.max(0.000_001);
+    tracks
+        .iter()
+        .filter_map(|track| {
+            let points = track
+                .points
+                .iter()
+                .filter_map(|point| {
+                    let source_time = point.time * speed;
+                    ((source_start - 0.000_001..=source_end + 0.000_001).contains(&source_time))
+                        .then(|| Keyframe {
+                            time: ((source_time - source_start) / speed).max(0.0),
+                            value: point.value,
+                            easing: point.easing,
+                            bezier: point.bezier,
+                        })
+                })
+                .collect::<Vec<_>>();
+            (!points.is_empty()).then(|| KeyframeTrack {
+                property: track.property.clone(),
+                points,
+            })
+        })
+        .collect()
 }
 
 fn detect_silence_intervals(
