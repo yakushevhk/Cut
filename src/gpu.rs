@@ -1021,6 +1021,7 @@ fn effect_key(kind: &crate::model::EffectKind) -> Option<&'static str> {
         crate::model::EffectKind::Saturation => Some("saturation"),
         crate::model::EffectKind::Gamma => Some("gamma"),
         crate::model::EffectKind::HueRotate => Some("hue_rotate"),
+        crate::model::EffectKind::Curves => Some("curves"),
         crate::model::EffectKind::LensDistortion => Some("lens_distortion"),
         crate::model::EffectKind::Amplify => Some("amplify"),
         crate::model::EffectKind::VideoDenoise => Some("video_denoise"),

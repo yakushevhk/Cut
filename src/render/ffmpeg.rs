@@ -3722,6 +3722,71 @@ fn keyframed_sendcmd_multi_prefix(
     Some((format!("sendcmd='{commands}',"), instance))
 }
 
+fn keyframed_curves_filter(
+    clip: &Clip,
+    effect: &crate::model::Effect,
+    frame_rate: f64,
+) -> Option<String> {
+    let parameters = ["shadows", "midtones", "highlights"];
+    let tracks: Vec<_> = parameters
+        .iter()
+        .filter_map(|parameter| {
+            let property = format!("effect.curves.{parameter}");
+            clip.keyframes
+                .iter()
+                .find(|track| track.property == property && track.points.len() > 1)
+                .map(|track| (parameter, track))
+        })
+        .collect();
+    if tracks.is_empty() {
+        return None;
+    }
+    let instance = effect_instance_name(effect);
+    let target = format!("curves@{instance}");
+    let duration = clip.duration.max(0.001);
+    let step = (1.0 / frame_rate.clamp(1.0, 120.0)).max(duration / 240.0);
+    let steps = (duration / step).ceil().max(1.0) as usize;
+    let sample = |parameter: &str, time: f64| {
+        let property = format!("effect.curves.{parameter}");
+        clip.keyframes
+            .iter()
+            .find(|track| track.property == property)
+            .and_then(|track| sample_keyframes(&track.points, time))
+            .unwrap_or_else(|| number_param(&effect.params, parameter, 0.0))
+            .clamp(-1.0, 1.0)
+    };
+    let points_at = |time: f64| {
+        let shadows = sample("shadows", time);
+        let midtones = sample("midtones", time);
+        let highlights = sample("highlights", time);
+        let shadow_y = (0.25 + shadows * 0.18).clamp(0.0, 1.0);
+        let mid_y = (0.5 + midtones * 0.22).clamp(0.0, 1.0);
+        let highlight_y = (0.75 + highlights * 0.18).clamp(0.0, 1.0);
+        format!(
+            "0/0_0.25/{}_0.5/{}_0.75/{}_1/1",
+            format_number(shadow_y),
+            format_number(mid_y),
+            format_number(highlight_y)
+        )
+    };
+    let mut commands = String::new();
+    for index in 0..=steps {
+        let start = index as f64 * step;
+        let end = ((index + 1) as f64 * step).min(duration.max(step));
+        commands.push_str(&format!(
+            "{}-{} [enter] {target} m {};",
+            format_number(start),
+            format_number(end.max(start + 0.000_001)),
+            points_at(start.min(duration))
+        ));
+    }
+    let _ = tracks;
+    Some(format!(
+        "sendcmd='{commands}',{target}=m='{}'",
+        points_at(0.0).replace('_', " ")
+    ))
+}
+
 fn effect_amount_expression(
     clip: &Clip,
     effect: &crate::model::Effect,
@@ -3872,18 +3937,23 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64)
                 ));
             }
             EffectKind::Curves => {
-                let shadows = number_param(&effect.params, "shadows", 0.0).clamp(-1.0, 1.0);
-                let midtones = number_param(&effect.params, "midtones", 0.0).clamp(-1.0, 1.0);
-                let highlights = number_param(&effect.params, "highlights", 0.0).clamp(-1.0, 1.0);
-                let shadow_y = (0.25 + shadows * 0.18).clamp(0.0, 1.0);
-                let mid_y = (0.5 + midtones * 0.22).clamp(0.0, 1.0);
-                let highlight_y = (0.75 + highlights * 0.18).clamp(0.0, 1.0);
-                filters.push(format!(
-                    "curves=m='0/0 0.25/{} 0.5/{} 0.75/{} 1/1'",
-                    format_number(shadow_y),
-                    format_number(mid_y),
-                    format_number(highlight_y)
-                ));
+                if let Some(filter) = keyframed_curves_filter(clip, effect, frame_rate) {
+                    filters.push(filter);
+                } else {
+                    let shadows = number_param(&effect.params, "shadows", 0.0).clamp(-1.0, 1.0);
+                    let midtones = number_param(&effect.params, "midtones", 0.0).clamp(-1.0, 1.0);
+                    let highlights =
+                        number_param(&effect.params, "highlights", 0.0).clamp(-1.0, 1.0);
+                    let shadow_y = (0.25 + shadows * 0.18).clamp(0.0, 1.0);
+                    let mid_y = (0.5 + midtones * 0.22).clamp(0.0, 1.0);
+                    let highlight_y = (0.75 + highlights * 0.18).clamp(0.0, 1.0);
+                    filters.push(format!(
+                        "curves=m='0/0 0.25/{} 0.5/{} 0.75/{} 1/1'",
+                        format_number(shadow_y),
+                        format_number(mid_y),
+                        format_number(highlight_y)
+                    ));
+                }
             }
             EffectKind::ColorBalance => {
                 let red = number_param(&effect.params, "red", 0.0).clamp(-1.0, 1.0);
@@ -4187,18 +4257,23 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                 ));
             }
             EffectKind::Curves => {
-                let shadows = number_param(&effect.params, "shadows", 0.0).clamp(-1.0, 1.0);
-                let midtones = number_param(&effect.params, "midtones", 0.0).clamp(-1.0, 1.0);
-                let highlights = number_param(&effect.params, "highlights", 0.0).clamp(-1.0, 1.0);
-                let shadow_y = (0.25 + shadows * 0.18).clamp(0.0, 1.0);
-                let mid_y = (0.5 + midtones * 0.22).clamp(0.0, 1.0);
-                let highlight_y = (0.75 + highlights * 0.18).clamp(0.0, 1.0);
-                filters.push(format!(
-                    "curves=m='0/0 0.25/{} 0.5/{} 0.75/{} 1/1'",
-                    format_number(shadow_y),
-                    format_number(mid_y),
-                    format_number(highlight_y)
-                ));
+                if let Some(filter) = keyframed_curves_filter(clip, effect, frame_rate) {
+                    filters.push(filter);
+                } else {
+                    let shadows = number_param(&effect.params, "shadows", 0.0).clamp(-1.0, 1.0);
+                    let midtones = number_param(&effect.params, "midtones", 0.0).clamp(-1.0, 1.0);
+                    let highlights =
+                        number_param(&effect.params, "highlights", 0.0).clamp(-1.0, 1.0);
+                    let shadow_y = (0.25 + shadows * 0.18).clamp(0.0, 1.0);
+                    let mid_y = (0.5 + midtones * 0.22).clamp(0.0, 1.0);
+                    let highlight_y = (0.75 + highlights * 0.18).clamp(0.0, 1.0);
+                    filters.push(format!(
+                        "curves=m='0/0 0.25/{} 0.5/{} 0.75/{} 1/1'",
+                        format_number(shadow_y),
+                        format_number(mid_y),
+                        format_number(highlight_y)
+                    ));
+                }
             }
             EffectKind::ColorBalance => {
                 let red = number_param(&effect.params, "red", 0.0).clamp(-1.0, 1.0);

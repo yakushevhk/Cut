@@ -6616,6 +6616,11 @@ impl eframe::App for RustcutApp {
                                         ("color_balance", "green"),
                                         ("color_balance", "blue"),
                                     ],
+                                    EffectKind::Curves => vec![
+                                        ("curves", "shadows"),
+                                        ("curves", "midtones"),
+                                        ("curves", "highlights"),
+                                    ],
                                     EffectKind::LensDistortion => vec![
                                         ("lens_distortion", "k1"),
                                         ("lens_distortion", "k2"),
@@ -8150,6 +8155,7 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
                                 | (EffectKind::PitchShift, "pitch_shift")
                                 | (EffectKind::ChromaticAberration, "chromatic_aberration")
                                 | (EffectKind::ColorBalance, "color_balance")
+                                | (EffectKind::Curves, "curves")
                                 | (EffectKind::LensDistortion, "lens_distortion")
                                 | (EffectKind::Amplify, "amplify")
                         )
