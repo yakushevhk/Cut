@@ -5510,6 +5510,26 @@ impl eframe::App for RustcutApp {
                                 egui::Slider::new(&mut transform.rotation_degrees, -180.0..=180.0)
                                     .text("rotation"),
                             );
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("pip");
+                                for (label, x_factor, y_factor, scale) in [
+                                    ("tl", -1.0, -1.0, 0.25),
+                                    ("tr", 1.0, -1.0, 0.25),
+                                    ("bl", -1.0, 1.0, 0.25),
+                                    ("br", 1.0, 1.0, 0.25),
+                                    ("center", 0.0, 0.0, 0.5),
+                                    ("full", 0.0, 0.0, 1.0),
+                                ] {
+                                    if ui.small_button(label).clicked() {
+                                        transform.x =
+                                            x_factor * project.canvas.width as f64 / 4.0;
+                                        transform.y =
+                                            y_factor * project.canvas.height as f64 / 4.0;
+                                        transform.scale_x = scale;
+                                        transform.scale_y = scale;
+                                    }
+                                }
+                            });
                             let mut blend_mode = clip.blend_mode;
                             egui::ComboBox::from_label("blend mode")
                                 .selected_text(blend_mode_label(blend_mode))
