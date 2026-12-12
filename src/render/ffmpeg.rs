@@ -914,6 +914,20 @@ fn video_quality_args(config: &ExportConfig) -> Vec<String> {
             "3"
         };
         vec!["-profile:v".into(), profile.into()]
+    } else if codec.contains("av1") {
+        vec![
+            "-cpu-used".into(),
+            match config.preset.as_str() {
+                "slow" => "4",
+                "medium" => "6",
+                _ => "8",
+            }
+            .into(),
+            "-crf".into(),
+            config.crf.to_string(),
+            "-b:v".into(),
+            "0".into(),
+        ]
     } else if codec.contains("vpx") {
         vec![
             "-deadline".into(),

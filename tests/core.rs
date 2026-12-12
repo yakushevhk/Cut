@@ -1773,3 +1773,72 @@ fn gif_export_writes_palette_animation() {
     let _ = std::fs::remove_file(media);
     let _ = std::fs::remove_file(output);
 }
+
+#[test]
+fn av1_export_uses_av1_codec() {
+    let unique = format!("rustcut-av1-export-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=0.4:size=64x64:rate=5",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("av1-project", "av1", 64, 64, 5.0);
+    let mut item = clip("av1", 0.0, 0.4);
+    item.asset.path = media.to_string_lossy().into_owned();
+    project.tracks.push(Track {
+        id: "video-av1".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![item],
+    });
+    project.validate().unwrap();
+    let output = std::env::temp_dir().join(&unique).with_extension("webm");
+    let config = rustcut::render::ExportConfig {
+        video_codec: "libaom-av1".into(),
+        pixel_format: "yuv420p".into(),
+        crf: 35,
+        audio_codec: "libopus".into(),
+        audio_bitrate: "96k".into(),
+        ..rustcut::render::ExportConfig::default()
+    };
+    rustcut::render::export_project_with_config(&project, &output, &config).unwrap();
+    let probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=codec_name",
+            "-of",
+            "csv=p=0",
+            output.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "av1");
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}

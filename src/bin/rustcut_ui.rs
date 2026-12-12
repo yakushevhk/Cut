@@ -4183,6 +4183,16 @@ impl eframe::App for RustcutApp {
                             self.export_audio_bitrate = "128k".into();
                             self.export_color_space = "bt709".into();
                         }
+                        if ui.selectable_label(false, "av1 webm").clicked() {
+                            self.export_path = replace_extension(&self.export_path, "webm");
+                            self.export_video_codec = "libaom-av1".into();
+                            self.export_pixel_format = "yuv420p".into();
+                            self.export_preset = "veryfast".into();
+                            self.export_crf = 32;
+                            self.export_audio_codec = "libopus".into();
+                            self.export_audio_bitrate = "128k".into();
+                            self.export_color_space = "bt709".into();
+                        }
                         if ui.selectable_label(false, "webm alpha").clicked() {
                             self.export_path = replace_extension(&self.export_path, "webm");
                             self.export_video_codec = "libvpx-vp9".into();
