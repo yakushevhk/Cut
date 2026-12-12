@@ -6586,6 +6586,7 @@ impl eframe::App for RustcutApp {
                                     ],
                                     EffectKind::NoiseReduction => vec![("noise_reduction", "amount")],
                                     EffectKind::NoiseGate => vec![("noise_gate", "threshold")],
+                                    EffectKind::PitchShift => vec![("pitch_shift", "semitones")],
                                     EffectKind::Blur => vec![("blur", "sigma")],
                                     EffectKind::Vignette => vec![("vignette", "angle")],
                                     EffectKind::Pixelate => vec![("pixelate", "size")],
@@ -8129,6 +8130,7 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
                                 | (EffectKind::Compressor, "compressor")
                                 | (EffectKind::NoiseReduction, "noise_reduction")
                                 | (EffectKind::NoiseGate, "noise_gate")
+                                | (EffectKind::PitchShift, "pitch_shift")
                                 | (EffectKind::ChromaticAberration, "chromatic_aberration")
                                 | (EffectKind::ColorBalance, "color_balance")
                                 | (EffectKind::LensDistortion, "lens_distortion")

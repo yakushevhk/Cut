@@ -78,9 +78,12 @@ fn keyframed_asendcmd_multi_prefix(
             else {
                 continue;
             };
-            let value = sample_keyframes(&track.points, start.min(duration))
+            let mut value = sample_keyframes(&track.points, start.min(duration))
                 .unwrap_or_else(|| number_param(&effect.params, parameter, *default))
                 .clamp(*minimum, *maximum);
+            if *command_parameter == "pitch" {
+                value = 2.0_f64.powf(value / 12.0);
+            }
             interval.push(format!(
                 "[enter] {target} {command_parameter} {}",
                 format_number(value)
@@ -178,8 +181,18 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
             EffectKind::PitchShift => {
                 let semitones = number_param(&effect.params, "semitones", 0.0).clamp(-24.0, 24.0);
                 let ratio = 2.0_f64.powf(semitones / 12.0);
+                let specs = [("semitones", "pitch", 0.0, -24.0, 24.0)];
+                let (sendcmd, instance) = keyframed_asendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "pitch_shift",
+                    &specs,
+                    "rubberband",
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
                 filters.push(format!(
-                    "rubberband=pitch={}:formant=preserved",
+                    "{sendcmd}rubberband{instance}=pitch={}:formant=preserved",
                     format_number(ratio)
                 ));
             }
