@@ -573,7 +573,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 4;
+const CACHE_SCHEMA_VERSION: u32 = 5;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -3462,16 +3462,18 @@ fn render_clip(
     let source_duration = (actual_source_end - actual_source_start).max(0.001);
     let missing_pre_seconds = ((actual_source_start - desired_source_start) / clip.speed).max(0.0);
     let missing_post_seconds = ((desired_source_end - actual_source_end) / clip.speed).max(0.0);
-    let mut args = vec![
-        "-hide_banner".into(),
-        "-y".into(),
-        "-ss".into(),
-        format_time(actual_source_start),
-        "-t".into(),
-        format_time(source_duration),
-        "-i".into(),
-        clip.asset.path.clone(),
-    ];
+    let mut args = vec!["-hide_banner".into(), "-y".into()];
+    if matches!(clip.asset.media_type, crate::model::AssetType::Image) {
+        args.push("-loop".into());
+        args.push("1".into());
+    } else {
+        args.push("-ss".into());
+        args.push(format_time(actual_source_start));
+    }
+    args.push("-t".into());
+    args.push(format_time(source_duration));
+    args.push("-i".into());
+    args.push(clip.asset.path.clone());
     let has_audio = probe_has_audio(&clip.asset.path)?;
     if !has_audio {
         args.extend([

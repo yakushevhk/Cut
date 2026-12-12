@@ -3307,3 +3307,43 @@ fn export_optical_flow_preserves_transition_timeline() {
         "transition timeline duration {duration}, expected 3.0"
     );
 }
+
+#[test]
+fn export_image_clips_hold_full_duration() {
+    let unique = format!("rustcut-image-{}", std::process::id());
+    let image = std::env::temp_dir().join(&unique).with_extension("png");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x64:duration=0.1",
+            "-frames:v",
+            "1",
+        ])
+        .arg(&image)
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let mut project = matrix_project_with_media(&image);
+    let clip = &mut project.tracks[0].clips[0];
+    clip.asset.media_type = AssetType::Image;
+    clip.duration = 1.5;
+    clip.source_in = 0.0;
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 1.5).abs() < 0.3,
+        "image clip duration {duration}, expected 1.5"
+    );
+}
