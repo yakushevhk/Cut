@@ -252,6 +252,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             write_rgba_png(&frame.rgba, frame.width, frame.height, Path::new(&output))?;
             println!("gpu snapshot exported: {output}");
         }
+        Some("beats") => {
+            let media = args.next().ok_or("usage: rustcut beats MEDIA")?;
+            let times = rustcut::media::detect_beat_times(&media)
+                .map_err(|error| format!("beat detection failed: {error}"))?;
+            println!("{} beats:", times.len());
+            for time in &times {
+                println!("  {time:.3}");
+            }
+        }
         Some("scenes") => {
             let media = args
                 .next()

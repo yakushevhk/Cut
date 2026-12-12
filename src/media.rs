@@ -270,6 +270,91 @@ pub fn detect_scene_changes(path: &str, threshold: f64) -> Result<Vec<f64>, Stri
     Ok(times)
 }
 
+/// Detect beat/onset times in an audio file using spectral flux peak
+/// picking on an 8kHz mono mixdown. Returns source-time positions in
+/// seconds; the same engine backs the UI beat markers.
+pub fn detect_beat_times(path: &str) -> Result<Vec<f64>, String> {
+    let output = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            path,
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "8000",
+            "-f",
+            "f32le",
+            "pipe:1",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    if output.stdout.len() < 4096 {
+        return Err("not enough audio samples for beat detection".into());
+    }
+    let (chunks, _) = output.stdout.as_chunks::<4>();
+    let samples = chunks
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect::<Vec<_>>();
+    Ok(onset_times_from_samples(&samples, 8000.0))
+}
+
+fn onset_times_from_samples(samples: &[f32], sample_rate: f64) -> Vec<f64> {
+    const WINDOW: usize = 1024;
+    const HOP: usize = 512;
+    let frame_count = samples.len().saturating_sub(WINDOW) / HOP;
+    if frame_count < 8 {
+        return Vec::new();
+    }
+    let mut energies = Vec::with_capacity(frame_count);
+    for frame in 0..frame_count {
+        let start = frame * HOP;
+        let energy = samples[start..start + WINDOW]
+            .iter()
+            .map(|sample| f64::from(sample * sample))
+            .sum::<f64>()
+            / WINDOW as f64;
+        energies.push(energy);
+    }
+    let mut flux = vec![0.0; frame_count];
+    for index in 1..frame_count {
+        flux[index] = (energies[index] - energies[index - 1]).max(0.0);
+    }
+    let mean = flux.iter().sum::<f64>() / frame_count as f64;
+    let variance = flux
+        .iter()
+        .map(|value| {
+            let delta = value - mean;
+            delta * delta
+        })
+        .sum::<f64>()
+        / frame_count as f64;
+    let threshold = mean + variance.sqrt() * 1.15;
+    let min_spacing_frames = (0.22 * sample_rate / HOP as f64).ceil() as usize;
+    let mut peaks = Vec::new();
+    let mut last_peak = 0usize;
+    for index in 2..frame_count.saturating_sub(2) {
+        let value = flux[index];
+        if value < threshold
+            || value <= flux[index - 1]
+            || value < flux[index + 1]
+            || (!peaks.is_empty() && index - last_peak < min_spacing_frames)
+        {
+            continue;
+        }
+        peaks.push((index as f64 * HOP as f64 + WINDOW as f64 * 0.5) / sample_rate);
+        last_peak = index;
+    }
+    peaks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
