@@ -123,13 +123,46 @@ fn waveform_peaks(pcm_s16le: &[u8], buckets: usize) -> Vec<f64> {
     peaks
 }
 
+pub fn probe_media_lenient(path: impl AsRef<Path>) -> Result<MediaInfo, ProbeError> {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
+        .arg(path.as_ref())
+        .output()
+        .map_err(ProbeError::Start)?;
+    if !output.status.success() {
+        return Err(ProbeError::Probe(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
+    }
+    parse_probe_json_lenient(&output.stdout)
+}
+
 fn parse_probe_json(bytes: &[u8]) -> Result<MediaInfo, ProbeError> {
+    parse_probe_json_with_duration(bytes, false)
+}
+
+fn parse_probe_json_lenient(bytes: &[u8]) -> Result<MediaInfo, ProbeError> {
+    parse_probe_json_with_duration(bytes, true)
+}
+
+fn parse_probe_json_with_duration(bytes: &[u8], lenient: bool) -> Result<MediaInfo, ProbeError> {
     let json: Value = serde_json::from_slice(bytes).map_err(ProbeError::Json)?;
     let duration = json
         .pointer("/format/duration")
         .and_then(Value::as_str)
-        .and_then(|value| value.parse::<f64>().ok())
-        .ok_or(ProbeError::MissingDuration)?;
+        .and_then(|value| value.parse::<f64>().ok());
+    let duration = match (duration, lenient) {
+        (Some(value), _) => value,
+        (None, true) => 0.0,
+        (None, false) => return Err(ProbeError::MissingDuration),
+    };
     let video = json
         .get("streams")
         .and_then(Value::as_array)

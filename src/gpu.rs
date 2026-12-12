@@ -5,7 +5,7 @@
 //! opacity, and the main blend modes used by the editor model.
 
 use crate::animation::{animated_property, sample_keyframes, speed_ramp_source_offset};
-use crate::media::probe_media;
+use crate::media::{probe_media, probe_media_lenient};
 use crate::model::{AssetType, Clip, FitMode, Project};
 use crate::render::{adjustment_effect_filters, clip_visual_prefilters};
 use std::cell::RefCell;
@@ -1594,7 +1594,11 @@ fn decode_primary_layer(
             "split[blurbg][blurfg];[blurbg]scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=increase,crop={canvas_width}:{canvas_height},gblur=sigma=28[blurbackground];[blurfg]scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=decrease[blurforeground];[blurbackground][blurforeground]overlay=(W-w)/2:(H-h)/2"
         ));
     } else {
-        let info = probe_media(gpu_input_path(clip)).map_err(|error| error.to_string())?;
+        let info = if matches!(clip.asset.media_type, AssetType::Image) {
+            probe_media_lenient(gpu_input_path(clip)).map_err(|error| error.to_string())?
+        } else {
+            probe_media(gpu_input_path(clip)).map_err(|error| error.to_string())?
+        };
         let source_width = info.width.ok_or("primary width unavailable")? as f64
             * (1.0 - clip.crop.left - clip.crop.right).clamp(0.01, 1.0);
         let source_height = info.height.ok_or("primary height unavailable")? as f64
@@ -1816,7 +1820,11 @@ fn decode_overlay_layer(
     preview_scale: f64,
     frame_rate: f64,
 ) -> Result<GpuLayer, String> {
-    let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
+    let info = if matches!(clip.asset.media_type, AssetType::Image) {
+        probe_media_lenient(&clip.asset.path).map_err(|error| error.to_string())?
+    } else {
+        probe_media(&clip.asset.path).map_err(|error| error.to_string())?
+    };
     let source_width = info.width.ok_or("overlay width unavailable")? as f64
         * (1.0 - clip.crop.left - clip.crop.right).clamp(0.01, 1.0);
     let source_height = info.height.ok_or("overlay height unavailable")? as f64
