@@ -68,6 +68,8 @@ struct Studio {
     timeline_bounds: Option<Bounds<Pixels>>,
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
+    playback_anchor: Option<(std::time::Instant, f64)>,
+    render_in_flight: bool,
     opacity_slider: Entity<SliderState>,
     volume_slider: Entity<SliderState>,
     _slider_subs: Vec<Subscription>,
@@ -116,6 +118,8 @@ impl Studio {
             timeline_bounds: None,
             ruler_bounds: None,
             dragging_clip: None,
+            playback_anchor: None,
+            render_in_flight: false,
             opacity_slider,
             volume_slider,
             _slider_subs: subs,
@@ -145,13 +149,20 @@ impl Studio {
                 cx.background_executor().timer(Duration::from_millis(33)).await;
                 let alive = this.update(cx, |this, cx| {
                     if this.playing {
-                        let step = 1.0 / this.project().frame_rate.max(1.0);
-                        this.playhead += step;
-                        if this.playhead >= this.duration() {
-                            this.playhead = 0.0;
+                        if let Some((instant, anchor)) = this.playback_anchor {
+                            let duration = this.duration();
+                            if duration > 0.0 {
+                                this.playhead =
+                                    (anchor + instant.elapsed().as_secs_f64()) % duration;
+                            }
+                            this.render_preview_frame(cx);
+                            cx.notify();
+                        } else {
+                            this.playback_anchor =
+                                Some((std::time::Instant::now(), this.playhead));
                         }
-                        this.render_preview_frame(cx);
-                        cx.notify();
+                    } else {
+                        this.playback_anchor = None;
                     }
                 });
                 if alive.is_err() {
@@ -166,36 +177,49 @@ impl Studio {
         if (self.preview_at - self.playhead).abs() < 0.000_001 {
             return;
         }
+        if self.render_in_flight {
+            return;
+        }
+        self.render_in_flight = true;
         let project = self.project().clone();
         let time = self.playhead;
-        let config = ExportConfig {
-            preview_scale: 0.5,
-            ..ExportConfig::default()
-        };
-        match render_preview_ppm(&project, time, &config) {
-            Ok(ppm) => match parse_ppm_rgba(&ppm) {
-                Some((width, height, rgba)) => {
-                    if let Some(buffer) = image::RgbaImage::from_raw(width, height, rgba) {
-                        let mut png = std::io::Cursor::new(Vec::new());
-                        if image::DynamicImage::ImageRgba8(buffer)
-                            .write_to(&mut png, image::ImageFormat::Png)
-                            .is_ok()
-                        {
-                            let bytes = png.into_inner();
-                            eprintln!("studio preview: {}x{} png {} bytes", width, height, bytes.len());
-                            self.preview = Some(Arc::new(gpui::Image::from_bytes(
-                                gpui::ImageFormat::Png,
-                                bytes,
-                            )).into());
-                            self.preview_at = time;
-                            cx.notify();
-                        }
-                    }
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let config = ExportConfig {
+                        preview_scale: 0.5,
+                        ..ExportConfig::default()
+                    };
+                    render_preview_ppm(&project, time, &config)
+                        .ok()
+                        .and_then(|ppm| parse_ppm_rgba(&ppm))
+                        .and_then(|(width, height, rgba)| {
+                            let buffer = image::RgbaImage::from_raw(width, height, rgba)?;
+                            let mut png = std::io::Cursor::new(Vec::new());
+                            image::DynamicImage::ImageRgba8(buffer)
+                                .write_to(&mut png, image::ImageFormat::Png)
+                                .ok()?;
+                            Some((png.into_inner(), time))
+                        })
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.render_in_flight = false;
+                if let Some((bytes, rendered_time)) = result {
+                    this.preview = Some(
+                        Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)).into(),
+                    );
+                    this.preview_at = rendered_time;
+                    cx.notify();
                 }
-                None => eprintln!("studio preview: ppm parse failed ({} bytes)", ppm.len()),
-            },
-            Err(error) => eprintln!("studio preview render failed: {error}"),
-        }
+                if (this.preview_at - this.playhead).abs() > 0.05 {
+                    this.render_preview_frame(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn scrub_to(&mut self, time: f64, cx: &mut Context<Self>) {
