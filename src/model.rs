@@ -564,6 +564,10 @@ pub enum EffectKind {
     FadeOut,
     ChromaKey,
     Lut,
+    VocalRemoval,
+    VocalIsolation,
+    Deinterlace,
+    Deflicker,
     Custom(String),
 }
 

@@ -5149,6 +5149,16 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                     format_number(4.0 - amount.min(0.8))
                 ));
             }
+            EffectKind::Deinterlace => {
+                let mode = number_param(&effect.params, "mode", 0.0).round() as i64;
+                filters.push(format!("yadif=mode={}", mode.clamp(0, 3)));
+            }
+            EffectKind::Deflicker => {
+                let size = number_param(&effect.params, "size", 5.0)
+                    .clamp(2.0, 129.0)
+                    .round();
+                filters.push(format!("deflicker=size={}:mode=0", format_number(size)));
+            }
             EffectKind::EdgeDetect => {
                 let low = number_param(&effect.params, "low", 0.1).clamp(0.0, 1.0);
                 let high = number_param(&effect.params, "high", 0.4).clamp(0.0, 1.0);

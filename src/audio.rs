@@ -339,6 +339,21 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                     format_number(drive)
                 ));
             }
+            EffectKind::VocalRemoval => {
+                // Classic karaoke center cut: everything panned dead center
+                // (typical lead vocals) cancels in the side-only difference.
+                let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 1.0);
+                let mix = 1.0 - amount * 0.5;
+                filters.push(format!(
+                    "pan=stereo|c0={mix}*c0-{inv}*c1|c1={mix}*c1-{inv}*c0",
+                    mix = format_number(mix),
+                    inv = format_number(amount * 0.5)
+                ));
+            }
+            EffectKind::VocalIsolation => {
+                // Mid extraction: keeps only center-panned content.
+                filters.push("pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1".to_string());
+            }
             EffectKind::AudioEcho => {
                 let delay = number_param(&effect.params, "delay", 180.0).clamp(1.0, 5000.0);
                 let decay = number_param(&effect.params, "decay", 0.4).clamp(0.0, 0.95);

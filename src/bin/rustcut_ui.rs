@@ -7059,6 +7059,10 @@ impl eframe::App for RustcutApp {
                                     ("+edges", EffectKind::EdgeDetect),
                                     ("+posterize", EffectKind::Posterize),
                                     ("+chroma", EffectKind::ChromaKey),
+                                    ("+vocal cut", EffectKind::VocalRemoval),
+                                    ("+vocal isolate", EffectKind::VocalIsolation),
+                                    ("+deinterlace", EffectKind::Deinterlace),
+                                    ("+deflicker", EffectKind::Deflicker),
                                     ("+fade in", EffectKind::FadeIn),
                                     ("+fade out", EffectKind::FadeOut),
                                     ("+custom", EffectKind::Custom("hflip".into())),
@@ -9202,6 +9206,10 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::FadeOut => "fade out",
         EffectKind::ChromaKey => "chroma key",
         EffectKind::Lut => "lut",
+        EffectKind::VocalRemoval => "vocal removal",
+        EffectKind::VocalIsolation => "vocal isolation",
+        EffectKind::Deinterlace => "deinterlace",
+        EffectKind::Deflicker => "deflicker",
         EffectKind::Custom(_) => "custom",
     }
 }
