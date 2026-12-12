@@ -957,6 +957,8 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             }
             clip.timeline_start = new_timeline_start;
             clip.duration = new_end - new_timeline_start;
+            let start_shift = new_timeline_start - old_start;
+            retime_clip_keyframes(clip, start_shift);
         }
         Command::SplitClip {
             clip_id,
@@ -1007,6 +1009,8 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 right.source_in += left_duration * right.speed;
             }
             right.name = format!("{} B", right.name);
+            retime_clip_keyframes(&mut left, 0.0);
+            retime_clip_keyframes(&mut right, left_duration);
             track.clips.push(left);
             track.clips.push(right);
         }
@@ -1206,6 +1210,21 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
     }
     Ok(())
+}
+
+pub fn retime_clip_keyframes(clip: &mut crate::model::Clip, time_offset: f64) {
+    for track in &mut clip.keyframes {
+        for point in &mut track.points {
+            point.time -= time_offset;
+        }
+        track
+            .points
+            .retain(|point| point.time >= -0.000_001 && point.time <= clip.duration + 0.000_001);
+        for point in &mut track.points {
+            point.time = point.time.max(0.0).min(clip.duration);
+        }
+    }
+    clip.keyframes.retain(|track| !track.points.is_empty());
 }
 
 fn unique_clip_id(project: &Project, base: &str) -> String {

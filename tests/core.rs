@@ -3479,3 +3479,42 @@ fn duplicate_clip_rekeys_transition_ids() {
         "non-adjacent duplicate must drop the outgoing transition"
     );
 }
+
+#[test]
+fn trim_and_split_keep_keyframes_in_range() {
+    let unique = format!("rustcut-kftrim-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].clips[0].duration = 1.0;
+    project.tracks[0].clips[0].keyframes.push(KeyframeTrack {
+        property: "scale_x".into(),
+        points: vec![
+            Keyframe {
+                time: 0.0,
+                value: 1.0,
+                easing: Easing::Linear,
+                bezier: None,
+            },
+            Keyframe {
+                time: 0.9,
+                value: 2.0,
+                easing: Easing::Linear,
+                bezier: None,
+            },
+        ],
+    });
+    let mut engine = rustcut::commands::CommandEngine::new(project);
+    engine
+        .execute(rustcut::commands::Command::TrimClip {
+            clip_id: "base".into(),
+            new_timeline_start: 0.0,
+            new_end: 0.5,
+        })
+        .expect("trim with out-of-range keyframes should still validate");
+    let clip = &engine.project().tracks[0].clips[0];
+    for track in &clip.keyframes {
+        for point in &track.points {
+            assert!(point.time <= clip.duration + 0.000_001);
+        }
+    }
+}
