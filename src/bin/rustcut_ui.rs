@@ -365,6 +365,60 @@ impl RustcutApp {
         }
     }
 
+    fn cut_selected_clip_at_beats(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let Some(clip_id) = self.selected_clip.clone().or_else(|| {
+            project.primary_video_track().and_then(|track| {
+                track
+                    .clips
+                    .iter()
+                    .find(|clip| clip.timeline_start <= self.playhead && self.playhead < clip.end())
+                    .map(|clip| clip.id.clone())
+            })
+        }) else {
+            self.status = "select a clip to cut at beats".into();
+            return;
+        };
+        let Some((_, clip)) = project.find_clip(&clip_id) else {
+            self.status = "clip no longer exists".into();
+            return;
+        };
+        let mut times = project
+            .markers
+            .iter()
+            .filter(|marker| marker.name.starts_with('B'))
+            .map(|marker| marker.time)
+            .filter(|time| *time > clip.timeline_start + 0.02 && *time < clip.end() - 0.02)
+            .collect::<Vec<_>>();
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        times.dedup_by(|a, b| (*a - *b).abs() < 0.02);
+        times.truncate(80);
+        if times.is_empty() {
+            self.status = "no beat markers inside selected clip".into();
+            return;
+        }
+        let mut commands = Vec::new();
+        let mut current_id = clip_id.clone();
+        for (index, time) in times.iter().enumerate() {
+            let left_id = unique_id("beat-left");
+            let right_id = unique_id("beat-right");
+            commands.push(Command::SplitClip {
+                clip_id: current_id,
+                at: *time,
+                left_id,
+                right_id: right_id.clone(),
+            });
+            current_id = right_id;
+            let _ = index;
+        }
+        let count = commands.len();
+        self.execute(Command::Batch { commands });
+        self.status = format!("cut selected clip at {count} beat markers");
+    }
+
     fn detect_audio_beats(&mut self) {
         let Some(project) = self.project().cloned() else {
             self.status = "open a project first".into();
@@ -3784,6 +3838,9 @@ impl eframe::App for RustcutApp {
                         }
                         if ui.small_button("detect beats").clicked() {
                             self.detect_audio_beats();
+                        }
+                        if ui.small_button("cut at beats").clicked() {
+                            self.cut_selected_clip_at_beats();
                         }
                     });
                     let mut remove_marker = None;
