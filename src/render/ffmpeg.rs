@@ -5028,7 +5028,7 @@ fn color_range_token(value: &str) -> &str {
     }
 }
 
-fn input_color_normalize_filter(clip: &Clip, config: &ExportConfig) -> Option<String> {
+pub(crate) fn input_color_normalize_filter(clip: &Clip, config: &ExportConfig) -> Option<String> {
     if !matches!(clip.asset.media_type, crate::model::AssetType::Video) {
         return None;
     }

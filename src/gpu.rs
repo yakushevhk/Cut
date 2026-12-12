@@ -1096,7 +1096,14 @@ fn static_gpu_visual_filters(
 ) -> (Vec<String>, f64) {
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
     let baked = bake_animated_gpu_filters(clip, local_time);
-    let filters = clip_visual_prefilters(&baked, time_origin, frame_rate);
+    let mut filters = Vec::new();
+    if let Some(color) = crate::render::ffmpeg::input_color_normalize_filter(
+        &baked,
+        &crate::render::ExportConfig::default(),
+    ) {
+        filters.push(color);
+    }
+    filters.extend(clip_visual_prefilters(&baked, time_origin, frame_rate));
     let mut temporal_filters = Vec::new();
     let mut opacity = 1.0;
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
