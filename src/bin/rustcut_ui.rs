@@ -51,6 +51,7 @@ fn main() -> eframe::Result {
 
 type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>, bool), String>>;
 type BeatTrackReceiver = Receiver<Result<(String, Vec<f64>), String>>;
+type SilenceTrackReceiver = Receiver<Result<(String, Vec<(f64, f64)>), String>>;
 
 struct RustcutApp {
     engine: Option<CommandEngine>,
@@ -119,6 +120,7 @@ struct RustcutApp {
     motion_track_tasks: HashMap<String, MotionTrackReceiver>,
     caption_task: Option<Receiver<Result<Vec<Caption>, String>>>,
     beat_task: Option<BeatTrackReceiver>,
+    silence_task: Option<SilenceTrackReceiver>,
     loudness_task: Option<Receiver<Result<f64, String>>>,
     project_loudness: Option<f64>,
     tts_task: Option<Receiver<Result<String, String>>>,
@@ -201,6 +203,7 @@ impl Default for RustcutApp {
             motion_track_tasks: HashMap::new(),
             caption_task: None,
             beat_task: None,
+            silence_task: None,
             loudness_task: None,
             project_loudness: None,
             tts_task: None,
@@ -1483,10 +1486,14 @@ impl RustcutApp {
         let Some(selected) = self.selected_clip.clone() else {
             return;
         };
+        if self.silence_task.is_some() {
+            self.status = "silence analysis is already running".into();
+            return;
+        }
         let Some(project) = self.project().cloned() else {
             return;
         };
-        let Some((track, clip)) = project.find_clip(&selected) else {
+        let Some((_, clip)) = project.find_clip(&selected) else {
             return;
         };
         if !matches!(clip.asset.media_type, AssetType::Video | AssetType::Audio) {
@@ -1502,56 +1509,74 @@ impl RustcutApp {
             self.status = "clip is too short for silence cutting".into();
             return;
         }
-        match detect_silence_intervals(&clip.asset.path, clip.source_in, clip.source_out()) {
-            Ok(silences) if silences.is_empty() => {
-                self.status = "no silence detected at -35 dB for 0.45s".into();
-            }
-            Ok(silences) => {
-                let speed = clip.speed.max(0.000_001);
-                let mut audible = Vec::new();
-                let mut cursor = 0.0f64;
-                for (start, end) in silences {
-                    let start = start.clamp(0.0, source_duration);
-                    let end = end.clamp(0.0, source_duration);
-                    if start > cursor + 0.08 {
-                        audible.push((cursor, start));
-                    }
-                    cursor = cursor.max(end);
-                }
-                if cursor < source_duration - 0.08 {
-                    audible.push((cursor, source_duration));
-                }
-                if audible.is_empty() {
-                    self.status = "the whole clip is silent".into();
-                    return;
-                }
-                let mut commands = vec![Command::RemoveClip {
-                    clip_id: selected.clone(),
-                }];
-                let mut timeline_cursor = clip.timeline_start;
-                for (index, (start, end)) in audible.iter().enumerate() {
-                    let mut segment = clip.clone();
-                    segment.id = unique_id(&format!("silence-cut-{index}"));
-                    segment.name = format!("{} · {}", clip.name, index + 1);
-                    segment.timeline_start = timeline_cursor;
-                    segment.duration = (end - start) / speed;
-                    segment.source_in = clip.source_in + start;
-                    segment.keyframes =
-                        slice_constant_speed_keyframes(&clip.keyframes, *start, *end, speed);
-                    segment.transition_out = None;
-                    timeline_cursor += segment.duration;
-                    commands.push(Command::AddClip {
-                        track_id: track.id.clone(),
-                        clip: segment,
-                    });
-                }
-                self.execute(Command::Batch { commands });
-                self.selected_clip = None;
-                self.selected_clips.clear();
-                self.status = format!("removed silence into {} concise segments", audible.len());
-            }
-            Err(error) => self.status = format!("silence analysis failed: {error}"),
+        let path = clip.asset.path.clone();
+        let source_in = clip.source_in;
+        let source_out = clip.source_out();
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = detect_silence_intervals(&path, source_in, source_out)
+                .map(|silences| (selected, silences));
+            let _ = sender.send(result);
+        });
+        self.silence_task = Some(receiver);
+        self.status = "analyzing silence in background...".into();
+    }
+
+    fn apply_silence_cut(&mut self, selected: String, silences: Vec<(f64, f64)>) {
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((track, clip)) = project.find_clip(&selected) else {
+            self.status = "selected clip changed before silence cutting finished".into();
+            return;
+        };
+        if silences.is_empty() {
+            self.status = "no silence detected at -35 dB for 0.45s".into();
+            return;
         }
+        let source_duration = clip.source_out() - clip.source_in;
+        let speed = clip.speed.max(0.000_001);
+        let mut audible = Vec::new();
+        let mut cursor = 0.0f64;
+        for (start, end) in silences {
+            let start = start.clamp(0.0, source_duration);
+            let end = end.clamp(0.0, source_duration);
+            if start > cursor + 0.08 {
+                audible.push((cursor, start));
+            }
+            cursor = cursor.max(end);
+        }
+        if cursor < source_duration - 0.08 {
+            audible.push((cursor, source_duration));
+        }
+        if audible.is_empty() {
+            self.status = "the whole clip is silent".into();
+            return;
+        }
+        let mut commands = vec![Command::RemoveClip {
+            clip_id: selected.clone(),
+        }];
+        let mut timeline_cursor = clip.timeline_start;
+        for (index, (start, end)) in audible.iter().enumerate() {
+            let mut segment = clip.clone();
+            segment.id = unique_id(&format!("silence-cut-{index}"));
+            segment.name = format!("{} · {}", clip.name, index + 1);
+            segment.timeline_start = timeline_cursor;
+            segment.duration = (end - start) / speed;
+            segment.source_in = clip.source_in + start;
+            segment.keyframes =
+                slice_constant_speed_keyframes(&clip.keyframes, *start, *end, speed);
+            segment.transition_out = None;
+            timeline_cursor += segment.duration;
+            commands.push(Command::AddClip {
+                track_id: track.id.clone(),
+                clip: segment,
+            });
+        }
+        self.execute(Command::Batch { commands });
+        self.selected_clip = None;
+        self.selected_clips.clear();
+        self.status = format!("removed silence into {} concise segments", audible.len());
     }
 
     fn auto_white_balance_selected(&mut self) {
@@ -3185,6 +3210,28 @@ impl eframe::App for RustcutApp {
             self.beat_task = None;
         }
         if self.beat_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+
+        let mut silence_finished = None;
+        let mut silence_disconnected = false;
+        if let Some(receiver) = &self.silence_task {
+            match receiver.try_recv() {
+                Ok(result) => silence_finished = Some(result),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => silence_disconnected = true,
+            }
+        }
+        if silence_finished.is_some() || silence_disconnected {
+            self.silence_task = None;
+        }
+        if let Some(result) = silence_finished {
+            match result {
+                Ok((clip_id, silences)) => self.apply_silence_cut(clip_id, silences),
+                Err(error) => self.status = format!("silence analysis failed: {error}"),
+            }
+        }
+        if self.silence_task.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
 
