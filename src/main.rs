@@ -617,6 +617,55 @@ fn parse_edit_operation(
                 clip: rustcut::model::Clip::new_text(clip_id, text, start, duration),
             }
         }
+        "freeze" => {
+            let clip_id = clip_id()?;
+            let at = number(arg(args, 2, operation)?, operation)?;
+            let duration = number(arg(args, 3, operation)?, operation)?;
+            let freeze_image = std::env::temp_dir()
+                .join(format!("rustcut-freeze-{}-{}.png", clip_id, std::process::id()));
+            let clip_obj = project
+                .tracks
+                .iter()
+                .flat_map(|track| track.clips.iter())
+                .find(|clip| clip.id == clip_id)
+                .ok_or_else(|| format!("clip not found: {clip_id}"))?;
+            let clip_asset = clip_obj.asset.path.clone();
+            let source_time = clip_obj.source_in + at * clip_obj.speed.max(0.000_001);
+            let extracted = std::process::Command::new("ffmpeg")
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    &format!("{source_time:.6}"),
+                    "-i",
+                    &clip_asset,
+                    "-frames:v",
+                    "1",
+                    "-y",
+                    freeze_image.to_str().unwrap_or("freeze.png"),
+                ])
+                .output()?;
+            if !extracted.status.success() {
+                return Err(format!(
+                    "freeze frame extraction failed: {}",
+                    String::from_utf8_lossy(&extracted.stderr)
+                        .lines()
+                        .last()
+                        .unwrap_or("unknown")
+                )
+                .into());
+            }
+            EditCommand::InsertFreezeFrame {
+                left_id: format!("{clip_id}-left"),
+                right_id: format!("{clip_id}-right"),
+                freeze_id: format!("{clip_id}-freeze"),
+                image_path: freeze_image.to_string_lossy().into_owned(),
+                clip_id,
+                at,
+                duration,
+            }
+        }
         "roll-edit" => EditCommand::RollEdit {
             clip_id: clip_id()?,
             delta: number(arg(args, 2, operation)?, operation)?,
