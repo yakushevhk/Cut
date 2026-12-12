@@ -3160,40 +3160,12 @@ impl eframe::App for RustcutApp {
             self.preview_stream_revision = None;
             self.preview_stream_buffer.clear();
         }
-        let stream_project = self.project().cloned();
         if let Some(stream) = &self.preview_stream {
             while let Ok((frame_index, bytes)) = stream.try_recv() {
-                let frame_time = stream.frame_time(frame_index);
-                let mut image = ColorImage::from_rgba_unmultiplied(
+                let image = ColorImage::from_rgba_unmultiplied(
                     [stream.width as usize, stream.height as usize],
                     &bytes,
                 );
-                if self.gpu_preview_enabled
-                    && let Some(project) = &stream_project
-                    && project_has_active_visual_layers(project, frame_time)
-                {
-                    let composited = rustcut::gpu::composite_project_gpu_over_base(
-                        project,
-                        frame_time,
-                        self.effective_preview_scale(),
-                        &bytes,
-                        stream.width,
-                        stream.height,
-                    )
-                    .or_else(|_| {
-                        rustcut::gpu::render_project_gpu_preview(
-                            project,
-                            frame_time,
-                            self.effective_preview_scale(),
-                        )
-                    });
-                    if let Ok(frame) = composited {
-                        image = ColorImage::from_rgba_unmultiplied(
-                            [frame.width as usize, frame.height as usize],
-                            &frame.rgba,
-                        );
-                    }
-                }
                 self.preview_stream_buffer.insert(frame_index, image);
             }
             let frame_tolerance = 0.5 / stream.frame_rate.max(1.0);
@@ -9507,20 +9479,6 @@ fn apply_clip_preset(
         }
         _ => {}
     }
-}
-
-fn project_has_active_visual_layers(project: &Project, time: f64) -> bool {
-    let primary_id = project.primary_video_track().map(|track| track.id.as_str());
-    project.tracks.iter().any(|track| {
-        Some(track.id.as_str()) != primary_id
-            && !track.muted
-            && track.clips.iter().any(|clip| {
-                clip.enabled
-                    && clip.timeline_start <= time
-                    && time < clip.end()
-                    && clip.asset.media_type != AssetType::Audio
-            })
-    })
 }
 
 fn load_preview_frame(project: &Project, playhead: f64, preview_scale: f64) -> Option<ColorImage> {
