@@ -2486,3 +2486,166 @@ fn export_burns_configured_watermark() {
         "watermark text should draw bright pixels on black background, got {lit}"
     );
 }
+
+#[test]
+fn export_supports_full_visual_effect_catalog() {
+    let unique = format!("rustcut-effect-matrix-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x64:rate=10:duration=1",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let kinds = [
+        EffectKind::Brightness,
+        EffectKind::Contrast,
+        EffectKind::Saturation,
+        EffectKind::Gamma,
+        EffectKind::Temperature,
+        EffectKind::Tint,
+        EffectKind::Blur,
+        EffectKind::Sharpen,
+        EffectKind::Grayscale,
+        EffectKind::Sepia,
+        EffectKind::Invert,
+        EffectKind::HueRotate,
+        EffectKind::Vignette,
+        EffectKind::Noise,
+        EffectKind::Pixelate,
+        EffectKind::MotionBlur,
+        EffectKind::VideoDenoise,
+        EffectKind::Curves,
+        EffectKind::ColorBalance,
+        EffectKind::SelectiveColor,
+        EffectKind::ChromaticAberration,
+        EffectKind::Mirror,
+        EffectKind::LensDistortion,
+        EffectKind::SkinSmooth,
+        EffectKind::Amplify,
+        EffectKind::Glitch,
+        EffectKind::Vhs,
+        EffectKind::OldFilm,
+        EffectKind::EdgeDetect,
+        EffectKind::Posterize,
+        EffectKind::FadeIn,
+        EffectKind::FadeOut,
+    ];
+    let mut project = Project::new("effect-matrix", "matrix", 64, 64, 10.0);
+    let mut source = clip("effect-source", 0.0, 1.0);
+    source.asset.path = media.to_string_lossy().into_owned();
+    source.effects = kinds
+        .iter()
+        .enumerate()
+        .map(|(index, kind)| Effect {
+            id: format!("fx{index}"),
+            kind: kind.clone(),
+            enabled: true,
+            params: serde_json::json!({}),
+        })
+        .collect();
+    project.tracks.push(Track {
+        id: "video-matrix".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![source],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    assert!(output.exists());
+}
+
+#[test]
+fn audio_mix_supports_full_audio_effect_catalog() {
+    let unique = format!("rustcut-audiofx-matrix-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("wav");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            media.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let kinds = [
+        EffectKind::Echo,
+        EffectKind::Compressor,
+        EffectKind::Bass,
+        EffectKind::Treble,
+        EffectKind::NoiseReduction,
+        EffectKind::NoiseGate,
+        EffectKind::Deesser,
+        EffectKind::VoiceEnhance,
+        EffectKind::PitchShift,
+        EffectKind::Reverb,
+        EffectKind::Chorus,
+        EffectKind::Flanger,
+        EffectKind::Tremolo,
+        EffectKind::Vibrato,
+        EffectKind::Distortion,
+        EffectKind::ParametricEq,
+        EffectKind::StereoWidth,
+        EffectKind::FadeIn,
+        EffectKind::FadeOut,
+    ];
+    let mut project = Project::new("audiofx-matrix", "matrix", 64, 64, 10.0);
+    let mut source = clip("audiofx-source", 0.0, 1.0);
+    source.asset.path = media.to_string_lossy().into_owned();
+    source.asset.media_type = AssetType::Audio;
+    source.effects = kinds
+        .iter()
+        .enumerate()
+        .map(|(index, kind)| Effect {
+            id: format!("afx{index}"),
+            kind: kind.clone(),
+            enabled: true,
+            params: serde_json::json!({}),
+        })
+        .collect();
+    project.tracks.push(Track {
+        id: "audio-matrix".into(),
+        name: "audio".into(),
+        kind: TrackKind::Audio,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![source],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.wav");
+    rustcut::audio::export_audio_mix(&project, &output, "pcm_s16le", "0").unwrap();
+    assert!(output.exists());
+}
