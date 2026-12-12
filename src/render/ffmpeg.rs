@@ -623,6 +623,8 @@ fn export_inner(
         report_duration = range_duration;
     }
 
+    prune_render_cache(&cache_dir, 2 * 1024 * 1024 * 1024);
+
     if let Some(progress) = &progress {
         progress.advance("finished");
     }
@@ -633,6 +635,40 @@ fn export_inner(
         gap_segments,
         duration_seconds: report_duration,
     })
+}
+
+fn prune_render_cache(cache_dir: &Path, maximum_bytes: u64) {
+    let Ok(entries) = fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut files = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            metadata.is_file().then(|| {
+                let modified = metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|duration| duration.as_secs())
+                    .unwrap_or(0);
+                (entry.path(), metadata.len(), modified)
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut total = files.iter().map(|(_, size, _)| *size).sum::<u64>();
+    if total <= maximum_bytes {
+        return;
+    }
+    files.sort_by_key(|(_, _, modified)| *modified);
+    for (path, size, _) in files {
+        if total <= maximum_bytes {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
 }
 
 fn apply_master_volume_export(
