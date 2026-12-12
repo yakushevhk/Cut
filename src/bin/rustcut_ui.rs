@@ -106,6 +106,9 @@ struct RustcutApp {
     playing: bool,
     playback_rate: f64,
     loop_playback: bool,
+    loop_range_enabled: bool,
+    loop_start: f64,
+    loop_end: f64,
     preview_task: Option<Receiver<(f64, Option<ColorImage>)>>,
     preview_stream: Option<PreviewStream>,
     preview_stream_revision: Option<u64>,
@@ -204,6 +207,9 @@ impl Default for RustcutApp {
             playing: false,
             playback_rate: 1.0,
             loop_playback: false,
+            loop_range_enabled: false,
+            loop_start: 0.0,
+            loop_end: 0.0,
             preview_task: None,
             preview_stream: None,
             preview_stream_revision: None,
@@ -3692,19 +3698,34 @@ impl eframe::App for RustcutApp {
             self.playhead += dt * self.playback_rate;
             if let Some(project) = self.project() {
                 let duration = project.duration();
-                if self.playhead <= 0.0 && self.playback_rate < 0.0 {
-                    self.playhead = 0.0;
-                    self.playing = false;
-                    self.playback_rate = 1.0;
-                    self.audio_playback = None;
-                    self.pending_play = false;
-                } else if self.playhead >= duration {
-                    if self.loop_playback && duration > 0.0 {
-                        self.playhead = 0.0;
+                let (range_start, range_end) =
+                    if self.loop_range_enabled && self.loop_end > self.loop_start {
+                        (
+                            self.loop_start.clamp(0.0, duration),
+                            self.loop_end.clamp(0.0, duration),
+                        )
+                    } else {
+                        (0.0, duration)
+                    };
+                if self.playhead <= range_start && self.playback_rate < 0.0 {
+                    if self.loop_playback && range_end > range_start {
+                        self.playhead = range_end;
                         self.preview_time = -1.0;
                         self.restart_audio_at_playhead();
                     } else {
-                        self.playhead = duration;
+                        self.playhead = range_start;
+                        self.playing = false;
+                        self.playback_rate = 1.0;
+                        self.audio_playback = None;
+                        self.pending_play = false;
+                    }
+                } else if self.playhead >= range_end {
+                    if self.loop_playback && range_end > range_start {
+                        self.playhead = range_start;
+                        self.preview_time = -1.0;
+                        self.restart_audio_at_playhead();
+                    } else {
+                        self.playhead = range_end;
                         self.playing = false;
                         self.playback_rate = 1.0;
                         self.audio_playback = None;
@@ -3782,6 +3803,19 @@ impl eframe::App for RustcutApp {
             if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
                 self.selected_clip = None;
                 self.selected_clips.clear();
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::I) && !input.modifiers.ctrl) {
+                self.loop_start = self.playhead;
+                self.loop_range_enabled = true;
+                if self.loop_end <= self.loop_start
+                    && let Some(project) = self.project()
+                {
+                    self.loop_end = project.duration();
+                }
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::O) && !input.modifiers.ctrl) {
+                self.loop_end = self.playhead;
+                self.loop_range_enabled = true;
             }
             if ctx.input(|input| input.key_pressed(egui::Key::M) && !input.modifiers.ctrl) {
                 if let Some(project) = self.project() {
@@ -6394,6 +6428,19 @@ impl eframe::App for RustcutApp {
                         );
                         ui.checkbox(&mut self.snapping_enabled, "snap");
                         ui.checkbox(&mut self.loop_playback, "loop");
+                        ui.checkbox(&mut self.loop_range_enabled, "range");
+                        if self.loop_range_enabled {
+                            ui.add(
+                                egui::DragValue::new(&mut self.loop_start)
+                                    .speed(0.1)
+                                    .prefix("in "),
+                            );
+                            ui.add(
+                                egui::DragValue::new(&mut self.loop_end)
+                                    .speed(0.1)
+                                    .prefix("out "),
+                            );
+                        }
                         ui.checkbox(&mut self.paste_insert_mode, "ripple paste");
                         if ui.small_button("fit").clicked() {
                             self.timeline_zoom = 1.0;
@@ -6651,7 +6698,7 @@ impl eframe::App for RustcutApp {
                     ui.label("Ctrl+C / Ctrl+V — copy/paste selected clips");
                     ui.label("Ctrl+B — split selected; Ctrl+Shift+B — split all");
                     ui.label("Delete/Backspace — delete selection");
-                    ui.label("Left/Right — frame step; Shift for ten frames; [ / ] — previous/next marker");
+                    ui.label("Left/Right — frame step; Shift for ten frames; [ / ] — markers; I/O — loop range");
                     ui.label("Ctrl+S — save; Ctrl+E — export");
                     ui.label("Ctrl+A — select all clips; Esc — deselect; Alt+arrows — nudge clip");
                     ui.label("Ctrl+click clips — multi-select; drag selected clip — group move; drag preview — move layer; Ctrl+drag — move mask; wheel — scale; Shift+wheel — rotate");
