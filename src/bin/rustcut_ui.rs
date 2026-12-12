@@ -55,6 +55,7 @@ type BeatTrackReceiver = Receiver<Result<(String, Vec<f64>), String>>;
 type SilenceTrackReceiver = Receiver<Result<(String, Vec<(f64, f64)>), String>>;
 type SceneTrackReceiver = Receiver<Result<(String, Vec<f64>), String>>;
 type AudioSyncReceiver = Receiver<Result<(String, f64), String>>;
+type MulticamSyncReceiver = Receiver<Result<Vec<(String, f64)>, String>>;
 
 struct RustcutApp {
     engine: Option<CommandEngine>,
@@ -140,6 +141,7 @@ struct RustcutApp {
     scene_task: Option<SceneTrackReceiver>,
     scene_threshold: f64,
     audio_sync_task: Option<AudioSyncReceiver>,
+    multicam_sync_task: Option<MulticamSyncReceiver>,
     loudness_task: Option<Receiver<Result<f64, String>>>,
     project_loudness: Option<f64>,
     tts_task: Option<Receiver<Result<String, String>>>,
@@ -242,6 +244,7 @@ impl Default for RustcutApp {
             scene_task: None,
             scene_threshold: 0.28,
             audio_sync_task: None,
+            multicam_sync_task: None,
             loudness_task: None,
             project_loudness: None,
             tts_task: None,
@@ -1132,6 +1135,98 @@ impl RustcutApp {
             group_id: Some(group_id),
         });
         self.status = "clips grouped".into();
+    }
+
+    fn synchronize_multicam_selected(&mut self) {
+        if self.multicam_sync_task.is_some() {
+            self.status = "multicam synchronization is already running".into();
+            return;
+        }
+        let ids = if self.selected_clips.is_empty() {
+            self.selected_clip.clone().into_iter().collect::<Vec<_>>()
+        } else {
+            self.selected_clips.clone()
+        };
+        if ids.len() < 2 {
+            self.status = "select at least two angle clips to synchronize".into();
+            return;
+        }
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let track_order = project
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(index, track)| (track.id.clone(), index))
+            .collect::<std::collections::HashMap<_, _>>();
+        let mut members = ids
+            .iter()
+            .filter_map(|id| {
+                project.find_clip(id).map(|(track, clip)| {
+                    (
+                        track_order.get(&track.id).copied().unwrap_or(usize::MAX),
+                        clip.timeline_start,
+                        clip.clone(),
+                    )
+                })
+            })
+            .collect::<Vec<_>>();
+        members.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then(left.1.total_cmp(&right.1))
+                .then(left.2.id.cmp(&right.2.id))
+        });
+        if members.iter().any(|(_, _, clip)| {
+            !matches!(clip.asset.media_type, AssetType::Video | AssetType::Audio) || clip.reverse
+        }) {
+            self.status = "multicam sync requires forward audio/video angle clips".into();
+            return;
+        }
+        let Some((_, _, reference)) = members.first().cloned() else {
+            return;
+        };
+        let targets = members
+            .into_iter()
+            .skip(1)
+            .map(|(_, _, clip)| clip)
+            .collect::<Vec<_>>();
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = (|| {
+                let mut positions = vec![(reference.id.clone(), reference.timeline_start)];
+                for target in &targets {
+                    let duration = reference
+                        .source_duration()
+                        .min(target.source_duration())
+                        .clamp(1.0, 30.0);
+                    let delay = estimate_audio_delay(
+                        &reference.asset.path,
+                        reference.source_in,
+                        &target.asset.path,
+                        target.source_in,
+                        duration,
+                    )?;
+                    positions.push((
+                        target.id.clone(),
+                        target.timeline_start - delay / target.speed.max(0.000_001),
+                    ));
+                }
+                let minimum = positions
+                    .iter()
+                    .map(|(_, position)| *position)
+                    .fold(0.0f64, f64::min);
+                let shift = (-minimum).max(0.0);
+                Ok(positions
+                    .into_iter()
+                    .map(|(id, position)| (id, position + shift))
+                    .collect::<Vec<_>>())
+            })();
+            let _ = sender.send(result);
+        });
+        self.multicam_sync_task = Some(receiver);
+        self.status = "synchronizing multicam audio in background...".into();
     }
 
     fn multicam_group_selected_clips(&mut self) {
@@ -3459,6 +3554,52 @@ impl eframe::App for RustcutApp {
             }
         }
         if self.silence_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+
+        let mut multicam_sync_finished = None;
+        let mut multicam_sync_disconnected = false;
+        if let Some(receiver) = &self.multicam_sync_task {
+            match receiver.try_recv() {
+                Ok(result) => multicam_sync_finished = Some(result),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => multicam_sync_disconnected = true,
+            }
+        }
+        if multicam_sync_finished.is_some() || multicam_sync_disconnected {
+            self.multicam_sync_task = None;
+        }
+        if let Some(result) = multicam_sync_finished {
+            match result {
+                Ok(positions) => {
+                    let mut commands = Vec::new();
+                    for (clip_id, new_start) in positions {
+                        if let Some((track, clip)) = self
+                            .project()
+                            .and_then(|project| project.find_clip(&clip_id))
+                            .map(|(track, clip)| (track.clone(), clip.clone()))
+                            && (clip.timeline_start - new_start).abs() > 0.000_001
+                        {
+                            commands.push(Command::MoveClip {
+                                clip_id,
+                                target_track_id: track.id,
+                                new_start,
+                            });
+                        }
+                    }
+                    if commands.is_empty() {
+                        self.status = "multicam angles already synchronized".into();
+                    } else {
+                        self.execute(Command::Batch { commands });
+                        self.status = "multicam angles synchronized by audio".into();
+                    }
+                }
+                Err(error) => {
+                    self.status = format!("multicam synchronization failed: {error}");
+                }
+            }
+        }
+        if self.multicam_sync_task.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
 
@@ -6283,6 +6424,9 @@ impl eframe::App for RustcutApp {
                                 }
                                 if ui.small_button("multicam").clicked() {
                                     self.multicam_group_selected_clips();
+                                }
+                                if ui.small_button("sync multicam").clicked() {
+                                    self.synchronize_multicam_selected();
                                 }
                                 if ui.small_button("ungroup").clicked() {
                                     self.ungroup_selected_clips();

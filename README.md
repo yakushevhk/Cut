@@ -26,7 +26,7 @@ Implemented:
 - 42 FFmpeg xfade transition types using center/start/end-aligned handle-aware timing that preserves timeline cuts, including chained transitions and transition handles for speed-ramped clips
 - transforms with anchors, rotation, flips, crop, fit/fill/stretch/blurred-background fill, blend modes, opacity, adjustment layers, chroma key with spill suppression, auto white balance, LUTs, curves, color balance, temperature/tint, blur/sharpen/noise/pixelate/vignette/denoise, motion blur/interpolation, echo, and custom FFmpeg filter chains
 - two-pass vidstab stabilization and center/template motion tracking; adaptive-template rotation-aware tracking can stabilize/auto-reframe the primary clip or attach overlay/text/mask motion to primary-video movement, with a clickable tracking reference point
-- multicam angle grouping and live angle cutting with keyboard number keys
+- multicam angle grouping, automatic audio synchronization, and live angle cutting with keyboard number keys
 - speed ramps with piecewise source-time integration, transition-handle support, and reverse speed-ramp preprocessing/export
 - composited realtime preview using persistent FFmpeg raw-video streaming, adaptive preview scale, safe guides, RGB histogram scopes, filmstrip thumbnails, waveform lanes, in/out range loop playback, JKL shuttle, reverse playback, scrubbing audio snippets, and cached rodio audio synchronized to transport direction/speed
 - multitrack audio mixing with pan, fades, clip/track/master automation, waveform synchronization, sidechain ducking, noise gate, deesser, voice enhancement, noise reduction, pitch shift, reverb, bass/treble/compressor/loudness effects, overlay-video audio, reverse playback audio, and audio-only export
