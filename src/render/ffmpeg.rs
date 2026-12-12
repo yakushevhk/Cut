@@ -6,7 +6,7 @@ use crate::model::{
 };
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -206,6 +206,148 @@ pub fn export_project_with_config_cancelled(
     progress: Arc<ExportProgress>,
 ) -> Result<ExportReport, ExportError> {
     export_project_with_depth(project, output, config, 0, Some(cancelled), Some(progress))
+}
+
+pub fn export_project_gpu_with_config(
+    project: &Project,
+    output: impl AsRef<Path>,
+    config: &ExportConfig,
+) -> Result<ExportReport, ExportError> {
+    project.validate()?;
+    preflight_hardware_encoder(config)?;
+    let output = output.as_ref().to_path_buf();
+    let duration = project.duration();
+    if duration <= 0.0 {
+        return Err(ExportError::InvalidInput(
+            "GPU export requires a non-empty timeline".into(),
+        ));
+    }
+    let start = config.export_start.unwrap_or(0.0).clamp(0.0, duration);
+    let end = config.export_end.unwrap_or(duration).clamp(start, duration);
+    let export_duration = end - start;
+    if export_duration <= 0.000_001 {
+        return Err(ExportError::InvalidInput(
+            "GPU export range must have positive duration".into(),
+        ));
+    }
+    let width = project.canvas.width.max(2);
+    let height = project.canvas.height.max(2);
+    let frame_rate = project.frame_rate.max(1.0);
+    let frames = (export_duration * frame_rate).ceil().max(1.0) as u64;
+    let cache_dir = output
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(".rustcut-gpu-audio-cache");
+    let audio = crate::audio::render_audio_mix(project, &cache_dir)
+        .map_err(|error| ExportError::InvalidInput(format!("audio mix failed: {error}")))?;
+
+    let mut args = vec![
+        "-hide_banner".into(),
+        "-y".into(),
+        "-f".into(),
+        "rawvideo".into(),
+        "-pix_fmt".into(),
+        "rgba".into(),
+        "-s".into(),
+        format!("{width}x{height}"),
+        "-r".into(),
+        format_number(frame_rate),
+        "-i".into(),
+        "pipe:0".into(),
+    ];
+    if start > 0.000_001 {
+        args.extend(["-ss".into(), format_number(start)]);
+    }
+    args.extend([
+        "-i".into(),
+        audio.to_string_lossy().into_owned(),
+        "-map".into(),
+        "0:v:0".into(),
+        "-map".into(),
+        "1:a:0".into(),
+        "-t".into(),
+        format_number(export_duration),
+        "-c:v".into(),
+        config.video_codec.clone(),
+        "-vf".into(),
+        final_video_filter(config),
+        "-pix_fmt".into(),
+        config.pixel_format.clone(),
+        "-c:a".into(),
+        config.audio_codec.clone(),
+        "-b:a".into(),
+        config.audio_bitrate.clone(),
+    ]);
+    if config.normalize_audio {
+        args.extend(["-af".into(), "loudnorm=I=-16:TP=-1.5:LRA=11".into()]);
+    }
+    args.extend(["-movflags".into(), "+faststart".into()]);
+    args.extend(video_quality_args(config));
+    push_color_metadata(&mut args, config);
+    args.push(output.to_string_lossy().into_owned());
+
+    let mut child = Command::new("ffmpeg")
+        .args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(ExportError::Spawn)?;
+    let mut stderr_pipe = child.stderr.take();
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        if let Some(pipe) = stderr_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buffer);
+        }
+        buffer
+    });
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| ExportError::InvalidInput("failed to open ffmpeg raw-video stdin".into()))?;
+    let mut write_error = None;
+    for frame_index in 0..frames {
+        let time = start + (frame_index as f64 + 0.5) / frame_rate;
+        let frame = crate::gpu::render_project_gpu_preview(project, time, 1.0)
+            .map_err(ExportError::InvalidInput)?;
+        if frame.width != width || frame.height != height {
+            return Err(ExportError::InvalidInput(
+                "GPU compositor returned unexpected frame dimensions".into(),
+            ));
+        }
+        if let Err(error) = stdin.write_all(&frame.rgba) {
+            write_error = Some(error);
+            break;
+        }
+    }
+    drop(stdin);
+    let status = child.wait().map_err(ExportError::Spawn)?;
+    let stderr = stderr_reader
+        .join()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default();
+    if !status.success() {
+        return Err(ExportError::Ffmpeg {
+            context: "GPU frame export".into(),
+            stderr: tail(&stderr, 4000),
+        });
+    }
+    if let Some(error) = write_error {
+        return Err(ExportError::InvalidInput(format!(
+            "failed writing GPU frames to ffmpeg: {error}"
+        )));
+    }
+    Ok(ExportReport {
+        output,
+        rendered_clips: project
+            .tracks
+            .iter()
+            .flat_map(|track| track.clips.iter())
+            .filter(|clip| clip.enabled)
+            .count(),
+        gap_segments: 0,
+        duration_seconds: export_duration,
+    })
 }
 
 fn export_cancelled(cancelled: Option<&Arc<AtomicBool>>) -> bool {

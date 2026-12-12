@@ -32,7 +32,7 @@ Implemented:
 - multitrack audio mixing with pan, fades, clip/track/master automation, waveform synchronization, sidechain ducking, noise gate, deesser, voice enhancement, noise reduction, pitch shift, reverb, bass/treble/compressor/loudness effects, overlay-video audio, reverse playback audio, and audio-only export
 - text titles, captions/SRT import/export plus optional local whisper.cpp auto-caption transcription and optional Piper/espeak text-to-speech, lower thirds, alignment, font selection, border/shadow/background/line spacing, and animated fade/slide/pop presets
 - social canvas presets, project settings, generated stickers/shapes, freeze-frame image assets, and marker export
-- adaptive-resolution persistent composited-stream playback and GPU-layer scrubbing preview by default plus experimental hybrid wgpu compositor/snapshot path with approximate transition and fade-effect playback including text, visual effects, adjustment layers and recursive compounds, plus FFmpeg export with parallel segment rendering with persistent size-capped cache/resume, cancellation/progress, ranged export, x264/x265/AV1/ProRes/VP9 alpha presets, PCM/AAC/Opus audio, BT.709/BT.2020 metadata, embedded marker chapters, audio-only WAV/MP3/M4A/AAC output, PNG frame sequences and palette-optimized animated GIFs, and snapshot export
+- adaptive-resolution persistent composited-stream playback and GPU-layer scrubbing preview by default plus experimental hybrid wgpu compositor/snapshot path with approximate transition and fade-effect playback including text, visual effects, adjustment layers and recursive compounds, plus FFmpeg export with parallel segment rendering with persistent size-capped cache/resume, cancellation/progress, ranged export, x264/x265/AV1/ProRes/VP9 alpha presets, PCM/AAC/Opus audio, BT.709/BT.2020 metadata, embedded marker chapters, audio-only WAV/MP3/M4A/AAC output, PNG frame sequences and palette-optimized animated GIFs, and snapshot export, plus a GPU-composited frame-stream export path
 - native egui UI with project open/save, keyboard shortcuts/help, media bin, interactive timeline, direct preview layer dragging, inspector, mixer, keyframe/effect/mask/transition controls, motion tracking, multicam controls, scopes, preview, and non-blocking export
 
 Remaining gaps versus a finished commercial editor:
@@ -86,6 +86,7 @@ cargo run -- audio-export project.json output.wav
 cargo run -- frames-export project.json frames-dir [START END]
 cargo run -- snapshot project.json 4.0 frame.png
 cargo run -- gpu-snapshot project.json 4.0 gpu-frame.png
+cargo run -- gpu-export project.json output.mp4 [START END]
 cargo run -- bundle project.json project-bundle.tar.gz
 cargo run -- markers-export project.json markers.csv
 cargo run -- edl-export project.json timeline.edl

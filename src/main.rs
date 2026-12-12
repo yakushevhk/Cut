@@ -9,7 +9,9 @@ use rustcut::model::{
     Transform,
 };
 use rustcut::otio::{read_otio, write_otio};
-use rustcut::render::{ExportConfig, export_project_with_config, render_preview_ppm};
+use rustcut::render::{
+    ExportConfig, export_project_gpu_with_config, export_project_with_config, render_preview_ppm,
+};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -147,6 +149,27 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or("usage: rustcut unbundle BUNDLE.tar.gz DIRECTORY")?;
             let project = unbundle_project(Path::new(&bundle_path), Path::new(&directory))?;
             println!("unbundled project: {}", project.display());
+        }
+        Some("gpu-export") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut gpu-export PROJECT.json OUTPUT.mp4 [START END]")?;
+            let output = args
+                .next()
+                .ok_or("usage: rustcut gpu-export PROJECT.json OUTPUT.mp4 [START END]")?;
+            let config = ExportConfig {
+                export_start: args.next().and_then(|value| value.parse::<f64>().ok()),
+                export_end: args.next().and_then(|value| value.parse::<f64>().ok()),
+                ..ExportConfig::default()
+            };
+            let project = Project::load_json(project_path)?;
+            let report = export_project_gpu_with_config(&project, &output, &config)?;
+            println!(
+                "gpu exported {} ({} clips, {:.3}s)",
+                report.output.display(),
+                report.rendered_clips,
+                report.duration_seconds
+            );
         }
         Some("gpu-snapshot") => {
             let project_path = args

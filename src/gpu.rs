@@ -1289,31 +1289,45 @@ fn decode_rgba_frame(
     {
         return Ok(pixels.0.clone());
     }
-    let mut args = vec![
-        "-hide_banner".to_string(),
-        "-loglevel".to_string(),
-        "error".to_string(),
-    ];
-    if let Some(time) = source_time {
-        args.extend(["-ss".to_string(), format!("{time:.6}")]);
+    let run_decode = |source_time: Option<f64>| {
+        let mut args = vec![
+            "-hide_banner".to_string(),
+            "-loglevel".to_string(),
+            "error".to_string(),
+        ];
+        if let Some(time) = source_time {
+            args.extend(["-ss".to_string(), format!("{time:.6}")]);
+        }
+        args.extend([
+            "-i".to_string(),
+            path.to_string(),
+            "-frames:v".to_string(),
+            "1".to_string(),
+            "-vf".to_string(),
+            filter.to_string(),
+            "-f".to_string(),
+            "rawvideo".to_string(),
+            "-pix_fmt".to_string(),
+            "rgba".to_string(),
+            "pipe:1".to_string(),
+        ]);
+        Command::new("ffmpeg")
+            .args(args)
+            .output()
+            .map_err(|error| format!("ffmpeg frame decode failed: {error}"))
+    };
+    let mut output = run_decode(source_time)?;
+    if output.status.success()
+        && output.stdout.is_empty()
+        && let Some(time) = source_time
+        && let Ok(info) = probe_media(path)
+        && let Some(frame_rate) = info.frame_rate.filter(|rate| *rate > 0.0)
+    {
+        let latest_frame_start = (info.duration - 1.5 / frame_rate).max(0.0);
+        if time > latest_frame_start {
+            output = run_decode(Some(latest_frame_start))?;
+        }
     }
-    args.extend([
-        "-i".to_string(),
-        path.to_string(),
-        "-frames:v".to_string(),
-        "1".to_string(),
-        "-vf".to_string(),
-        filter.to_string(),
-        "-f".to_string(),
-        "rawvideo".to_string(),
-        "-pix_fmt".to_string(),
-        "rgba".to_string(),
-        "pipe:1".to_string(),
-    ]);
-    let output = Command::new("ffmpeg")
-        .args(args)
-        .output()
-        .map_err(|error| format!("ffmpeg frame decode failed: {error}"))?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
     }
