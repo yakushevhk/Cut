@@ -3657,3 +3657,27 @@ fn export_supports_long_chained_transitions() {
         "eight 0.2s clips should total 1.6s, got {duration}"
     );
 }
+
+#[test]
+fn ripple_insert_inside_transition_clip_validates() {
+    let unique = format!("rustcut-ripins-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].clips[0].duration = 1.0;
+    project.tracks[0].clips[0].transition_out = Some(rustcut::model::Transition {
+        id: "tr".into(),
+        kind: rustcut::model::TransitionKind::Dissolve,
+        duration: 0.2,
+        alignment: rustcut::model::TransitionAlignment::Center,
+    });
+    let mut second = clip("second", 1.0, 1.0);
+    second.asset.path = media.to_string_lossy().into_owned();
+    project.tracks[0].clips.push(second);
+    let mut engine = rustcut::commands::CommandEngine::new(project);
+    engine
+        .execute(rustcut::commands::Command::RippleInsertTime {
+            at: 0.5,
+            duration: 0.5,
+        })
+        .expect("ripple insert inside a transition clip should validate");
+}

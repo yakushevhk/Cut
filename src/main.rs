@@ -488,9 +488,59 @@ fn parse_edit_operation(
             clip_id: clip_id()?,
             source_delta: number(arg(args, 2, operation)?, operation)?,
         },
+        "duplicate" => EditCommand::DuplicateClip { clip_id: clip_id()? },
+        "speed" => EditCommand::SetSpeed {
+            clip_id: clip_id()?,
+            speed: number(arg(args, 2, operation)?, operation)?,
+        },
+        "reverse" => EditCommand::SetReverse {
+            clip_id: clip_id()?,
+            reverse: matches!(arg(args, 2, operation)?.as_str(), "1" | "true" | "on" | "yes"),
+        },
+        "optical-flow" => EditCommand::SetOpticalFlow {
+            clip_id: clip_id()?,
+            optical_flow: matches!(arg(args, 2, operation)?.as_str(), "1" | "true" | "on" | "yes"),
+        },
+        "pan" => EditCommand::SetPan {
+            clip_id: clip_id()?,
+            pan: number(arg(args, 2, operation)?, operation)?,
+        },
+        "rename" => EditCommand::RenameClip {
+            clip_id: clip_id()?,
+            name: arg(args, 2, operation)?,
+        },
+        "enable" => EditCommand::SetClipEnabled {
+            clip_id: clip_id()?,
+            enabled: true,
+        },
+        "disable" => EditCommand::SetClipEnabled {
+            clip_id: clip_id()?,
+            enabled: false,
+        },
+        "fit-mode" => EditCommand::SetFitMode {
+            clip_id: clip_id()?,
+            fit_mode: match arg(args, 2, operation)?.as_str() {
+                "fill" => rustcut::model::FitMode::Fill,
+                "stretch" => rustcut::model::FitMode::Stretch,
+                "blur-fill" | "blurfill" => rustcut::model::FitMode::BlurFill,
+                _ => rustcut::model::FitMode::Fit,
+            },
+        },
+        "close-gap" => {
+            let clip_id = clip_id()?;
+            let (track_id, start, _) = existing_clip(&clip_id)?;
+            EditCommand::CloseGap {
+                track_id: track_id.into(),
+                at: start,
+            }
+        }
+        "ripple-insert" => EditCommand::RippleInsertTime {
+            at: number(arg(args, 1, operation)?, operation)?,
+            duration: number(arg(args, 2, operation)?, operation)?,
+        },
         _ => {
             return Err(format!(
-                "unknown edit operation {operation}; expected split/move/trim-start/trim-end/opacity/volume/remove/ripple-delete/slip"
+                "unknown edit operation {operation}; expected split/move/trim-start/trim-end/opacity/volume/pan/rename/remove/duplicate/ripple-delete/slip/speed/reverse/optical-flow/enable/disable/fit-mode/close-gap/ripple-insert"
             )
             .into())
         }

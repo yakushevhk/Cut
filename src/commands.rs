@@ -687,6 +687,7 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                     let mut left = original.clone();
                     left.id = format!("{}-ripple-left", original.id);
                     left.duration = left_duration;
+                    left.transition_out = None;
                     let mut right = original;
                     right.id = format!("{}-ripple-right", right.id);
                     right.timeline_start = at;
@@ -694,6 +695,8 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                     if !right.reverse {
                         right.source_in += left_duration * right.speed;
                     }
+                    retime_clip_keyframes(&mut left, 0.0);
+                    retime_clip_keyframes(&mut right, left_duration);
                     track.clips.push(left);
                     track.clips.push(right);
                 }
@@ -733,6 +736,8 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                     let mut left = clip.clone();
                     left.id = format!("{}-overwrite-left", clip.id);
                     left.duration = overlap_start - clip.timeline_start;
+                    left.transition_out = None;
+                    retime_clip_keyframes(&mut left, 0.0);
                     rewritten.push(left);
                 }
                 if overlap_end < clip.end() - 1e-9 {
@@ -743,6 +748,7 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                     if !right.reverse {
                         right.source_in += (overlap_end - clip.timeline_start) * right.speed;
                     }
+                    retime_clip_keyframes(&mut right, overlap_end - clip.timeline_start);
                     rewritten.push(right);
                 }
             }
@@ -1061,6 +1067,7 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             let mut left = original.clone();
             left.id = left_id;
             left.duration = left_duration;
+            left.transition_out = None;
             left.name = format!("{} A", original.name);
             let mut right = original.clone();
             right.id = right_id;
@@ -1070,6 +1077,8 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 right.source_in += left_duration * right.speed;
             }
             right.name = format!("{} B", original.name);
+            retime_clip_keyframes(&mut left, 0.0);
+            retime_clip_keyframes(&mut right, left_duration);
             track.clips.push(left);
             track.clips.push(right);
             for clip in track
