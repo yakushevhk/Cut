@@ -41,7 +41,7 @@ Remaining gaps versus a finished commercial editor:
 - no GPU-accelerated incremental compositor or hardware encoding abstraction yet, though NVENC exports are preflighted for device availability; realtime playback and export are FFmpeg/CPU oriented
 - polygon mask point insertion/removal remaps indexed deformation tracks, though some pivot semantics are approximations
 - motion tracking includes local template, frontal-face, and multi-point planar tracking, but not production-grade object/pose tracking or occlusion-proof planar solving
-- audio is filtergraph/cached-mix based rather than a fully sample-accurate incremental audio engine
+- realtime audio playback is cached-mix based rather than a fully sample-accurate incremental audio engine, though export segments are frame- and sample-exact across the timeline
 - HDR input is tone-mapped into the BT.709 working space and can be re-encoded with BT.2020 PQ/HLG metadata, but this is not complete scene-referred HDR color management
 - no cloud collaboration, template marketplace, generative AI, or account/entitlement system; these are deliberate clean-room non-goals unless implemented as open/user-configured services
 - exact CapCut UI, proprietary effect catalog, server interoperability, telemetry, ads, paywalls, and signing/provenance enforcement are not copied
