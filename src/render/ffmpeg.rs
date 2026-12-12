@@ -479,7 +479,12 @@ fn preflight_media_bounds(project: &Project) -> Result<(), ExportError> {
                     )));
                 }
                 if !clip.reverse {
-                    let required_end = clip.source_in + clip.duration * clip.speed.max(0.000_001);
+                    let consumed = if speed_ramp_track(clip).is_some() {
+                        crate::animation::speed_ramp_source_offset(clip, clip.duration)
+                    } else {
+                        clip.duration * clip.speed.max(0.000_001)
+                    };
+                    let required_end = clip.source_in + consumed;
                     if required_end >= *media_duration + epsilon + 0.5 {
                         return Err(ExportError::InvalidInput(format!(
                             "clip {} needs media until {:.2}s but media is only {:.2}s long",
@@ -3425,7 +3430,13 @@ fn render_speed_ramp_intermediate(
     let chunk_duration = (extended_duration / 64.0).max(frame_duration).min(0.25);
     let chunk_count = ((extended_duration / chunk_duration).ceil() as usize).clamp(1, 128);
     let has_audio = probe_has_audio(&clip.asset.path)?;
-    let mut args = vec!["-hide_banner".into(), "-y".into()];
+
+    struct RampChunk {
+        source_start: f64,
+        read_window: f64,
+        speed: f64,
+        output_duration: f64,
+    }
     let mut chunks = Vec::new();
     for index in 0..chunk_count {
         let output_start = -pre_extension + extended_duration * index as f64 / chunk_count as f64;
@@ -3440,97 +3451,162 @@ fn render_speed_ramp_intermediate(
         let source_end = source_end.max(source_start + 0.01);
         let source_duration = (source_end - source_start).max(0.01);
         let speed = (source_duration / output_duration).clamp(0.1, 10.0);
-        args.extend([
-            "-ss".into(),
-            format_time(source_start),
-            "-t".into(),
-            format_time(source_duration),
-            "-i".into(),
-            clip.asset.path.clone(),
-        ]);
-        chunks.push((index, speed, output_duration));
-    }
-    if !has_audio {
-        args.extend([
-            "-f".into(),
-            "lavfi".into(),
-            "-t".into(),
-            format_time(extended_duration),
-            "-i".into(),
-            "anullsrc=channel_layout=stereo:sample_rate=48000".into(),
-        ]);
+        // Slow-motion chunks consume very little source time, often less than
+        // one input frame, which would produce empty chunk streams. Read a
+        // padded window instead; the per-chunk normalization trims the excess.
+        let read_window = (source_duration + 0.5).max(0.5);
+        chunks.push(RampChunk {
+            source_start,
+            read_window,
+            speed,
+            output_duration,
+        });
     }
 
-    let mut parts = Vec::new();
-    let mut concat_inputs = Vec::new();
-    for (index, speed, _) in &chunks {
-        let video_label = format!("srv{index}");
-        let audio_label = format!("sra{index}");
-        parts.push(format!(
-            "[{index}:v]setpts=PTS-STARTPTS,setpts=PTS/{speed},fps={fps}[{video_label}]",
-            speed = format_number(*speed),
-            fps = format_number(frame_rate)
-        ));
-        if has_audio {
-            let mut remaining = *speed;
-            let mut tempo = Vec::new();
-            while remaining > 2.0 {
-                tempo.push("atempo=2.0".to_string());
-                remaining /= 2.0;
-            }
-            while remaining < 0.5 {
-                tempo.push("atempo=0.5".to_string());
-                remaining /= 0.5;
-            }
-            tempo.push(format!("atempo={}", format_number(remaining)));
+    // ffmpeg crashes when a single filtergraph interleaves dozens of input
+    // files, so long ramps are rendered in batches of at most 16 chunk inputs
+    // and then stream-copy concatenated.
+    let batch_size = 16usize;
+    let batch_outputs: Vec<PathBuf> = if chunks.len() > batch_size {
+        (0..chunks.len().div_ceil(batch_size))
+            .map(|batch| output.with_extension(format!("rampbatch{batch}.mp4")))
+            .collect()
+    } else {
+        vec![output.to_path_buf()]
+    };
+
+    for (batch_index, batch_output) in batch_outputs.iter().enumerate() {
+        let batch_chunks =
+            &chunks[batch_index * batch_size..((batch_index + 1) * batch_size).min(chunks.len())];
+        let mut args = vec!["-hide_banner".into(), "-y".into()];
+        for chunk in batch_chunks {
+            args.extend([
+                "-ss".into(),
+                format_time(chunk.source_start),
+                "-t".into(),
+                format_time(chunk.read_window),
+                "-i".into(),
+                clip.asset.path.clone(),
+            ]);
+        }
+        if !has_audio {
+            args.extend([
+                "-f".into(),
+                "lavfi".into(),
+                "-t".into(),
+                format_time(extended_duration),
+                "-i".into(),
+                "anullsrc=channel_layout=stereo:sample_rate=48000".into(),
+            ]);
+        }
+
+        let mut parts = Vec::new();
+        let mut concat_inputs = Vec::new();
+        for (index, chunk) in batch_chunks.iter().enumerate() {
+            let video_label = format!("srv{index}");
+            let audio_label = format!("sra{index}");
+            // Normalize every ramp chunk to its exact output duration in both
+            // streams. Source chunks can be shorter than one input frame and
+            // atempo padding drifts audio lengths; without normalization the
+            // concat desynchronizes and the ramp curve lands on wrong times.
             parts.push(format!(
-                "[{index}:a]aresample=48000,{}[{audio_label}]",
-                tempo.join(",")
+                "[{index}:v]setpts=PTS-STARTPTS,setpts=PTS/{speed},fps={fps},tpad=stop_mode=clone:stop=2,trim=end={out},setpts=PTS-STARTPTS[{video_label}]",
+                speed = format_number(chunk.speed),
+                fps = format_number(frame_rate),
+                out = format_time(chunk.output_duration)
+            ));
+            if has_audio {
+                let mut remaining = chunk.speed;
+                let mut tempo = Vec::new();
+                while remaining > 2.0 {
+                    tempo.push("atempo=2.0".to_string());
+                    remaining /= 2.0;
+                }
+                while remaining < 0.5 {
+                    tempo.push("atempo=0.5".to_string());
+                    remaining /= 0.5;
+                }
+                tempo.push(format!("atempo={}", format_number(remaining)));
+                parts.push(format!(
+                    "[{index}:a]aresample=48000,{},apad,atrim=end={out}[{audio_label}]",
+                    tempo.join(","),
+                    out = format_time(chunk.output_duration)
+                ));
+            }
+            concat_inputs.push(format!("[{video_label}]"));
+            if has_audio {
+                concat_inputs.push(format!("[{audio_label}]"));
+            }
+        }
+        if has_audio {
+            parts.push(format!(
+                "{}concat=n={}:v=1:a=1[srvout][sraout]",
+                concat_inputs.join(""),
+                batch_chunks.len()
+            ));
+        } else {
+            parts.push(format!(
+                "{}concat=n={}:v=1:a=0[srvout]",
+                concat_inputs.join(""),
+                batch_chunks.len()
             ));
         }
-        concat_inputs.push(format!("[{video_label}]"));
+        args.extend(["-filter_complex".into(), parts.join(";")]);
+        args.extend(["-map".into(), "[srvout]".into()]);
         if has_audio {
-            concat_inputs.push(format!("[{audio_label}]"));
+            args.extend(["-map".into(), "[sraout]".into()]);
+        } else {
+            args.extend(["-map".into(), format!("{}:a", batch_chunks.len())]);
         }
+        args.extend([
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            "ultrafast".into(),
+            "-crf".into(),
+            "16".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            "192k".into(),
+            "-movflags".into(),
+            "+faststart".into(),
+            batch_output.to_string_lossy().into_owned(),
+        ]);
+        run_ffmpeg(&args, "speed ramp preprocessing")?;
     }
-    if has_audio {
-        parts.push(format!(
-            "{}concat=n={}:v=1:a=1[srvout][sraout]",
-            concat_inputs.join(""),
-            chunks.len()
-        ));
-    } else {
-        parts.push(format!(
-            "{}concat=n={}:v=1:a=0[srvout]",
-            concat_inputs.join(""),
-            chunks.len()
-        ));
+
+    if batch_outputs.len() > 1 {
+        let concat_list = output.with_extension("rampconcat.txt");
+        let listing = batch_outputs
+            .iter()
+            .map(|batch| format!("file '{}'", escape_concat_path(batch)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(&concat_list, listing)?;
+        let concat_args = [
+            "-hide_banner".into(),
+            "-y".into(),
+            "-f".into(),
+            "concat".into(),
+            "-safe".into(),
+            "0".into(),
+            "-i".into(),
+            concat_list.to_string_lossy().into_owned(),
+            "-c".into(),
+            "copy".into(),
+            "-movflags".into(),
+            "+faststart".into(),
+            output.to_string_lossy().into_owned(),
+        ];
+        run_ffmpeg(&concat_args, "speed ramp batch concatenation")?;
+        for batch in &batch_outputs {
+            let _ = fs::remove_file(batch);
+        }
+        let _ = fs::remove_file(&concat_list);
     }
-    args.extend(["-filter_complex".into(), parts.join(";")]);
-    args.extend(["-map".into(), "[srvout]".into()]);
-    if has_audio {
-        args.extend(["-map".into(), "[sraout]".into()]);
-    } else {
-        args.extend(["-map".into(), format!("{}:a", chunks.len())]);
-    }
-    args.extend([
-        "-c:v".into(),
-        "libx264".into(),
-        "-preset".into(),
-        "ultrafast".into(),
-        "-crf".into(),
-        "16".into(),
-        "-pix_fmt".into(),
-        "yuv420p".into(),
-        "-c:a".into(),
-        "aac".into(),
-        "-b:a".into(),
-        "192k".into(),
-        "-movflags".into(),
-        "+faststart".into(),
-        output.to_string_lossy().into_owned(),
-    ]);
-    run_ffmpeg(&args, "speed ramp preprocessing")?;
 
     let mut ramped = clip.clone();
     ramped.asset.path = output.to_string_lossy().into_owned();

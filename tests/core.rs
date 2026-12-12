@@ -3784,3 +3784,41 @@ fn export_extends_frozen_base_and_overlay_past_primary_end() {
         );
     }
 }
+
+#[test]
+fn export_speed_ramp_is_frame_exact() {
+    let unique = format!("rustcut-speedramp-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].clips[0].duration = 1.0;
+    project.tracks[0].clips[0].keyframes.push(KeyframeTrack {
+        property: "speed".into(),
+        points: vec![
+            Keyframe {
+                time: 0.0,
+                value: 0.5,
+                easing: Easing::Linear,
+                bezier: None,
+            },
+            Keyframe {
+                time: 1.0,
+                value: 1.0,
+                easing: Easing::Linear,
+                bezier: None,
+            },
+        ],
+    });
+    let output =
+        std::env::temp_dir().join(format!("rustcut-speedramp-out-{}.mp4", std::process::id()));
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 1.0).abs() < 0.08,
+        "speed ramp export must stay exactly at the clip duration, got {duration}"
+    );
+}
