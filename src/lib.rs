@@ -10,6 +10,7 @@ pub mod gpu;
 pub mod graph;
 pub mod media;
 pub mod model;
+pub mod otio;
 pub mod render;
 
 pub use commands::{Command, CommandEngine};
