@@ -404,12 +404,49 @@ pub fn render_project_gpu_preview(
     render_project_gpu_preview_depth(project, time, preview_scale, 0, compositor)
 }
 
+/// Composite non-primary project layers over an already rendered primary base.
+///
+/// The base is treated as the bottom-most layer, preserving adjustment-layer
+/// ordering while allowing playback to reuse the persistent primary decoder.
+pub fn composite_project_gpu_over_base(
+    project: &Project,
+    time: f64,
+    preview_scale: f64,
+    base_rgba: &[u8],
+    base_width: u32,
+    base_height: u32,
+) -> Result<GpuPreviewFrame, String> {
+    let compositor = shared_gpu_compositor()?;
+    composite_project_gpu_over_base_depth(
+        project,
+        time,
+        preview_scale,
+        base_rgba,
+        base_width,
+        base_height,
+        0,
+        compositor,
+    )
+}
+
 fn shared_gpu_compositor() -> Result<&'static GpuCompositor, String> {
     static COMPOSITOR: OnceLock<Result<GpuCompositor, String>> = OnceLock::new();
     COMPOSITOR
         .get_or_init(GpuCompositor::new)
         .as_ref()
         .map_err(Clone::clone)
+}
+
+fn gpu_canvas_size(project: &Project, preview_scale: f64) -> (u32, u32) {
+    let scale_factor = preview_scale.clamp(0.1, 1.0);
+    (
+        ((project.canvas.width as f64) * scale_factor)
+            .round()
+            .max(2.0) as u32,
+        ((project.canvas.height as f64) * scale_factor)
+            .round()
+            .max(2.0) as u32,
+    )
 }
 
 fn render_project_gpu_preview_depth(
@@ -423,83 +460,169 @@ fn render_project_gpu_preview_depth(
         return Err("compound GPU preview nesting exceeds five levels".into());
     }
     let scale_factor = preview_scale.clamp(0.1, 1.0);
-    let canvas_width = ((project.canvas.width as f64) * scale_factor)
-        .round()
-        .max(2.0) as u32;
-    let canvas_height = ((project.canvas.height as f64) * scale_factor)
-        .round()
-        .max(2.0) as u32;
-    let mut items = vec![GpuPreviewItem::Layer(background_layer(
+    let (canvas_width, canvas_height) = gpu_canvas_size(project, preview_scale);
+    let items = collect_gpu_items(
+        project,
+        time,
         canvas_width,
         canvas_height,
-        &project.canvas.background,
-    ))];
+        scale_factor,
+        depth,
+        compositor,
+        true,
+        true,
+    )?;
+    let rgba = composite_gpu_items(compositor, canvas_width, canvas_height, items)?;
+    Ok(GpuPreviewFrame {
+        width: canvas_width,
+        height: canvas_height,
+        rgba,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn composite_project_gpu_over_base_depth(
+    project: &Project,
+    time: f64,
+    preview_scale: f64,
+    base_rgba: &[u8],
+    base_width: u32,
+    base_height: u32,
+    depth: usize,
+    compositor: &GpuCompositor,
+) -> Result<GpuPreviewFrame, String> {
+    if depth >= 5 {
+        return Err("compound GPU preview nesting exceeds five levels".into());
+    }
+    let scale_factor = preview_scale.clamp(0.1, 1.0);
+    let (canvas_width, canvas_height) = gpu_canvas_size(project, preview_scale);
+    if base_width != canvas_width
+        || base_height != canvas_height
+        || base_rgba.len() != base_width as usize * base_height as usize * 4
+    {
+        return Err("primary base frame dimensions do not match the GPU canvas".into());
+    }
+    let mut items = vec![GpuPreviewItem::Layer(GpuLayer {
+        width: base_width,
+        height: base_height,
+        pixels: base_rgba.to_vec(),
+        x: 0.0,
+        y: 0.0,
+        scale_x: 1.0,
+        scale_y: 1.0,
+        anchor_x: 0.5,
+        anchor_y: 0.5,
+        rotation_degrees: 0.0,
+        opacity: 1.0,
+        blend_mode: crate::model::BlendMode::Normal,
+    })];
+    items.extend(collect_gpu_items(
+        project,
+        time,
+        canvas_width,
+        canvas_height,
+        scale_factor,
+        depth,
+        compositor,
+        false,
+        false,
+    )?);
+    let rgba = composite_gpu_items(compositor, canvas_width, canvas_height, items)?;
+    Ok(GpuPreviewFrame {
+        width: canvas_width,
+        height: canvas_height,
+        rgba,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_gpu_items(
+    project: &Project,
+    time: f64,
+    canvas_width: u32,
+    canvas_height: u32,
+    scale_factor: f64,
+    depth: usize,
+    compositor: &GpuCompositor,
+    include_primary: bool,
+    include_background: bool,
+) -> Result<Vec<GpuPreviewItem>, String> {
+    let mut items = Vec::new();
+    if include_background {
+        items.push(GpuPreviewItem::Layer(background_layer(
+            canvas_width,
+            canvas_height,
+            &project.canvas.background,
+        )));
+    }
     let Some(primary_track) = project.primary_video_track() else {
         return Err("GPU preview requires a primary video track".into());
     };
-    let ordered_primary = primary_track.ordered_clips();
-    let mut transition_rendered = false;
-    for (index, outgoing_clip) in ordered_primary.iter().enumerate() {
-        let Some(transition) = &outgoing_clip.transition_out else {
-            continue;
-        };
-        let Some(incoming_clip) = ordered_primary.get(index + 1).copied() else {
-            continue;
-        };
-        if !outgoing_clip.enabled || !incoming_clip.enabled {
-            continue;
+    if include_primary {
+        let ordered_primary = primary_track.ordered_clips();
+        let mut transition_rendered = false;
+        for (index, outgoing_clip) in ordered_primary.iter().enumerate() {
+            let Some(transition) = &outgoing_clip.transition_out else {
+                continue;
+            };
+            let Some(incoming_clip) = ordered_primary.get(index + 1).copied() else {
+                continue;
+            };
+            if !outgoing_clip.enabled || !incoming_clip.enabled {
+                continue;
+            }
+            let half_duration = transition.duration / 2.0;
+            let cut = incoming_clip.timeline_start;
+            let start = cut - half_duration;
+            let end = cut + half_duration;
+            if time < start || time >= end {
+                continue;
+            }
+            let progress = ((time - start) / transition.duration).clamp(0.0, 1.0);
+            let mut outgoing = decode_primary_layer(
+                project,
+                outgoing_clip,
+                time,
+                canvas_width,
+                canvas_height,
+                scale_factor,
+            )?;
+            let mut incoming = decode_primary_layer(
+                project,
+                incoming_clip,
+                time,
+                canvas_width,
+                canvas_height,
+                scale_factor,
+            )?;
+            apply_gpu_transition(
+                &mut outgoing,
+                &mut incoming,
+                transition,
+                progress,
+                canvas_width,
+                canvas_height,
+            );
+            items.push(GpuPreviewItem::Layer(outgoing));
+            items.push(GpuPreviewItem::Layer(incoming));
+            transition_rendered = true;
+            break;
         }
-        let half_duration = transition.duration / 2.0;
-        let cut = incoming_clip.timeline_start;
-        let start = cut - half_duration;
-        let end = cut + half_duration;
-        if time < start || time >= end {
-            continue;
+        if !transition_rendered
+            && let Some(clip) = primary_track
+                .clips
+                .iter()
+                .find(|clip| clip.enabled && clip.timeline_start <= time && time < clip.end())
+        {
+            items.push(GpuPreviewItem::Layer(decode_primary_layer(
+                project,
+                clip,
+                time,
+                canvas_width,
+                canvas_height,
+                scale_factor,
+            )?));
         }
-        let progress = ((time - start) / transition.duration).clamp(0.0, 1.0);
-        let mut outgoing = decode_primary_layer(
-            project,
-            outgoing_clip,
-            time,
-            canvas_width,
-            canvas_height,
-            scale_factor,
-        )?;
-        let mut incoming = decode_primary_layer(
-            project,
-            incoming_clip,
-            time,
-            canvas_width,
-            canvas_height,
-            scale_factor,
-        )?;
-        apply_gpu_transition(
-            &mut outgoing,
-            &mut incoming,
-            transition,
-            progress,
-            canvas_width,
-            canvas_height,
-        );
-        items.push(GpuPreviewItem::Layer(outgoing));
-        items.push(GpuPreviewItem::Layer(incoming));
-        transition_rendered = true;
-        break;
-    }
-    if !transition_rendered
-        && let Some(clip) = primary_track
-            .clips
-            .iter()
-            .find(|clip| clip.enabled && clip.timeline_start <= time && time < clip.end())
-    {
-        items.push(GpuPreviewItem::Layer(decode_primary_layer(
-            project,
-            clip,
-            time,
-            canvas_width,
-            canvas_height,
-            scale_factor,
-        )?));
     }
     for track in &project.tracks {
         if track.id == primary_track.id || track.muted {
@@ -552,12 +675,7 @@ fn render_project_gpu_preview_depth(
             }
         }
     }
-    let rgba = composite_gpu_items(compositor, canvas_width, canvas_height, items)?;
-    Ok(GpuPreviewFrame {
-        width: canvas_width,
-        height: canvas_height,
-        rgba,
-    })
+    Ok(items)
 }
 
 fn gpu_color(value: &str) -> [u8; 4] {
