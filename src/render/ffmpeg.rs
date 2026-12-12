@@ -540,28 +540,30 @@ fn export_project_with_depth(
         config
     };
     let output = output.as_ref().to_path_buf();
-    let track = project
+    let mut clips: Vec<Clip> = project
         .primary_video_track()
-        .ok_or(ExportError::NoVideoTrack)?;
-    let mut clips: Vec<Clip> = track
-        .ordered_clips()
-        .into_iter()
-        .filter(|clip| clip.enabled)
-        .map(|clip| {
-            let mut clip = clip.clone();
-            let solo_active = project.tracks.iter().any(|track| track.solo);
-            let audible = !track.muted && (!solo_active || track.solo);
-            if let Some(automation) = track.volume_keyframes.iter().find(|keyframes| {
-                keyframes.property == "track.volume" && !keyframes.points.is_empty()
-            }) {
-                clip.keyframes.push(automation.clone());
-                clip.volume *= if audible { 1.0 } else { 0.0 };
-            } else {
-                clip.volume *= if audible { track.volume } else { 0.0 };
-            }
-            clip
+        .map(|track| {
+            track
+                .ordered_clips()
+                .into_iter()
+                .filter(|clip| clip.enabled)
+                .map(|clip| {
+                    let mut clip = clip.clone();
+                    let solo_active = project.tracks.iter().any(|track| track.solo);
+                    let audible = !track.muted && (!solo_active || track.solo);
+                    if let Some(automation) = track.volume_keyframes.iter().find(|keyframes| {
+                        keyframes.property == "track.volume" && !keyframes.points.is_empty()
+                    }) {
+                        clip.keyframes.push(automation.clone());
+                        clip.volume *= if audible { 1.0 } else { 0.0 };
+                    } else {
+                        clip.volume *= if audible { track.volume } else { 0.0 };
+                    }
+                    clip
+                })
+                .collect()
         })
-        .collect();
+        .unwrap_or_default();
     clips.sort_by(|a, b| a.timeline_start.partial_cmp(&b.timeline_start).unwrap());
 
     let unique = std::time::SystemTime::now()
@@ -817,6 +819,28 @@ fn export_inner(
     // file location, so cache paths must be absolute regardless of how the
     // output path was spelled.
     let cache_dir = fs::canonicalize(&cache_dir)?;
+
+    // Audio-only projects have no primary video clips: synthesize a single
+    // gap spanning the whole project so the export renders as black canvas
+    // with the full audio mix instead of failing.
+    if clips.is_empty() {
+        let gap_duration = project.duration();
+        if gap_duration <= 0.000_001 {
+            return Err(ExportError::InvalidInput(
+                "export requires at least one clip".into(),
+            ));
+        }
+        let gap_path = gap_cache_path(&cache_dir, project, gap_duration, config);
+        jobs.push(SegmentJob {
+            path: gap_path,
+            timeline_duration: gap_duration,
+            transition_out: None,
+            render_job: SegmentRenderJob::Gap {
+                duration: gap_duration,
+            },
+        });
+        gap_segments += 1;
+    }
 
     for (clip_index, clip) in clips.iter().enumerate() {
         if clip.timeline_start > cursor + 0.000_001 {

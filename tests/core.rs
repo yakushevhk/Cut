@@ -3822,3 +3822,37 @@ fn export_speed_ramp_is_frame_exact() {
         "speed ramp export must stay exactly at the clip duration, got {duration}"
     );
 }
+
+#[test]
+fn export_audio_only_project_renders_black_canvas_with_audio() {
+    let unique = format!("rustcut-audioonly-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    let track = project.tracks.remove(0);
+    project.tracks.push(Track {
+        id: "audio-track".into(),
+        name: "audio".into(),
+        kind: TrackKind::Audio,
+        clips: track.clips,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+    });
+    let output =
+        std::env::temp_dir().join(format!("rustcut-audioonly-out-{}.mp4", std::process::id()));
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 1.0).abs() < 0.08,
+        "audio-only export must match the audio clip duration, got {duration}"
+    );
+}
