@@ -814,9 +814,34 @@ fn export_scale_produces_smaller_output_dimensions() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "640x360");
+
+    let exact = std::env::temp_dir()
+        .join(&unique)
+        .with_extension("exact.mp4");
+    let config = rustcut::render::ExportConfig {
+        output_size: Some((200, 100)),
+        ..rustcut::render::ExportConfig::default()
+    };
+    rustcut::render::export_project_with_config(&project, &exact, &config).unwrap();
+    let probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=width,height",
+            "-of",
+            "csv=p=0:s=x",
+        ])
+        .arg(&exact)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "200x100");
     let _ = std::fs::remove_file(media);
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_file(upscaled);
+    let _ = std::fs::remove_file(exact);
 }
 
 #[test]

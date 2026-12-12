@@ -88,6 +88,8 @@ struct RustcutApp {
     export_audio_codec: String,
     export_audio_bitrate: String,
     export_scale: f64,
+    export_width: u32,
+    export_height: u32,
     export_aspect: String,
     export_workers: usize,
     export_range_enabled: bool,
@@ -178,6 +180,8 @@ impl Default for RustcutApp {
             export_audio_codec: "aac".into(),
             export_audio_bitrate: "160k".into(),
             export_scale: 1.0,
+            export_width: 0,
+            export_height: 0,
             export_aspect: "original".into(),
             export_workers: 2,
             export_range_enabled: false,
@@ -693,6 +697,8 @@ impl RustcutApp {
             export_start: self.export_range_enabled.then_some(self.export_range_start),
             export_end: self.export_range_enabled.then_some(self.export_range_end),
             preview_scale: self.export_scale,
+            output_size: (self.export_width > 0 && self.export_height > 0)
+                .then_some((self.export_width, self.export_height)),
             output_aspect: match self.export_aspect.as_str() {
                 "square" => Some((1, 1)),
                 "vertical" => Some((9, 16)),
@@ -4099,6 +4105,23 @@ impl eframe::App for RustcutApp {
                             scale,
                             format!("{:.0}%", scale * 100.0),
                         );
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("size");
+                    ui.add(
+                        egui::DragValue::new(&mut self.export_width)
+                            .range(0..=7680)
+                            .prefix("w "),
+                    );
+                    ui.add(
+                        egui::DragValue::new(&mut self.export_height)
+                            .range(0..=4320)
+                            .prefix("h "),
+                    );
+                    if ui.small_button("clear").clicked() {
+                        self.export_width = 0;
+                        self.export_height = 0;
                     }
                 });
                 ui.horizontal_wrapped(|ui| {

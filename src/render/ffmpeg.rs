@@ -107,6 +107,7 @@ pub struct ExportConfig {
     pub export_start: Option<f64>,
     pub export_end: Option<f64>,
     pub preview_scale: f64,
+    pub output_size: Option<(u32, u32)>,
     pub output_aspect: Option<(u32, u32)>,
     pub render_workers: usize,
     pub normalize_audio: bool,
@@ -126,6 +127,7 @@ impl Default for ExportConfig {
             export_start: None,
             export_end: None,
             preview_scale: 1.0,
+            output_size: None,
             output_aspect: None,
             render_workers: 2,
             normalize_audio: false,
@@ -636,6 +638,7 @@ fn export_inner(
             export_start: None,
             export_end: None,
             preview_scale: 1.0,
+            output_size: None,
             output_aspect: None,
             render_workers: 1,
             normalize_audio: false,
@@ -1311,7 +1314,11 @@ fn final_video_filter(config: &ExportConfig) -> String {
             )
         })
         .unwrap_or_default();
-    let scale_filter = if (config.preview_scale - 1.0).abs() > 0.000_001 {
+    let scale_filter = if let Some((width, height)) = config.output_size {
+        let width = width.clamp(2, 7680);
+        let height = height.clamp(2, 4320);
+        format!("scale={width}:{height},")
+    } else if (config.preview_scale - 1.0).abs() > 0.000_001 {
         let scale = config.preview_scale.clamp(0.1, 4.0);
         format!(
             "scale='max(2,trunc(iw*{})/2*2)':'max(2,trunc(ih*{})/2*2)',",
