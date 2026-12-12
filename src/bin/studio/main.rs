@@ -1,0 +1,608 @@
+//! rustcut-studio — gpui-kit native UI for the rustcut editor core.
+//!
+//! The egui UI (src/bin/rustcut_ui.rs) stays available while this one grows;
+//! both sit on the same UI-agnostic core: model, commands, render.
+
+extern crate gpui_kit as gpui;
+
+use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::label::Label;
+use gpui::component::theme::{Theme, ThemeMode};
+use gpui::component::{ActiveTheme, IconName, Sizable};
+use gpui::base::{h_flex, v_flex};
+use gpui::prelude::FluentBuilder as _;
+use gpui::*;
+use rustcut::commands::{Command, CommandEngine};
+use rustcut::model::{AssetType, Project};
+use rustcut::render::ExportConfig;
+use rustcut::render::ffmpeg::render_preview_ppm;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn main() {
+    gpui::application()
+        .with_assets(gpui::assets::Assets)
+        .run(move |cx| {
+            gpui::init(cx);
+            let project_path = std::env::args().nth(1).map(PathBuf::from);
+            let bounds = Bounds::centered(None, size(px(1500.0), px(950.0)), cx);
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..WindowOptions::default()
+            };
+            gpui::open_window(options, cx, move |window, cx| {
+                Theme::change(ThemeMode::Dark, Some(window), cx);
+                cx.new(|cx| Studio::new(project_path.clone(), window, cx))
+            })
+            .detach_and_log_err(cx);
+        });
+}
+
+struct Studio {
+    engine: CommandEngine,
+    project_path: Option<PathBuf>,
+    selected_clip: Option<String>,
+    playhead: f64,
+    playing: bool,
+    px_per_second: f32,
+    preview: Option<ImageSource>,
+    preview_at: f64,
+    status: SharedString,
+}
+
+impl Studio {
+    fn new(project_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let project = project_path
+            .as_ref()
+            .and_then(|path| Project::load_json(path).ok())
+            .unwrap_or_else(demo_project);
+        let mut this = Self {
+            engine: CommandEngine::new(project),
+            project_path,
+            selected_clip: None,
+            playhead: 5.0,
+            playing: false,
+            px_per_second: 80.0,
+            preview: None,
+            preview_at: -1.0,
+            status: "ready".into(),
+        };
+        this.render_preview_frame(cx);
+        this.start_playback_clock(window, cx);
+        this
+    }
+
+    fn project(&self) -> &Project {
+        self.engine.project()
+    }
+
+    fn duration(&self) -> f64 {
+        self.project()
+            .tracks
+            .iter()
+            .flat_map(|track| track.clips.iter())
+            .map(rustcut::model::Clip::end)
+            .fold(0.0_f64, f64::max)
+            .max(1.0)
+    }
+
+    fn start_playback_clock(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(33)).await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.playing {
+                        let step = 1.0 / this.project().frame_rate.max(1.0);
+                        this.playhead += step;
+                        if this.playhead >= this.duration() {
+                            this.playhead = 0.0;
+                        }
+                        this.render_preview_frame(cx);
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn render_preview_frame(&mut self, cx: &mut Context<Self>) {
+        if (self.preview_at - self.playhead).abs() < 0.000_001 {
+            return;
+        }
+        let project = self.project().clone();
+        let time = self.playhead;
+        let config = ExportConfig {
+            preview_scale: 0.5,
+            ..ExportConfig::default()
+        };
+        match render_preview_ppm(&project, time, &config) {
+            Ok(ppm) => match parse_ppm_rgba(&ppm) {
+                Some((width, height, rgba)) => {
+                    if let Some(buffer) = image::RgbaImage::from_raw(width, height, rgba) {
+                        let mut png = std::io::Cursor::new(Vec::new());
+                        if image::DynamicImage::ImageRgba8(buffer)
+                            .write_to(&mut png, image::ImageFormat::Png)
+                            .is_ok()
+                        {
+                            let bytes = png.into_inner();
+                            eprintln!("studio preview: {}x{} png {} bytes", width, height, bytes.len());
+                            self.preview = Some(Arc::new(gpui::Image::from_bytes(
+                                gpui::ImageFormat::Png,
+                                bytes,
+                            )).into());
+                            self.preview_at = time;
+                            cx.notify();
+                        }
+                    }
+                }
+                None => eprintln!("studio preview: ppm parse failed ({} bytes)", ppm.len()),
+            },
+            Err(error) => eprintln!("studio preview render failed: {error}"),
+        }
+    }
+
+    fn scrub_to(&mut self, time: f64, cx: &mut Context<Self>) {
+        self.playhead = time.clamp(0.0, self.duration());
+        self.preview_at = -1.0;
+        self.render_preview_frame(cx);
+        cx.notify();
+    }
+
+    fn execute(&mut self, command: Command, cx: &mut Context<Self>) {
+        match self.engine.execute(command) {
+            Ok(()) => {
+                self.status = "edit applied".into();
+                self.preview_at = -1.0;
+                self.render_preview_frame(cx);
+            }
+            Err(error) => {
+                self.status = format!("edit rejected: {error}").into();
+            }
+        }
+        cx.notify();
+    }
+
+    fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        h_flex()
+            .w_full()
+            .h(px(40.0))
+            .px_3()
+            .gap_2()
+            .items_center()
+            .bg(theme.title_bar)
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .text_color(theme.foreground)
+                    .font_weight(FontWeight::BOLD)
+                    .child("Rustcut Studio"),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("play-toggle")
+                    .icon(if self.playing {
+                        IconName::Pause
+                    } else {
+                        IconName::Play
+                    })
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.playing = !this.playing;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("export")
+                    .label("Export")
+                    .primary()
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.export_project(cx);
+                    })),
+            )
+    }
+
+    fn export_project(&mut self, cx: &mut Context<Self>) {
+        let output = std::env::temp_dir().join("rustcut-studio-export.mp4");
+        self.status = format!("exporting to {}", output.display()).into();
+        cx.notify();
+        // v1: synchronous export of the current project; progress UI lands
+        // with the export panel milestone.
+        let project = self.project().clone();
+        let out = output.clone();
+        cx.spawn(async move |this, cx| {
+            let result = smol::unblock(move || {
+                rustcut::render::export_project_with_config(
+                    &project,
+                    &out,
+                    &ExportConfig::default(),
+                )
+            })
+            .await;
+            this.update(cx, |this, cx| {
+                this.status = match result {
+                    Ok(report) => format!("exported {:.2}s", report.duration_seconds).into(),
+                    Err(error) => format!("export failed: {error}").into(),
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn media_bin(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let mut column = v_flex()
+            .w(px(230.0))
+            .h_full()
+            .bg(theme.sidebar)
+            .border_r_1()
+            .border_color(theme.border)
+            .p_2()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child("MEDIA"),
+            );
+        let mut seen = std::collections::HashSet::new();
+        for track in &self.project().tracks {
+            for clip in &track.clips {
+                if seen.insert(clip.asset.path.clone()) {
+                    let name = PathBuf::from(&clip.asset.path)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| clip.asset.path.clone());
+                    column = column.child(
+                        div()
+                            .w_full()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(4.0))
+                            .bg(theme.secondary)
+                            .text_xs()
+                            .text_color(theme.secondary_foreground)
+                            .overflow_hidden()
+                            .child(name),
+                    );
+                }
+            }
+        }
+        column
+    }
+
+    fn preview_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let duration = self.duration();
+        v_flex()
+            .flex_1()
+            .w_full()
+            .bg(gpui::black())
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when_some(self.preview.clone(), |el, image| {
+                        el.child(
+                            img(image)
+                                .object_fit(ObjectFit::Contain)
+                                .w(px(640.0))
+                                .h(px(360.0)),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .h(px(30.0))
+                    .px_2()
+                    .items_center()
+                    .gap_2()
+                    .bg(theme.secondary)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.secondary_foreground)
+                            .child(format!(
+                                "{:.2} / {:.2}s — {:.0}fps",
+                                self.playhead,
+                                duration,
+                                self.project().frame_rate
+                            )),
+                    ),
+            )
+    }
+
+    fn inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let mut column = v_flex()
+            .w(px(280.0))
+            .h_full()
+            .bg(theme.sidebar)
+            .border_l_1()
+            .border_color(theme.border)
+            .p_2()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child("INSPECTOR"),
+            );
+        if let Some(clip_id) = &self.selected_clip {
+            if let Some((_, clip)) = self.project().find_clip(clip_id) {
+                column = column.child(
+                    div()
+                        .text_sm()
+                        .text_color(theme.foreground)
+                        .child(clip.name.clone()),
+                );
+                let opacity = clip.opacity;
+                let clip_id = clip_id.clone();
+                column = column.child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(format!("opacity {:.2}", opacity)),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_1()
+                                .child(Button::new("op-down").label("-").small().on_click(
+                                    cx.listener({
+                                        let clip_id = clip_id.clone();
+                                        move |this, _, _, cx| {
+                                            let current = this
+                                                .project()
+                                                .find_clip(&clip_id)
+                                                .map(|(_, c)| c.opacity)
+                                                .unwrap_or(1.0);
+                                            this.execute(
+                                                Command::SetOpacity {
+                                                    clip_id: clip_id.clone(),
+                                                    opacity: (current - 0.1).max(0.0),
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    }),
+                                ))
+                                .child(Button::new("op-up").label("+").small().on_click(
+                                    cx.listener(move |this, _, _, cx| {
+                                        let current = this
+                                            .project()
+                                            .find_clip(&clip_id)
+                                            .map(|(_, c)| c.opacity)
+                                            .unwrap_or(1.0);
+                                        this.execute(
+                                            Command::SetOpacity {
+                                                clip_id: clip_id.clone(),
+                                                opacity: (current + 0.1).min(1.0),
+                                            },
+                                            cx,
+                                        );
+                                    }),
+                                )),
+                        ),
+                );
+                column = column.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(format!(
+                            "start {:.2}s · duration {:.2}s · speed {:.2}x",
+                            clip.timeline_start, clip.duration, clip.speed
+                        )),
+                );
+            }
+        } else {
+            column = column.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child("select a clip in the timeline"),
+            );
+        }
+        column
+    }
+
+    fn timeline(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let px_per_second = self.px_per_second;
+        let track_height = 44.0_f32;
+        let duration = self.duration();
+
+        // Ruler: click to scrub.
+        let ruler = div()
+            .id("ruler")
+            .w_full()
+            .h(px(22.0))
+            .bg(theme.secondary)
+            .border_b_1()
+            .border_color(theme.border)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    let x: f32 = event.position.x.into();
+                    this.scrub_to((x / px_per_second) as f64, cx);
+                }),
+            );
+
+        // Clip rows: absolutely positioned blocks per track.
+        let mut rows = v_flex().flex_1().w_full();
+        for (track_index, track) in self.project().tracks.iter().enumerate() {
+            let mut row = div()
+                .id(("track", track_index))
+                .relative()
+                .w_full()
+                .h(px(track_height))
+                .border_b_1()
+                .border_color(theme.border)
+                .bg(theme.background);
+            for clip in &track.clips {
+                let left = (clip.timeline_start as f32) * px_per_second;
+                let width = ((clip.duration as f32) * px_per_second).max(4.0);
+                let color = match clip.asset.media_type {
+                    AssetType::Video => hsla(0.55, 0.55, 0.45, 1.0),
+                    AssetType::Audio => hsla(0.33, 0.55, 0.40, 1.0),
+                    AssetType::Image => hsla(0.08, 0.60, 0.50, 1.0),
+                    AssetType::Text => hsla(0.75, 0.45, 0.50, 1.0),
+                    AssetType::Generated => hsla(0.62, 0.50, 0.48, 1.0),
+                    AssetType::Compound => hsla(0.90, 0.40, 0.48, 1.0),
+                };
+                let selected = self.selected_clip.as_deref() == Some(clip.id.as_str());
+                let clip_id = clip.id.clone();
+                row = row.child(
+                    div()
+                        .id(format!("clip-{}", clip.id))
+                        .absolute()
+                        .left(px(left))
+                        .top(px(4.0))
+                        .w(px(width))
+                        .h(px(track_height - 8.0))
+                        .rounded(px(4.0))
+                        .bg(color)
+                        .border_1()
+                        .border_color(if selected {
+                            gpui::white()
+                        } else {
+                            color.alpha(0.0)
+                        })
+                        .px_1()
+                        .text_xs()
+                        .text_color(gpui::white())
+                        .overflow_hidden()
+                        .child(clip.name.clone())
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.selected_clip = Some(clip_id.clone());
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
+            rows = rows.child(row);
+        }
+
+        // Playhead line across the whole timeline area.
+        let playhead_x = (self.playhead as f32) * px_per_second;
+        let duration_width = (duration as f32) * px_per_second + 200.0;
+
+        v_flex()
+            .h(px(230.0))
+            .w_full()
+            .border_t_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .child(ruler)
+            .child(
+                div().relative().flex_1().w_full().child(rows).child(
+                    div()
+                        .absolute()
+                        .left(px(playhead_x))
+                        .top(px(0.0))
+                        .w(px(2.0))
+                        .h_full()
+                        .bg(gpui::red()),
+                ),
+            )
+            .child(
+                div()
+                    .w(px(duration_width))
+                    .h(px(1.0))
+                    .invisible(),
+            )
+    }
+
+    fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        h_flex()
+            .w_full()
+            .h(px(24.0))
+            .px_2()
+            .items_center()
+            .bg(theme.secondary)
+            .border_t_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(self.status.clone()),
+            )
+    }
+}
+
+impl Render for Studio {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        v_flex()
+            .size_full()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(self.title_bar(cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .w_full()
+                    .child(self.media_bin(cx))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .h_full()
+                            .child(self.preview_panel(cx))
+                            .child(self.timeline(cx)),
+                    )
+                    .child(self.inspector(cx)),
+            )
+            .child(self.status_bar(cx))
+    }
+}
+
+fn parse_ppm_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut parts = bytes.splitn(4, |byte| byte.is_ascii_whitespace());
+    if parts.next()? != b"P6" {
+        return None;
+    }
+    let width = std::str::from_utf8(parts.next()?).ok()?.parse::<u32>().ok()?;
+    let height = std::str::from_utf8(parts.next()?).ok()?.parse::<u32>().ok()?;
+    let rest = parts.next()?;
+    if rest.len() < 4 || !rest.starts_with(b"255") {
+        return None;
+    }
+    let rgb = &rest[4..];
+    let pixels = (width * height) as usize;
+    if rgb.len() < pixels * 3 {
+        return None;
+    }
+    let mut rgba = Vec::with_capacity(pixels * 4);
+    for px in rgb[..pixels * 3].chunks_exact(3) {
+        // RenderImage expects BGRA byte order.
+        rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
+    }
+    Some((width, height, rgba))
+}
+
+fn demo_project() -> Project {
+    // Empty default project; the media bin tells the user what to do. Loading
+    // a path from the CLI is the primary workflow.
+    Project::new("untitled", "untitled", 1280, 720, 30.0)
+}
