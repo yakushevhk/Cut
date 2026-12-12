@@ -3048,7 +3048,7 @@ fn eq_effect_filter(
     format!("eq={parameter}='{expression}':eval=frame")
 }
 
-fn adjustment_effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
+pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
     let mut filters = Vec::new();
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
         match effect.kind {

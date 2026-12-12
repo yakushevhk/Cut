@@ -7,7 +7,7 @@
 use crate::animation::{animated_property, speed_ramp_source_offset};
 use crate::media::probe_media;
 use crate::model::{AssetType, Clip, FitMode, Project};
-use crate::render::clip_visual_prefilters;
+use crate::render::{adjustment_effect_filters, clip_visual_prefilters};
 use std::process::Command;
 use wgpu::util::DeviceExt;
 
@@ -381,12 +381,16 @@ pub struct GpuPreviewFrame {
     pub rgba: Vec<u8>,
 }
 
+enum GpuPreviewItem {
+    Layer(GpuLayer),
+    Adjustment(Box<Clip>, f64),
+}
+
 /// Render a decoded project frame through the experimental GPU compositor.
 ///
-/// This path intentionally supports the core media compositing subset first:
-/// primary/overlay video and image layers, transforms, opacity and blend modes.
-/// Text, adjustment layers and pixel effects remain owned by the FFmpeg
-/// correctness backend until their GPU passes are implemented.
+/// This is a pragmatic hybrid: FFmpeg decodes media and evaluates pixel-filter
+/// chains, while wgpu owns canvas-space transforms, blending and layer ordering.
+/// Adjustment layers are applied between GPU compositing segments.
 pub fn render_project_gpu_preview(
     project: &Project,
     time: f64,
@@ -400,7 +404,7 @@ pub fn render_project_gpu_preview(
         .round()
         .max(2.0) as u32;
     let compositor = GpuCompositor::new()?;
-    let mut layers = Vec::new();
+    let mut items = Vec::new();
     let Some(primary_track) = project.primary_video_track() else {
         return Err("GPU preview requires a primary video track".into());
     };
@@ -409,14 +413,14 @@ pub fn render_project_gpu_preview(
         .iter()
         .find(|clip| clip.enabled && clip.timeline_start <= time && time < clip.end())
     {
-        layers.push(decode_primary_layer(
+        items.push(GpuPreviewItem::Layer(decode_primary_layer(
             project,
             clip,
             time,
             canvas_width,
             canvas_height,
             scale_factor,
-        )?);
+        )?));
     }
     for track in &project.tracks {
         if track.id == primary_track.id || track.muted {
@@ -430,35 +434,156 @@ pub fn render_project_gpu_preview(
                 continue;
             }
             match clip.asset.media_type {
-                AssetType::Video | AssetType::Image => layers.push(decode_overlay_layer(
+                AssetType::Video | AssetType::Image => {
+                    items.push(GpuPreviewItem::Layer(decode_overlay_layer(
+                        clip,
+                        time,
+                        canvas_width,
+                        canvas_height,
+                        scale_factor,
+                    )?));
+                }
+                AssetType::Text => items.push(GpuPreviewItem::Layer(decode_text_layer(
                     clip,
                     time,
                     canvas_width,
                     canvas_height,
                     scale_factor,
-                )?),
-                AssetType::Text => layers.push(decode_text_layer(
-                    clip,
-                    time,
-                    canvas_width,
-                    canvas_height,
-                    scale_factor,
-                )?),
+                )?)),
+                AssetType::Generated => {
+                    let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
+                    items.push(GpuPreviewItem::Adjustment(
+                        Box::new(clip.clone()),
+                        -local_time,
+                    ));
+                }
                 _ => {
                     return Err(
-                        "experimental GPU preview does not yet support adjustment or generated layers; use FFmpeg preview"
+                        "experimental GPU preview does not yet support compound layers; use FFmpeg preview"
                             .into(),
                     );
                 }
             }
         }
     }
-    let rgba = compositor.composite(canvas_width, canvas_height, &layers)?;
+    let rgba = composite_gpu_items(&compositor, canvas_width, canvas_height, items)?;
     Ok(GpuPreviewFrame {
         width: canvas_width,
         height: canvas_height,
         rgba,
     })
+}
+
+fn composite_gpu_items(
+    compositor: &GpuCompositor,
+    width: u32,
+    height: u32,
+    items: Vec<GpuPreviewItem>,
+) -> Result<Vec<u8>, String> {
+    let mut base_layer: Option<GpuLayer> = None;
+    let mut pending = Vec::new();
+    for item in items {
+        match item {
+            GpuPreviewItem::Layer(layer) => pending.push(layer),
+            GpuPreviewItem::Adjustment(clip, time_origin) => {
+                let rgba = composite_current(compositor, width, height, base_layer, &mut pending)?;
+                let filtered = apply_adjustment_frame(rgba, width, height, &clip, time_origin)?;
+                base_layer = Some(GpuLayer {
+                    width,
+                    height,
+                    pixels: filtered,
+                    x: 0.0,
+                    y: 0.0,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    rotation_degrees: 0.0,
+                    opacity: 1.0,
+                    blend_mode: crate::model::BlendMode::Normal,
+                });
+            }
+        }
+    }
+    composite_current(compositor, width, height, base_layer, &mut pending)
+}
+
+fn composite_current(
+    compositor: &GpuCompositor,
+    width: u32,
+    height: u32,
+    base_layer: Option<GpuLayer>,
+    pending: &mut Vec<GpuLayer>,
+) -> Result<Vec<u8>, String> {
+    let mut layers = Vec::new();
+    if let Some(base) = base_layer {
+        layers.push(base);
+    }
+    layers.append(pending);
+    if layers.is_empty() {
+        return Ok(vec![0; width as usize * height as usize * 4]);
+    }
+    compositor.composite(width, height, &layers)
+}
+
+fn apply_adjustment_frame(
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    clip: &Clip,
+    time_origin: f64,
+) -> Result<Vec<u8>, String> {
+    let filters = adjustment_effect_filters(clip, time_origin);
+    if filters.is_empty() {
+        return Ok(rgba);
+    }
+    let input_path = std::env::temp_dir().join(format!(
+        "rustcut-adjustment-input-{}-{}.rgba",
+        std::process::id(),
+        clip.id
+    ));
+    std::fs::write(&input_path, &rgba).map_err(|error| error.to_string())?;
+    let output = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-s",
+            &format!("{width}x{height}"),
+            "-i",
+            &input_path.to_string_lossy(),
+            "-frames:v",
+            "1",
+            "-vf",
+            &filters.join(","),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "pipe:1",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+    let _ = std::fs::remove_file(&input_path);
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    if output.stdout.len() != rgba.len() {
+        return Err("adjusted frame size mismatch".into());
+    }
+    let mix = clip.opacity.clamp(0.0, 1.0);
+    if mix >= 0.999_999 {
+        return Ok(output.stdout);
+    }
+    let mut blended = rgba;
+    for index in 0..blended.len() {
+        blended[index] = (blended[index] as f64 * (1.0 - mix) + output.stdout[index] as f64 * mix)
+            .round()
+            .clamp(0.0, 255.0) as u8;
+    }
+    Ok(blended)
 }
 
 fn clip_source_time(clip: &Clip, time: f64) -> f64 {
