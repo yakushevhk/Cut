@@ -353,6 +353,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut size = None;
             let mut watermark = None;
             let mut normalize = false;
+            let mut quality = None;
             let mut output_fps = None;
             while let Some(value) = args.next() {
                 match value.as_str() {
@@ -362,6 +363,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "--size" => size = args.next(),
                     "--watermark" => watermark = args.next(),
                     "--normalize" => normalize = true,
+                    "--quality" => quality = args.next(),
                     "--fps" => {
                         if let Some(value) = args.next().and_then(|fps| fps.parse::<f64>().ok()) {
                             output_fps = Some(value);
@@ -388,6 +390,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 config.video_codec = codec.clone();
                 if codec.contains("prores") {
                     config.audio_codec = "pcm_s16le".into();
+                }
+            }
+            let explicit_crf = crf.is_some();
+            let explicit_preset = preset.is_some();
+            if let Some(quality) = quality {
+                // CapCut-style export quality shortcuts; explicit --crf or
+                // --preset flags win when both are given.
+                let (qcrf, qpreset) = match quality.as_str() {
+                    "low" | "draft" => (32, "veryfast"),
+                    "medium" | "normal" => (23, "medium"),
+                    "high" => (16, "slow"),
+                    "lossless" => (0, "slow"),
+                    other => return Err(format!("unknown export quality: {other}").into()),
+                };
+                if !explicit_crf {
+                    config.crf = qcrf;
+                }
+                if !explicit_preset {
+                    config.preset = qpreset.into();
                 }
             }
             if let Some(preset) = preset {
@@ -471,7 +492,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             eprintln!(
-                "rustcut — clean-room Rust video editor\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut preview PROJECT.json TIME OUTPUT.ppm\n  rustcut snapshot PROJECT.json TIME OUTPUT.png\n  rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png\n  rustcut export PROJECT.json OUTPUT.(mp4|mov|webm|gif) [START END] [--codec C] [--preset P] [--crf N] [--size WxH] [--watermark T] [--normalize]\n  rustcut gpu-export PROJECT.json OUTPUT.mp4\n  rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)\n  rustcut frames-export PROJECT.json DIRECTORY [START END]\n  rustcut markers-export PROJECT.json OUTPUT.csv\n  rustcut markers-import PROJECT.json MARKERS.csv [--out OUTPUT.json]\n  rustcut edl-export PROJECT.json OUTPUT.edl\n  rustcut fcpxml-export PROJECT.json OUTPUT.fcpxml\n  rustcut fcpxml-import INPUT.fcpxml PROJECT.json\n  rustcut otio-export PROJECT.json OUTPUT.otio\n  rustcut otio-import INPUT.otio PROJECT.json\n  rustcut bundle PROJECT.json OUTPUT.zip\n  rustcut unbundle INPUT.zip DIRECTORY\n  rustcut demo [OUTPUT.mp4]"
+                "rustcut — clean-room Rust video editor\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut preview PROJECT.json TIME OUTPUT.ppm\n  rustcut snapshot PROJECT.json TIME OUTPUT.png\n  rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png\n  rustcut export PROJECT.json OUTPUT.(mp4|mov|webm|gif) [START END] [--codec C] [--preset P] [--crf N] [--size WxH] [--watermark T] [--normalize] [--quality low|medium|high|lossless]\n  rustcut gpu-export PROJECT.json OUTPUT.mp4\n  rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)\n  rustcut frames-export PROJECT.json DIRECTORY [START END]\n  rustcut markers-export PROJECT.json OUTPUT.csv\n  rustcut markers-import PROJECT.json MARKERS.csv [--out OUTPUT.json]\n  rustcut edl-export PROJECT.json OUTPUT.edl\n  rustcut fcpxml-export PROJECT.json OUTPUT.fcpxml\n  rustcut fcpxml-import INPUT.fcpxml PROJECT.json\n  rustcut otio-export PROJECT.json OUTPUT.otio\n  rustcut otio-import INPUT.otio PROJECT.json\n  rustcut bundle PROJECT.json OUTPUT.zip\n  rustcut unbundle INPUT.zip DIRECTORY\n  rustcut demo [OUTPUT.mp4]"
             );
             std::process::exit(2);
         }
