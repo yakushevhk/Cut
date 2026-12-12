@@ -7785,7 +7785,7 @@ fn track_center_motion(
         }
         sum.max(0.000_001)
     };
-    let radius = 12isize;
+    let mut radius = 12isize;
     let mut smooth_x = center_x;
     let mut smooth_y = center_y;
     let mut smooth_scale = 1.0f64;
@@ -7910,6 +7910,9 @@ fn track_center_motion(
                 smooth_x = smooth_x * 0.55 + best_x as f64 * 0.45;
                 smooth_y = smooth_y * 0.55 + best_y as f64 * 0.45;
                 smooth_scale = (smooth_scale * 0.7 + best_scale * 0.3).clamp(0.75, 1.35);
+                radius = (radius - 1).max(12);
+            } else {
+                radius = (radius + 6).min(48);
             }
         }
         if frame_index % 2 == 0 || frame_index + 1 == frame_count {
