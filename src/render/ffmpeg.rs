@@ -2204,6 +2204,26 @@ pub fn render_preview_ppm(
     Ok(output.stdout)
 }
 
+fn rotation_anchor_prefilter(clip: &Clip) -> Option<String> {
+    let rotation_animated = clip
+        .keyframes
+        .iter()
+        .any(|track| track.property == "transform.rotation_degrees" && !track.points.is_empty());
+    if !rotation_animated && clip.transform.rotation_degrees.abs() <= 0.000_001 {
+        return None;
+    }
+    let anchor_x = clip.transform.anchor_x;
+    let anchor_y = clip.transform.anchor_y;
+    if (anchor_x - 0.5).abs() <= 0.000_001 && (anchor_y - 0.5).abs() <= 0.000_001 {
+        return None;
+    }
+    Some(format!(
+        "pad=w='2*max(iw*{ax},iw*(1-{ax}))':h='2*max(ih*{ay},ih*(1-{ay}))':x='max(iw-2*iw*{ax},0)':y='max(ih-2*ih*{ay},0)':color=black@0:eval=frame",
+        ax = format_number(anchor_x),
+        ay = format_number(anchor_y),
+    ))
+}
+
 fn push_preview_media_layer(
     project: &Project,
     time: f64,
@@ -2239,13 +2259,28 @@ fn push_preview_media_layer(
         local_time,
         clip.transform.rotation_degrees,
     );
+    let rotation_anchor_pad = rotation_anchor_prefilter(clip);
     let rotation = if rotation_degrees.abs() > 0.000_001 {
         format!(
-            "rotate={}:c=none,",
+            "{}rotate={}:c=none,",
+            rotation_anchor_pad
+                .as_ref()
+                .map(|filter| format!("{filter},"))
+                .unwrap_or_default(),
             format_number(rotation_degrees.to_radians())
         )
     } else {
         String::new()
+    };
+    let position_anchor_x = if rotation_anchor_pad.is_some() {
+        0.5
+    } else {
+        clip.transform.anchor_x
+    };
+    let position_anchor_y = if rotation_anchor_pad.is_some() {
+        0.5
+    } else {
+        clip.transform.anchor_y
     };
     let mut overlay_prefilters = Vec::new();
     if let Some(crop) = crop_filter(clip) {
@@ -2285,9 +2320,9 @@ fn push_preview_media_layer(
             current,
             overlay_label,
             format_number(x),
-            format_number(clip.transform.anchor_x),
+            format_number(position_anchor_x),
             format_number(y),
-            format_number(clip.transform.anchor_y),
+            format_number(position_anchor_y),
             output_label
         ));
     } else {
@@ -2315,9 +2350,9 @@ fn push_preview_media_layer(
             canvas,
             overlay_label,
             format_number(x),
-            format_number(clip.transform.anchor_x),
+            format_number(position_anchor_x),
             format_number(y),
-            format_number(clip.transform.anchor_y),
+            format_number(position_anchor_y),
             positioned
         ));
         parts.push(format!(
@@ -2688,13 +2723,27 @@ fn append_visual_composite_filters(
             } else {
                 format!("{},", effect_prefix.join(","))
             };
+            let rotation_anchor_pad = rotation_anchor_prefilter(clip)
+                .map(|filter| format!("{filter},"))
+                .unwrap_or_default();
+            let position_anchor_x = if rotation_anchor_pad.is_empty() {
+                clip.transform.anchor_x
+            } else {
+                0.5
+            };
+            let position_anchor_y = if rotation_anchor_pad.is_empty() {
+                clip.transform.anchor_y
+            } else {
+                0.5
+            };
             parts.push(format!(
-            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'[{}]",
+            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,{}rotate='{}':c=none,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'[{}]",
             crop_prefix,
             format_number(project.frame_rate),
             format_number(start),
             scale_x_expression,
             scale_y_expression,
+            rotation_anchor_pad,
             rotation_expression,
             opacity_expression,
             overlay_label
@@ -2702,12 +2751,12 @@ fn append_visual_composite_filters(
             let x_expression = format!(
                 "{}+(0.5-{})*w",
                 keyframed_time_expression(clip, "transform.x", clip.transform.x, start),
-                format_number(clip.transform.anchor_x)
+                format_number(position_anchor_x)
             );
             let y_expression = format!(
                 "{}+(0.5-{})*h",
                 keyframed_time_expression(clip, "transform.y", clip.transform.y, start),
-                format_number(clip.transform.anchor_y)
+                format_number(position_anchor_y)
             );
             if clip.blend_mode == BlendMode::Normal {
                 parts.push(format!(
@@ -4771,11 +4820,24 @@ fn primary_transform_filters(project: &Project, clip: &Clip) -> Vec<String> {
         "min(max({},0),1)",
         keyframed_time_expression_with_var(clip, "opacity", clip.opacity, 0.0, "T")
     );
+    let rotation_anchor_pad = rotation_anchor_prefilter(clip)
+        .map(|filter| format!("{filter},"))
+        .unwrap_or_default();
+    let anchor_center_crop = if rotation_anchor_pad.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "crop=w='min(iw,{})':h='min(ih,{})':x='(iw-ow)/2':y='(ih-oh)/2',",
+            project.canvas.width, project.canvas.height
+        )
+    };
     vec![format!(
-        "format=rgba,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,pad=w={}:h={}:x='(ow-iw)/2+{}':y='(oh-ih)/2+{}':color=black@0:eval=frame,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'",
+        "format=rgba,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,{}rotate='{}':c=none,{}pad=w={}:h={}:x='(ow-iw)/2+{}':y='(oh-ih)/2+{}':color=black@0:eval=frame,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'",
         scale_x_expression,
         scale_y_expression,
+        rotation_anchor_pad,
         rotation_expression,
+        anchor_center_crop,
         project.canvas.width,
         project.canvas.height,
         x_expression,
