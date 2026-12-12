@@ -588,6 +588,18 @@ fn clip_segment_cache_path(
         config.audio_codec.clone(),
         config.audio_bitrate.clone(),
         config.pixel_format.clone(),
+        config.color_space.clone(),
+        config.preview_scale.to_string(),
+        config
+            .output_size
+            .map(|(width, height)| format!("{width}x{height}"))
+            .unwrap_or_else(|| "canvas".into()),
+        config
+            .output_aspect
+            .map(|(width, height)| format!("{width}:{height}"))
+            .unwrap_or_else(|| "source".into()),
+        config.normalize_audio.to_string(),
+        config.tone_map_hdr.to_string(),
         pre_extension.to_string(),
         post_extension.to_string(),
     ] {
