@@ -858,13 +858,13 @@ fn geometric_transition_mask(
         Kind::DiagTl | Kind::DiagBl => smooth_mask(progress * 2.0, x + y, feather),
         Kind::DiagTr | Kind::DiagBr => smooth_mask(progress * 2.0, (1.0 - x) + y, feather),
         Kind::CircleOpen | Kind::CircleCrop | Kind::Distance => {
-            let distance =
-                (center_x * center_x + center_y * center_y).sqrt() / 0.707_106_781_186_547_6;
+            let distance = (center_x * center_x + center_y * center_y).sqrt()
+                / std::f64::consts::FRAC_1_SQRT_2;
             smooth_mask(progress, 1.0 - distance, feather)
         }
         Kind::CircleClose => {
-            let distance =
-                (center_x * center_x + center_y * center_y).sqrt() / 0.707_106_781_186_547_6;
+            let distance = (center_x * center_x + center_y * center_y).sqrt()
+                / std::f64::consts::FRAC_1_SQRT_2;
             1.0 - smooth_mask(progress, distance, feather)
         }
         Kind::RectCrop => {
