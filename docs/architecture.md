@@ -108,7 +108,7 @@ rustcut-app (future)
 
 The FFmpeg backend is the production-capable reference backend: it composited-exports layered projects, handles transitions, speed ramps including reverse preprocessing, audio ducking/automation, overlays, text, masks, chroma key, color filters, HDR metadata, frame sequences, and ranged output. It is still CPU/filtergraph oriented rather than an incremental GPU compositor, so very long/multilayer projects have higher render cost than a commercial engine.
 
-Realtime preview uses the same composited filtergraph architecture as export through a persistent raw-video stream. This gives good semantic parity, but scrubbing and playback performance depend on host CPU, codec, resolution, filter complexity, and adaptive preview scale.
+Realtime preview uses the same composited filtergraph architecture as export through a persistent raw-video stream. This gives good semantic parity, but scrubbing and playback performance depend on host CPU, codec, resolution, filter complexity, and adaptive preview scale. The hybrid wgpu path composites decoded layers with anchor-aware transforms, input color normalization, geometric/fade transitions, text alignment, effects, adjustment layers, and recursive compounds; GPU export streams contiguous frame ranges through persistent decoders before frame composition.
 
 Known approximation areas:
 
