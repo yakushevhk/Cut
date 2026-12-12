@@ -87,6 +87,7 @@ struct RustcutApp {
     export_audio_bitrate: String,
     export_scale: f64,
     export_aspect: String,
+    export_workers: usize,
     export_range_enabled: bool,
     export_range_start: f64,
     export_range_end: f64,
@@ -172,6 +173,7 @@ impl Default for RustcutApp {
             export_audio_bitrate: "160k".into(),
             export_scale: 1.0,
             export_aspect: "original".into(),
+            export_workers: 2,
             export_range_enabled: false,
             export_range_start: 0.0,
             export_range_end: 5.0,
@@ -693,6 +695,7 @@ impl RustcutApp {
                     "portrait" => Some((4, 5)),
                     _ => None,
                 },
+                render_workers: self.export_workers,
                 normalize_audio: self.export_normalize_audio,
                 tone_map_hdr: self.export_tone_map_hdr,
             };
@@ -3891,6 +3894,12 @@ impl eframe::App for RustcutApp {
                     ui.label("aspect");
                     for aspect in ["original", "square", "vertical", "portrait"] {
                         ui.selectable_value(&mut self.export_aspect, aspect.into(), aspect);
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("render threads");
+                    for workers in [1usize, 2, 4] {
+                        ui.selectable_value(&mut self.export_workers, workers, workers.to_string());
                     }
                 });
                 ui.checkbox(&mut self.export_range_enabled, "range");

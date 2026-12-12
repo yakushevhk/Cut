@@ -108,6 +108,7 @@ pub struct ExportConfig {
     pub export_end: Option<f64>,
     pub preview_scale: f64,
     pub output_aspect: Option<(u32, u32)>,
+    pub render_workers: usize,
     pub normalize_audio: bool,
     pub tone_map_hdr: bool,
 }
@@ -126,6 +127,7 @@ impl Default for ExportConfig {
             export_end: None,
             preview_scale: 1.0,
             output_aspect: None,
+            render_workers: 2,
             normalize_audio: false,
             tone_map_hdr: false,
         }
@@ -487,7 +489,7 @@ fn export_inner(
     let rendered_clips = clips.len();
     let next_job = AtomicUsize::new(0);
     let failure = Mutex::new(None);
-    let worker_count = jobs.len().min(2);
+    let worker_count = jobs.len().min(config.render_workers.clamp(1, 4));
     std::thread::scope(|scope| {
         for _ in 0..worker_count {
             scope.spawn(|| {
@@ -589,6 +591,7 @@ fn export_inner(
             export_end: None,
             preview_scale: 1.0,
             output_aspect: None,
+            render_workers: 1,
             normalize_audio: false,
             tone_map_hdr: false,
         };
