@@ -714,7 +714,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 9;
+const CACHE_SCHEMA_VERSION: u32 = 10;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -1962,8 +1962,16 @@ fn temporal_video_prefix(
     } else {
         String::new()
     };
-    let pre_frames = (missing_pre_seconds * clip.speed * project.frame_rate).round() as u32;
-    let post_frames = (missing_post_seconds * clip.speed * project.frame_rate).round() as u32;
+    // Padding frames are inserted before the fps-conversion in the filter
+    // chain, so they are counted in source frames: a 10fps input padded with
+    // project-rate frame counts would freeze three times too long.
+    let source_fps = crate::media::probe_media(&clip.asset.path)
+        .ok()
+        .and_then(|info| info.frame_rate)
+        .filter(|fps| fps.is_finite() && *fps > 0.0)
+        .unwrap_or(project.frame_rate);
+    let pre_frames = (missing_pre_seconds * clip.speed * source_fps).round() as u32;
+    let post_frames = (missing_post_seconds * clip.speed * source_fps).round() as u32;
     if pre_frames > 0 || post_frames > 0 {
         prefix.push_str(&format!(
             "tpad=start={}:start_mode=clone:stop={}:stop_mode=clone,",

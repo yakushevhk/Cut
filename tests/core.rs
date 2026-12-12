@@ -144,6 +144,81 @@ fn export_animates_primary_clip_scale_keyframes() {
     let _ = std::fs::remove_file(output);
 }
 
+
+#[test]
+fn export_pads_transition_handles_in_source_frames() {
+    // A 10fps source in a 30fps project: missing pre-handle padding is
+    // inserted before fps conversion, so it must be counted in source
+    // frames — otherwise frozen padding lasts several times too long and
+    // the clip content appears stalled after the transition.
+    let unique = format!("rustcut-handlefps-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i",
+            "color=c=black:size=64x64:rate=10:duration=2,geq=lum='min(255,floor(N*12.75))':cb=128:cr=128",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+            "-pix_fmt", "yuv420p", "-shortest",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("handlefps", "handlefps", 64, 64, 30.0);
+    let mut first = clip("first", 0.0, 1.0);
+    first.asset.path = media.to_string_lossy().into_owned();
+    first.transition_out = Some(rustcut::model::Transition {
+        id: "tr".into(),
+        kind: rustcut::model::TransitionKind::Dissolve,
+        duration: 0.3,
+        alignment: rustcut::model::TransitionAlignment::Center,
+    });
+    let mut second = clip("second", 1.0, 1.0);
+    second.asset.path = media.to_string_lossy().into_owned();
+    // source_in near the bright end so frames differ clearly from black
+    second.source_in = 0.0;
+    project.tracks.push(Track {
+        id: "video-main".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![first, second],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project(&project, &output).unwrap();
+    let mean_luma = |time: &str| -> f64 {
+        let frame = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner", "-loglevel", "error",
+                "-ss", time, "-i", output.to_str().unwrap(),
+                "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(frame.status.success());
+        frame.stdout.iter().map(|v| *v as f64).sum::<f64>() / frame.stdout.len() as f64
+    };
+    // second clip local 0.45 (timeline 1.45): the gradient must be live by
+    // then — with the bug it was still frozen near black.
+    let lum = mean_luma("1.45");
+    assert!(
+        lum > 20.0,
+        "gradient content should be playing shortly after the transition: lum={lum}"
+    );
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}
+
 #[test]
 fn validates_ordered_non_overlapping_timeline() {
     let project = project();
