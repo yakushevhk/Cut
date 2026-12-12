@@ -54,6 +54,22 @@ type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>, bool, f6
 type BeatTrackReceiver = Receiver<Result<(String, Vec<f64>), String>>;
 type SilenceTrackReceiver = Receiver<Result<(String, Vec<(f64, f64)>), String>>;
 type SceneTrackReceiver = Receiver<Result<(String, Vec<f64>), String>>;
+
+#[derive(Clone)]
+struct AttributeClipboard {
+    transform: Transform,
+    opacity: f64,
+    volume: f64,
+    pan: f64,
+    fit_mode: FitMode,
+    crop: Crop,
+    mask: Option<Mask>,
+    blend_mode: BlendMode,
+    effects: Vec<Effect>,
+    keyframes: Vec<KeyframeTrack>,
+    text_style: Option<TextStyle>,
+}
+
 type AudioSyncReceiver = Receiver<Result<(String, f64), String>>;
 type MulticamSyncReceiver = Receiver<Result<Vec<(String, f64)>, String>>;
 
@@ -69,6 +85,7 @@ struct RustcutApp {
     selected_clip: Option<String>,
     selected_clips: Vec<String>,
     clipboard: Vec<(Clip, String)>,
+    attribute_clipboard: Option<AttributeClipboard>,
     effects_clipboard: Vec<Effect>,
     keyframes_clipboard: Vec<KeyframeTrack>,
     paste_insert_mode: bool,
@@ -172,6 +189,7 @@ impl Default for RustcutApp {
             selected_clip: None,
             selected_clips: Vec::new(),
             clipboard: Vec::new(),
+            attribute_clipboard: None,
             effects_clipboard: Vec::new(),
             keyframes_clipboard: Vec::new(),
             paste_insert_mode: false,
@@ -1119,6 +1137,100 @@ impl RustcutApp {
         }
         self.execute(Command::Batch { commands });
         self.status = format!("split at {} scene cuts", times.len());
+    }
+
+    fn copy_selected_attributes(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((_, clip)) = project.find_clip(&selected) else {
+            return;
+        };
+        self.attribute_clipboard = Some(AttributeClipboard {
+            transform: clip.transform.clone(),
+            opacity: clip.opacity,
+            volume: clip.volume,
+            pan: clip.pan,
+            fit_mode: clip.fit_mode,
+            crop: clip.crop.clone(),
+            mask: clip.mask.clone(),
+            blend_mode: clip.blend_mode,
+            effects: clip.effects.clone(),
+            keyframes: clip.keyframes.clone(),
+            text_style: clip.text_style.clone(),
+        });
+        self.status = "clip attributes copied".into();
+    }
+
+    fn paste_attributes_to_selection(&mut self) {
+        let Some(attributes) = self.attribute_clipboard.clone() else {
+            self.status = "copy clip attributes first".into();
+            return;
+        };
+        let targets = if self.selected_clips.is_empty() {
+            self.selected_clip.clone().into_iter().collect::<Vec<_>>()
+        } else {
+            self.selected_clips.clone()
+        };
+        if targets.is_empty() {
+            return;
+        }
+        let mut commands = Vec::new();
+        for clip_id in targets {
+            commands.extend([
+                Command::SetTransform {
+                    clip_id: clip_id.clone(),
+                    transform: attributes.transform.clone(),
+                },
+                Command::SetOpacity {
+                    clip_id: clip_id.clone(),
+                    opacity: attributes.opacity,
+                },
+                Command::SetVolume {
+                    clip_id: clip_id.clone(),
+                    volume: attributes.volume,
+                },
+                Command::SetPan {
+                    clip_id: clip_id.clone(),
+                    pan: attributes.pan,
+                },
+                Command::SetFitMode {
+                    clip_id: clip_id.clone(),
+                    fit_mode: attributes.fit_mode,
+                },
+                Command::SetCrop {
+                    clip_id: clip_id.clone(),
+                    crop: attributes.crop.clone(),
+                },
+                Command::SetMask {
+                    clip_id: clip_id.clone(),
+                    mask: attributes.mask.clone(),
+                },
+                Command::SetBlendMode {
+                    clip_id: clip_id.clone(),
+                    blend_mode: attributes.blend_mode,
+                },
+                Command::SetEffects {
+                    clip_id: clip_id.clone(),
+                    effects: attributes.effects.clone(),
+                },
+                Command::SetKeyframes {
+                    clip_id: clip_id.clone(),
+                    keyframes: attributes.keyframes.clone(),
+                },
+            ]);
+            if let Some(style) = &attributes.text_style {
+                commands.push(Command::SetTextStyle {
+                    clip_id,
+                    style: style.clone(),
+                });
+            }
+        }
+        self.execute(Command::Batch { commands });
+        self.status = "clip attributes pasted".into();
     }
 
     fn group_selected_clips(&mut self) {
@@ -4873,6 +4985,14 @@ impl eframe::App for RustcutApp {
                                 });
                             } else {
                                 ui.horizontal_wrapped(|ui| {
+                                    if ui.small_button("copy attrs").clicked() {
+                                        self.copy_selected_attributes();
+                                    }
+                                    if ui.small_button("paste attrs").clicked() {
+                                        self.paste_attributes_to_selection();
+                                    }
+                                });
+                                ui.horizontal_wrapped(|ui| {
                                     if ui.small_button("make compound").clicked() {
                                         self.compound_selected_clip();
                                     }
@@ -4920,9 +5040,6 @@ impl eframe::App for RustcutApp {
                                     }
                                     ui.checkbox(&mut self.motion_track_mask, "mask");
                                     ui.checkbox(&mut self.motion_position_only, "reframe x/y");
-                                    if ui.small_button("cut silence").clicked() {
-                                        self.cut_silence_selected();
-                                    }
                                     if ui.small_button("speech").clicked() {
                                         self.start_text_to_speech();
                                     }

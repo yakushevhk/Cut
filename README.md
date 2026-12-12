@@ -19,7 +19,7 @@ Implemented:
 
 - versioned JSON projects with canvas/fps validation, markers, chapters, autosave recovery, portable media bundles, project snapshots, and atomic saves
 - video/audio/text/sticker/shape/adjustment tracks with track volume automation, solo/mute/lock, adjustable heights, colors, cross-type z-order, and recursive nested compound clips
-- transactional undo/redo editing: move, trim, split, split-all, duplicate, copy/paste, ripple delete, ripple insert, overwrite, close gap, roll/slide/slip edits, multi-select/group drag, vertical track moves, freeze frames, adjustable non-blocking scene split, relink media, detach/normalize audio, and frame-accurate snapping/timecode, CMX-style EDL export, simplified FCPXML interchange import/export and simplified OpenTimelineIO import/export
+- transactional undo/redo editing: move, trim, split, split-all, duplicate, copy/paste, copy/paste full clip attributes, ripple delete, ripple insert, overwrite, close gap, roll/slide/slip edits, multi-select/group drag, vertical track moves, freeze frames, adjustable non-blocking scene split, relink media, detach/normalize audio, and frame-accurate snapping/timecode, CMX-style EDL export, simplified FCPXML interchange import/export and simplified OpenTimelineIO import/export
 - media bin with ffprobe metadata, thumbnails, waveform extraction/caching, filtering, drag-and-drop import, proxy generation, insert/ripple-insert/overwrite workflows, and loudness measurement
 - cubic Bezier/hold/eased scalar keyframes for transforms, opacity, volume, speed, masks, color and text properties
 - rectangle, ellipse, linear, mirror, rounded, star, and editable polygon masks with feather/invert/rotation and CPU-compositor reference semantics
