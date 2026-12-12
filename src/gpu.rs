@@ -993,6 +993,7 @@ fn composite_positional_gpu_transition(
             | Kind::VdSlice
             | Kind::SqueezeH
             | Kind::SqueezeV
+            | Kind::Pixelize
     ) {
         return Ok(None);
     }
@@ -1054,6 +1055,22 @@ fn composite_positional_gpu_transition(
                     } else {
                         sample_rgba(&outgoing_rgba, width, height, x, y)
                     }
+                }
+                Kind::Pixelize => {
+                    let block = (1.0 + (progress * std::f64::consts::PI).sin() * 23.0) as i64;
+                    let block_x = (x / block) * block + block / 2;
+                    let block_y = (y / block) * block + block / 2;
+                    let outgoing_pixel =
+                        sample_rgba(&outgoing_rgba, width, height, block_x, block_y);
+                    let incoming_pixel =
+                        sample_rgba(&incoming_rgba, width, height, block_x, block_y);
+                    let mut blended = [0_u8; 4];
+                    for channel in 0..4 {
+                        blended[channel] = (outgoing_pixel[channel] as f64 * (1.0 - progress)
+                            + incoming_pixel[channel] as f64 * progress)
+                            .round() as u8;
+                    }
+                    blended
                 }
                 _ => unreachable!(),
             };
