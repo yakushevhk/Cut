@@ -8,8 +8,10 @@ use crate::animation::{animated_property, sample_keyframes, speed_ramp_source_of
 use crate::media::probe_media;
 use crate::model::{AssetType, Clip, FitMode, Project};
 use crate::render::{adjustment_effect_filters, clip_visual_prefilters};
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::process::Command;
+use std::io::{BufReader, Read};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Mutex, OnceLock};
 use wgpu::util::DeviceExt;
@@ -1153,37 +1155,69 @@ fn decode_primary_layer(
     canvas_height: u32,
     scale_factor: f64,
 ) -> Result<GpuLayer, String> {
-    let fit_filter = match clip.fit_mode {
-        FitMode::Fit => format!(
-            "scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=decrease,pad={canvas_width}:{canvas_height}:(ow-iw)/2:(oh-ih)/2:color=black@0"
-        ),
-        FitMode::Fill => format!(
-            "scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=increase,crop={canvas_width}:{canvas_height}"
-        ),
-        FitMode::Stretch => format!("scale={canvas_width}x{canvas_height}"),
-        FitMode::BlurFill => format!(
-            "split[blurbg][blurfg];[blurbg]scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=increase,crop={canvas_width}:{canvas_height},gblur=sigma=28[blurbackground];[blurfg]scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=decrease[blurforeground];[blurbackground][blurforeground]overlay=(W-w)/2:(H-h)/2"
-        ),
-    };
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
     let (mut prefilters, temporal_opacity) =
         static_gpu_visual_filters(clip, -local_time, time, project.frame_rate);
-    prefilters.push(fit_filter);
+    let mut layer_width = canvas_width;
+    let mut layer_height = canvas_height;
+    let mut fit_x = 0.0;
+    let mut fit_y = 0.0;
+    if clip.fit_mode == FitMode::BlurFill {
+        prefilters.push(format!(
+            "split[blurbg][blurfg];[blurbg]scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=increase,crop={canvas_width}:{canvas_height},gblur=sigma=28[blurbackground];[blurfg]scale={canvas_width}x{canvas_height}:force_original_aspect_ratio=decrease[blurforeground];[blurbackground][blurforeground]overlay=(W-w)/2:(H-h)/2"
+        ));
+    } else {
+        let info = probe_media(gpu_input_path(clip)).map_err(|error| error.to_string())?;
+        let source_width = info.width.ok_or("primary width unavailable")? as f64
+            * (1.0 - clip.crop.left - clip.crop.right).clamp(0.01, 1.0);
+        let source_height = info.height.ok_or("primary height unavailable")? as f64
+            * (1.0 - clip.crop.top - clip.crop.bottom).clamp(0.01, 1.0);
+        let decode_scale = match clip.fit_mode {
+            FitMode::Fit => {
+                (canvas_width as f64 / source_width).min(canvas_height as f64 / source_height)
+            }
+            FitMode::Fill => {
+                (canvas_width as f64 / source_width).max(canvas_height as f64 / source_height)
+            }
+            FitMode::Stretch => 1.0,
+            FitMode::BlurFill => unreachable!(),
+        };
+        layer_width = if clip.fit_mode == FitMode::Stretch {
+            canvas_width
+        } else {
+            (source_width * decode_scale).round().max(2.0) as u32
+        };
+        layer_height = if clip.fit_mode == FitMode::Stretch {
+            canvas_height
+        } else {
+            (source_height * decode_scale).round().max(2.0) as u32
+        };
+        fit_x = (canvas_width as f64 - layer_width as f64) / 2.0;
+        fit_y = (canvas_height as f64 - layer_height as f64) / 2.0;
+        prefilters.push(format!("scale={layer_width}x{layer_height}"));
+    }
+    let has_speed_ramp = clip
+        .keyframes
+        .iter()
+        .any(|track| track.property == "speed" && track.points.len() > 1);
+    let stream_fps = ((clip.speed - 1.0).abs() <= 0.000_001 && !clip.reverse && !has_speed_ramp)
+        .then_some(project.frame_rate);
     let pixels = decode_rgba_frame(
         gpu_input_path(clip),
         (clip.asset.media_type == AssetType::Video).then(|| clip_source_time(clip, time)),
         &prefilters.join(","),
-        canvas_width,
-        canvas_height,
+        layer_width,
+        layer_height,
+        stream_fps,
     )?;
     let (x, y, scale_x, scale_y, rotation, opacity) = animated_transform(clip, time);
     let _project_canvas = project.canvas.width;
     Ok(GpuLayer {
-        width: canvas_width,
-        height: canvas_height,
+        width: layer_width,
+        height: layer_height,
         pixels,
-        x: (x * scale_factor) as f32,
-        y: (y * scale_factor) as f32,
+        x: (x * scale_factor + fit_x) as f32,
+        y: (y * scale_factor + fit_y) as f32,
         scale_x: scale_x as f32,
         scale_y: scale_y as f32,
         anchor_x: clip.transform.anchor_x as f32,
@@ -1369,12 +1403,19 @@ fn decode_overlay_layer(
     let (mut prefilters, temporal_opacity) =
         static_gpu_visual_filters(clip, -local_time, time, frame_rate);
     prefilters.push(format!("scale={decode_width}x{decode_height}"));
+    let has_speed_ramp = clip
+        .keyframes
+        .iter()
+        .any(|track| track.property == "speed" && track.points.len() > 1);
+    let stream_fps = ((clip.speed - 1.0).abs() <= 0.000_001 && !clip.reverse && !has_speed_ramp)
+        .then_some(frame_rate);
     let pixels = decode_rgba_frame(
         gpu_input_path(clip),
         (clip.asset.media_type == AssetType::Video).then(|| clip_source_time(clip, time)),
         &prefilters.join(","),
         decode_width,
         decode_height,
+        stream_fps,
     )?;
     let (x, y, scale_x, scale_y, rotation, opacity) = animated_transform(clip, time);
     let effective_scale_x = scale_x * preview_scale / decode_scale;
@@ -1424,18 +1465,155 @@ fn gpu_frame_cache_key(
     key
 }
 
+struct GpuStreamDecoder {
+    child: Child,
+    reader: BufReader<ChildStdout>,
+    next_source_time: f64,
+    frame_bytes: usize,
+    frame_step: f64,
+}
+
+impl GpuStreamDecoder {
+    fn spawn(
+        path: &str,
+        source_time: f64,
+        filter: &str,
+        width: u32,
+        height: u32,
+        frame_rate: f64,
+    ) -> Result<Self, String> {
+        let filter = if filter.trim().is_empty() {
+            format!("fps={frame_rate}")
+        } else {
+            format!("{filter},fps={frame_rate}")
+        };
+        let mut child = Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-ss",
+                &format!("{source_time:.6}"),
+                "-i",
+                path,
+                "-vf",
+                &filter,
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgba",
+                "pipe:1",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("ffmpeg stream decode failed: {error}"))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "ffmpeg stream stdout unavailable".to_string())?;
+        Ok(Self {
+            child,
+            reader: BufReader::with_capacity(width as usize * height as usize * 4, stdout),
+            next_source_time: source_time,
+            frame_bytes: width as usize * height as usize * 4,
+            frame_step: 1.0 / frame_rate.max(1.0),
+        })
+    }
+
+    fn read_frame(&mut self) -> Result<Vec<u8>, String> {
+        let mut pixels = vec![0; self.frame_bytes];
+        self.reader
+            .read_exact(&mut pixels)
+            .map_err(|error| format!("ffmpeg stream frame read failed: {error}"))?;
+        self.next_source_time += self.frame_step;
+        Ok(pixels)
+    }
+}
+
+impl Drop for GpuStreamDecoder {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn gpu_stream_key(path: &str, filter: &str, width: u32, height: u32) -> String {
+    gpu_frame_cache_key(path, None, filter, width, height)
+}
+
+fn decode_streamed_rgba_frame(
+    path: &str,
+    source_time: f64,
+    filter: &str,
+    width: u32,
+    height: u32,
+    frame_rate: f64,
+) -> Option<Result<Vec<u8>, String>> {
+    thread_local! {
+        static STREAM_DECODERS: RefCell<HashMap<String, GpuStreamDecoder>> =
+            RefCell::new(HashMap::new());
+    }
+    let key = gpu_stream_key(path, filter, width, height);
+    STREAM_DECODERS.with(|decoders| {
+        let mut decoders = decoders.borrow_mut();
+        let tolerance = 0.35 / frame_rate.max(1.0);
+        if let Some(decoder) = decoders.get(&key)
+            && (source_time - decoder.next_source_time).abs() <= tolerance
+        {
+            let decoder = decoders.get_mut(&key)?;
+            return Some(decoder.read_frame());
+        }
+        decoders.remove(&key);
+        match GpuStreamDecoder::spawn(path, source_time, filter, width, height, frame_rate) {
+            Ok(mut decoder) => {
+                let result = decoder.read_frame();
+                if result.is_ok() {
+                    decoders.insert(key, decoder);
+                }
+                Some(result)
+            }
+            Err(error) => Some(Err(error)),
+        }
+    })
+}
+
 fn decode_rgba_frame(
     path: &str,
     source_time: Option<f64>,
     filter: &str,
     width: u32,
     height: u32,
+    stream_fps: Option<f64>,
 ) -> Result<Vec<u8>, String> {
     let cache_key = gpu_frame_cache_key(path, source_time, filter, width, height);
     if let Ok(cache) = gpu_frame_cache().lock()
         && let Some(pixels) = cache.get(&cache_key)
     {
         return Ok(pixels.0.clone());
+    }
+    if let (Some(time), Some(frame_rate)) = (source_time, stream_fps)
+        && let Some(result) =
+            decode_streamed_rgba_frame(path, time, filter, width, height, frame_rate)
+    {
+        let pixels = result?;
+        if pixels.len() == width as usize * height as usize * 4
+            && let Ok(mut cache) = gpu_frame_cache().lock()
+        {
+            static CACHE_TICK: AtomicU64 = AtomicU64::new(0);
+            if cache.len() >= 12
+                && let Some(oldest) = cache
+                    .iter()
+                    .min_by_key(|(_, (_, tick))| *tick)
+                    .map(|(key, _)| key.clone())
+            {
+                cache.remove(&oldest);
+            }
+            let tick = CACHE_TICK.fetch_add(1, AtomicOrdering::Relaxed);
+            cache.insert(cache_key, (pixels.clone(), tick));
+        }
+        return Ok(pixels);
     }
     let run_decode = |source_time: Option<f64>| {
         let mut args = vec![

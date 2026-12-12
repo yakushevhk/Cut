@@ -331,8 +331,10 @@ pub fn export_project_gpu_with_config_cancelled(
             let cancelled = cancelled.clone();
             let stop_workers = &stop_workers;
             scope.spawn(move || {
-                let mut frame_index = worker as u64;
-                while frame_index < frames {
+                let chunk_size = frames.div_ceil(workers as u64);
+                let first_frame = worker as u64 * chunk_size;
+                let last_frame = (first_frame + chunk_size).min(frames);
+                for frame_index in first_frame..last_frame {
                     if stop_workers.load(Ordering::Relaxed) || export_cancelled(cancelled.as_ref())
                     {
                         break;
@@ -342,7 +344,6 @@ pub fn export_project_gpu_with_config_cancelled(
                     if sender.send((frame_index, result)).is_err() {
                         break;
                     }
-                    frame_index += workers as u64;
                 }
             });
         }
