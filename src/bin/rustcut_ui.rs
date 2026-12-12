@@ -50,7 +50,7 @@ fn main() -> eframe::Result {
     )
 }
 
-type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>, bool, f64), String>>;
+type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>, bool, bool, f64), String>>;
 type BeatTrackReceiver = Receiver<Result<(String, Vec<f64>), String>>;
 type SilenceTrackReceiver = Receiver<Result<(String, Vec<(f64, f64)>), String>>;
 type SceneTrackReceiver = Receiver<Result<(String, Vec<f64>), String>>;
@@ -1673,7 +1673,7 @@ impl RustcutApp {
                 base_rotation,
                 invert,
             )
-            .map(|(tracks, confidence)| (clip_id, tracks, track_mask, confidence));
+            .map(|(tracks, confidence)| (clip_id, tracks, track_mask, false, confidence));
             let _ = sender.send(result);
         });
         self.motion_track_tasks.insert(selected, receiver);
@@ -1682,6 +1682,40 @@ impl RustcutApp {
         } else {
             "tracking primary video motion for selected overlay...".into()
         };
+    }
+
+    fn start_planar_tracking(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((_, clip)) = project
+            .find_clip(&selected)
+            .map(|(track, clip)| (track, clip.clone()))
+        else {
+            return;
+        };
+        if clip.asset.media_type != AssetType::Video {
+            self.status = "planar tracking requires a video clip".into();
+            return;
+        }
+        if self.motion_track_tasks.contains_key(&selected) {
+            self.status = "motion tracking already running".into();
+            return;
+        }
+        let (sender, receiver) = mpsc::channel();
+        let clip_id = selected.clone();
+        let frame_rate = project.frame_rate;
+        let center = self.motion_center;
+        std::thread::spawn(move || {
+            let result = track_planar_motion(&clip, frame_rate, center)
+                .map(|(tracks, confidence)| (clip_id, tracks, false, true, confidence));
+            let _ = sender.send(result);
+        });
+        self.motion_track_tasks.insert(selected, receiver);
+        self.status = "planar tracking selected video...".into();
     }
 
     fn synchronize_audio_selected(&mut self) {
@@ -3448,8 +3482,8 @@ impl eframe::App for RustcutApp {
         for (clip_id, result) in motion_finished {
             self.motion_track_tasks.remove(&clip_id);
             match result {
-                Ok((tracked_clip, tracked_keyframes, track_mask, confidence)) => {
-                    let tracked_keyframes = if self.motion_position_only {
+                Ok((tracked_clip, tracked_keyframes, track_mask, planar_track, confidence)) => {
+                    let tracked_keyframes = if self.motion_position_only && !planar_track {
                         tracked_keyframes
                             .into_iter()
                             .filter(|track| {
@@ -3535,7 +3569,9 @@ impl eframe::App for RustcutApp {
                             );
                         } else {
                             keyframes.retain(|track_keyframes| {
-                                if self.motion_position_only {
+                                if planar_track {
+                                    !track_keyframes.property.starts_with("effect.corner_pin.")
+                                } else if self.motion_position_only {
                                     !matches!(
                                         track_keyframes.property.as_str(),
                                         "transform.x" | "transform.y"
@@ -3552,21 +3588,47 @@ impl eframe::App for RustcutApp {
                                 }
                             });
                             keyframes.extend(tracked_keyframes);
-                            self.execute(Command::SetKeyframes {
-                                clip_id: tracked_clip,
-                                keyframes,
-                            });
-                            self.status = if self.motion_position_only {
-                                format!(
-                                    "auto-reframe position keyframes applied (confidence {:.0}%)",
+                            if planar_track {
+                                let mut effects = clip.effects.clone();
+                                if !effects
+                                    .iter()
+                                    .any(|effect| effect.kind == EffectKind::CornerPin)
+                                {
+                                    effects.push(make_effect(EffectKind::CornerPin));
+                                }
+                                self.execute(Command::Batch {
+                                    commands: vec![
+                                        Command::SetEffects {
+                                            clip_id: tracked_clip.clone(),
+                                            effects,
+                                        },
+                                        Command::SetKeyframes {
+                                            clip_id: tracked_clip,
+                                            keyframes,
+                                        },
+                                    ],
+                                });
+                                self.status = format!(
+                                    "planar tracking applied to corner pin (confidence {:.0}%)",
                                     confidence * 100.0
-                                )
+                                );
                             } else {
-                                format!(
-                                    "motion tracking applied to transform keyframes (confidence {:.0}%)",
-                                    confidence * 100.0
-                                )
-                            };
+                                self.execute(Command::SetKeyframes {
+                                    clip_id: tracked_clip,
+                                    keyframes,
+                                });
+                                self.status = if self.motion_position_only {
+                                    format!(
+                                        "auto-reframe position keyframes applied (confidence {:.0}%)",
+                                        confidence * 100.0
+                                    )
+                                } else {
+                                    format!(
+                                        "motion tracking applied to transform keyframes (confidence {:.0}%)",
+                                        confidence * 100.0
+                                    )
+                                };
+                            }
                         }
                     }
                 }
@@ -5039,6 +5101,9 @@ impl eframe::App for RustcutApp {
                                     );
                                     if ui.small_button("motion track").clicked() {
                                         self.start_motion_tracking();
+                                    }
+                                    if ui.small_button("planar track").clicked() {
+                                        self.start_planar_tracking();
                                     }
                                     ui.checkbox(&mut self.motion_track_mask, "mask");
                                     ui.checkbox(&mut self.motion_position_only, "reframe x/y");
@@ -10105,6 +10170,252 @@ fn parse_ppm(bytes: &[u8]) -> Option<ColorImage> {
     ))
 }
 
+fn track_planar_motion(
+    clip: &Clip,
+    frame_rate: f64,
+    center: Option<(f64, f64)>,
+) -> Result<(Vec<KeyframeTrack>, f64), String> {
+    let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
+    let source_width = info.width.ok_or("video width unavailable")?;
+    let source_height = info.height.ok_or("video height unavailable")?;
+    let analysis_width = source_width.clamp(64, 320) & !1;
+    let analysis_height = ((source_height as f64 * analysis_width as f64
+        / source_width.max(1) as f64)
+        .round() as u32)
+        .max(64)
+        & !1;
+    let fps = frame_rate.clamp(4.0, 12.0);
+    let duration = clip.source_duration().clamp(0.2, 20.0);
+    let output = ProcessCommand::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{:.6}", clip.source_in),
+            "-t",
+            &format!("{duration:.6}"),
+            "-i",
+            &clip.asset.path,
+            "-vf",
+            &format!(
+                "{}scale={analysis_width}:-2,fps={fps:.3},format=gray",
+                if clip.reverse { "reverse," } else { "" }
+            ),
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ])
+        .stdout(Stdio::piped())
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    let width = analysis_width as usize;
+    let height = analysis_height as usize;
+    let frame_size = width * height;
+    let frame_count = output.stdout.len() / frame_size;
+    if frame_count < 2 {
+        return Err("not enough frames decoded for planar tracking".into());
+    }
+    let frames = &output.stdout[..frame_count * frame_size];
+    let center_x = center.map(|(x, _)| x).unwrap_or(0.5).clamp(0.2, 0.8);
+    let center_y = center.map(|(_, y)| y).unwrap_or(0.5).clamp(0.2, 0.8);
+    let quad_width = 0.36f64.min(center_x * 1.6).min((1.0 - center_x) * 1.6);
+    let quad_height = 0.36f64.min(center_y * 1.6).min((1.0 - center_y) * 1.6);
+    if quad_width < 0.08 || quad_height < 0.08 {
+        return Err("planar tracking reference is too close to the frame edge".into());
+    }
+    let initial = [
+        (
+            "x0",
+            "y0",
+            center_x - quad_width / 2.0,
+            center_y - quad_height / 2.0,
+        ),
+        (
+            "x1",
+            "y1",
+            center_x + quad_width / 2.0,
+            center_y - quad_height / 2.0,
+        ),
+        (
+            "x2",
+            "y2",
+            center_x - quad_width / 2.0,
+            center_y + quad_height / 2.0,
+        ),
+        (
+            "x3",
+            "y3",
+            center_x + quad_width / 2.0,
+            center_y + quad_height / 2.0,
+        ),
+    ];
+    let template_size = 16usize.min(width / 8).min(height / 8).max(8);
+    let step = 2usize;
+    let sample_count = (template_size / step).max(1);
+    let mut corner_tracks = Vec::new();
+    let mut confidence_total = 0.0;
+    let mut confidence_count = 0usize;
+
+    for &(x_key, y_key, normalized_x, normalized_y) in &initial {
+        let start_x = (normalized_x * width as f64).round() as isize;
+        let start_y = (normalized_y * height as f64).round() as isize;
+        let origin_x = (start_x - template_size as isize / 2)
+            .clamp(0, width as isize - template_size as isize) as usize;
+        let origin_y = (start_y - template_size as isize / 2)
+            .clamp(0, height as isize - template_size as isize) as usize;
+        let mut template = Vec::with_capacity(sample_count * sample_count);
+        for ty in (0..template_size).step_by(step) {
+            for tx in (0..template_size).step_by(step) {
+                template.push(frames[(origin_y + ty) * width + origin_x + tx] as f64);
+            }
+        }
+        let template_mean = template.iter().sum::<f64>() / template.len().max(1) as f64;
+        let template_energy = template
+            .iter()
+            .map(|value| {
+                let centered = value - template_mean;
+                centered * centered
+            })
+            .sum::<f64>()
+            .max(0.000_001);
+        if template_energy / (template.len().max(1) as f64) < 8.0 {
+            return Err("planar tracking corner has too little texture".into());
+        }
+        let mut current_x = start_x as f64;
+        let mut current_y = start_y as f64;
+        let mut velocity_x = 0.0;
+        let mut velocity_y = 0.0;
+        let mut x_points = vec![Keyframe {
+            time: 0.0,
+            value: normalized_x,
+            easing: Easing::Linear,
+            bezier: None,
+        }];
+        let mut y_points = vec![Keyframe {
+            time: 0.0,
+            value: normalized_y,
+            easing: Easing::Linear,
+            bezier: None,
+        }];
+        let mut live_template = template;
+        let mut live_mean = template_mean;
+        let mut live_energy = template_energy;
+        for frame_index in 1..frame_count {
+            let frame_offset = frame_index * frame_size;
+            let guess_x = (current_x + velocity_x).round() as isize;
+            let guess_y = (current_y + velocity_y).round() as isize;
+            let mut best_x = guess_x;
+            let mut best_y = guess_y;
+            let mut best_correlation = -1.0f64;
+            let radius = 10isize;
+            for candidate_y in (guess_y - radius)..=(guess_y + radius) {
+                for candidate_x in (guess_x - radius)..=(guess_x + radius) {
+                    let ox = candidate_x - template_size as isize / 2;
+                    let oy = candidate_y - template_size as isize / 2;
+                    if ox < 0
+                        || oy < 0
+                        || ox + template_size as isize > width as isize
+                        || oy + template_size as isize > height as isize
+                    {
+                        continue;
+                    }
+                    let mut samples = Vec::with_capacity(sample_count * sample_count);
+                    for ty in (0..template_size).step_by(step) {
+                        for tx in (0..template_size).step_by(step) {
+                            samples.push(
+                                frames[frame_offset + (oy as usize + ty) * width + ox as usize + tx]
+                                    as f64,
+                            );
+                        }
+                    }
+                    let sample_mean = samples.iter().sum::<f64>() / samples.len().max(1) as f64;
+                    let mut dot = 0.0;
+                    let mut sample_energy = 0.0;
+                    for (template_value, sample) in live_template.iter().zip(samples.iter()) {
+                        let template_centered = template_value - live_mean;
+                        let sample_centered = sample - sample_mean;
+                        dot += template_centered * sample_centered;
+                        sample_energy += sample_centered * sample_centered;
+                    }
+                    let correlation = dot / (live_energy * sample_energy.max(0.000_001)).sqrt();
+                    if correlation > best_correlation {
+                        best_correlation = correlation;
+                        best_x = candidate_x;
+                        best_y = candidate_y;
+                    }
+                }
+            }
+            confidence_total += best_correlation.max(0.0);
+            confidence_count += 1;
+            let previous_x = current_x;
+            let previous_y = current_y;
+            current_x = current_x * 0.35 + best_x as f64 * 0.65;
+            current_y = current_y * 0.35 + best_y as f64 * 0.65;
+            velocity_x = velocity_x * 0.55 + (current_x - previous_x) * 0.45;
+            velocity_y = velocity_y * 0.55 + (current_y - previous_y) * 0.45;
+            if best_correlation >= 0.65 {
+                let ox = (best_x - template_size as isize / 2).max(0) as usize;
+                let oy = (best_y - template_size as isize / 2).max(0) as usize;
+                let mut index = 0usize;
+                for ty in (0..template_size).step_by(step) {
+                    for tx in (0..template_size).step_by(step) {
+                        let observed = frames[frame_offset
+                            + (oy + ty).min(height - 1) * width
+                            + (ox + tx).min(width - 1)]
+                            as f64;
+                        live_template[index] = live_template[index] * 0.9 + observed * 0.1;
+                        index += 1;
+                    }
+                }
+                live_mean = live_template.iter().sum::<f64>() / live_template.len().max(1) as f64;
+                live_energy = live_template
+                    .iter()
+                    .map(|value| {
+                        let centered = value - live_mean;
+                        centered * centered
+                    })
+                    .sum::<f64>()
+                    .max(0.000_001);
+            }
+            if best_correlation >= 0.18 {
+                let time =
+                    (frame_index as f64 / fps / clip.speed.max(0.000_001)).min(clip.duration);
+                x_points.push(Keyframe {
+                    time,
+                    value: (current_x / width as f64).clamp(0.0, 1.0),
+                    easing: Easing::Linear,
+                    bezier: None,
+                });
+                y_points.push(Keyframe {
+                    time,
+                    value: (current_y / height as f64).clamp(0.0, 1.0),
+                    easing: Easing::Linear,
+                    bezier: None,
+                });
+            }
+        }
+        corner_tracks.push(KeyframeTrack {
+            property: format!("effect.corner_pin.{x_key}"),
+            points: x_points,
+        });
+        corner_tracks.push(KeyframeTrack {
+            property: format!("effect.corner_pin.{y_key}"),
+            points: y_points,
+        });
+    }
+    let confidence = confidence_total / confidence_count.max(1) as f64;
+    if confidence < 0.12 {
+        return Err(format!(
+            "planar tracking confidence is too low ({confidence:.2})"
+        ));
+    }
+    Ok((corner_tracks, confidence))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -10168,6 +10479,10 @@ mod tests {
         assert!(tracks[0].points.len() >= 8);
         assert!(tracks[1].points.len() >= 8);
         assert!((0.0..=1.0).contains(&confidence));
+        let (planar_tracks, planar_confidence) = track_planar_motion(&clip, 12.0, None).unwrap();
+        assert_eq!(planar_tracks.len(), 8);
+        assert!(planar_tracks.iter().all(|track| track.points.len() >= 8));
+        assert!(planar_confidence > 0.12);
     }
 
     #[test]

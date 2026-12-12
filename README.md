@@ -25,7 +25,7 @@ Implemented:
 - rectangle, ellipse, linear, mirror, rounded, star, and editable polygon masks with feather/invert/rotation and CPU-compositor reference semantics
 - 42 FFmpeg xfade transition types using center/start/end-aligned handle-aware timing that preserves timeline cuts, including chained transitions and transition handles for speed-ramped clips
 - transforms with anchors, rotation, flips, crop, fit/fill/stretch/blurred-background fill, blend modes, opacity, keyframable perspective corner-pin warping, adjustment layers, chroma key with spill suppression, auto white balance, LUTs, curves, color balance, selective color CMYK correction, temperature/tint, blur/sharpen/noise/pixelate/vignette/denoise, chromatic aberration, edge detect, posterize, motion blur/interpolation, echo, and custom FFmpeg filter chains
-- two-pass vidstab stabilization and center/template motion tracking; adaptive-template rotation-aware tracking can stabilize/auto-reframe the primary clip or attach overlay/text/mask motion to primary-video movement, with a clickable tracking reference point
+- two-pass vidstab stabilization plus center/template and adaptive multi-point planar tracking; rotation-aware tracking can stabilize/auto-reframe the primary clip or attach overlay/text/mask motion to primary-video movement, with a clickable tracking reference point
 - multicam angle grouping, automatic audio synchronization, and live angle cutting with keyboard number keys
 - constant-speed rate stretching plus speed ramps with piecewise source-time integration, transition-handle support, and reverse speed-ramp preprocessing/export
 - composited realtime preview using persistent FFmpeg raw-video streaming, adaptive preview scale, safe guides, RGB histogram scopes, filmstrip thumbnails, waveform lanes, in/out range loop playback, JKL shuttle, reverse playback, scrubbing audio snippets, and cached rodio audio synchronized to transport direction/speed
@@ -39,7 +39,7 @@ Remaining gaps versus a finished commercial editor:
 
 - no GPU-accelerated incremental compositor or hardware encoding abstraction yet, though NVENC exports are preflighted for device availability; realtime playback and export are FFmpeg/CPU oriented
 - polygon mask point insertion/removal remaps indexed deformation tracks, though some pivot semantics are approximations
-- motion tracking is a local template tracker rather than a production point/planar/face/object tracker
+- motion tracking includes local template and multi-point planar tracking, but not production face/object tracking or occlusion-proof planar solving
 - audio is filtergraph/cached-mix based rather than a fully sample-accurate incremental audio engine
 - HDR support is metadata/preset oriented, not complete scene-referred color management or tone mapping
 - no cloud collaboration, template marketplace, generative AI, or account/entitlement system; these are deliberate clean-room non-goals unless implemented as open/user-configured services
