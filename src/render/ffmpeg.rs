@@ -436,6 +436,44 @@ fn export_cancelled(cancelled: Option<&Arc<AtomicBool>>) -> bool {
     cancelled.is_some_and(|flag| flag.load(Ordering::Relaxed))
 }
 
+fn preflight_media_bounds(project: &Project) -> Result<(), ExportError> {
+    let mut probed = std::collections::HashMap::new();
+    for track in &project.tracks {
+        for clip in &track.clips {
+            if !clip.enabled
+                || !matches!(
+                    clip.asset.media_type,
+                    crate::model::AssetType::Video | crate::model::AssetType::Audio
+                )
+            {
+                continue;
+            }
+            let path = clip.asset.path.clone();
+            if path.is_empty() || !std::path::Path::new(&path).exists() {
+                return Err(ExportError::InvalidInput(format!(
+                    "clip {} references missing media: {path}",
+                    clip.id
+                )));
+            }
+            let duration = probed.entry(path.clone()).or_insert_with(|| {
+                crate::media::probe_media(&path)
+                    .ok()
+                    .map(|info| info.duration)
+            });
+            if let Some(media_duration) = duration {
+                let epsilon = 0.05;
+                if clip.source_in >= *media_duration + epsilon {
+                    return Err(ExportError::InvalidInput(format!(
+                        "clip {} starts at {:.2}s but media is only {:.2}s long",
+                        clip.id, clip.source_in, media_duration
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn export_project_with_depth(
     project: &Project,
     output: impl AsRef<Path>,
@@ -449,6 +487,7 @@ fn export_project_with_depth(
     }
     project.validate()?;
     preflight_hardware_encoder(config)?;
+    preflight_media_bounds(project)?;
     let output = output.as_ref().to_path_buf();
     let track = project
         .primary_video_track()
