@@ -429,7 +429,11 @@ fn render_project_gpu_preview_depth(
     let canvas_height = ((project.canvas.height as f64) * scale_factor)
         .round()
         .max(2.0) as u32;
-    let mut items = Vec::new();
+    let mut items = vec![GpuPreviewItem::Layer(background_layer(
+        canvas_width,
+        canvas_height,
+        &project.canvas.background,
+    ))];
     let Some(primary_track) = project.primary_video_track() else {
         return Err("GPU preview requires a primary video track".into());
     };
@@ -554,6 +558,48 @@ fn render_project_gpu_preview_depth(
         height: canvas_height,
         rgba,
     })
+}
+
+fn gpu_color(value: &str) -> [u8; 4] {
+    let value = value.trim();
+    if let Some(hex) = value.strip_prefix('#')
+        && hex.len() == 6
+        && let Ok(red) = u8::from_str_radix(&hex[0..2], 16)
+        && let Ok(green) = u8::from_str_radix(&hex[2..4], 16)
+        && let Ok(blue) = u8::from_str_radix(&hex[4..6], 16)
+    {
+        return [red, green, blue, 255];
+    }
+    match value.to_ascii_lowercase().as_str() {
+        "white" => [255, 255, 255, 255],
+        "red" => [255, 0, 0, 255],
+        "green" => [0, 128, 0, 255],
+        "blue" => [0, 0, 255, 255],
+        "transparent" => [0, 0, 0, 0],
+        _ => [0, 0, 0, 255],
+    }
+}
+
+fn background_layer(width: u32, height: u32, color: &str) -> GpuLayer {
+    let color = gpu_color(color);
+    let mut pixels = vec![0; width as usize * height as usize * 4];
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.copy_from_slice(&color);
+    }
+    GpuLayer {
+        width,
+        height,
+        pixels,
+        x: 0.0,
+        y: 0.0,
+        scale_x: 1.0,
+        scale_y: 1.0,
+        anchor_x: 0.5,
+        anchor_y: 0.5,
+        rotation_degrees: 0.0,
+        opacity: 1.0,
+        blend_mode: crate::model::BlendMode::Normal,
+    }
 }
 
 fn apply_gpu_transition(
