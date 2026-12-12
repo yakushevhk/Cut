@@ -36,6 +36,7 @@ pub struct GpuCompositor {
     pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    layer_texture_pool: Mutex<Vec<(u32, u32, wgpu::Texture)>>,
 }
 
 impl GpuCompositor {
@@ -135,6 +136,7 @@ impl GpuCompositor {
             pipeline,
             bind_group_layout,
             sampler,
+            layer_texture_pool: Mutex::new(Vec::new()),
         })
     }
 
@@ -180,12 +182,12 @@ impl GpuCompositor {
             }),
         ];
         self.clear_texture(&textures[0], width, height);
-        self.clear_texture(&textures[1], width, height);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("rustcut-compositor-encoder"),
             });
+        let mut borrowed_textures = Vec::new();
         let mut source_index = 0usize;
         for (layer_index, layer) in layers.iter().enumerate() {
             if layer.width == 0
@@ -195,20 +197,27 @@ impl GpuCompositor {
                 return Err(format!("layer {layer_index} has invalid RGBA dimensions"));
             }
             let target_index = 1 - source_index;
-            self.encode_composite_layer(
+            borrowed_textures.push(self.encode_composite_layer(
                 &mut encoder,
                 &textures[source_index],
                 &textures[target_index],
                 layer,
                 width,
                 height,
-            );
+            ));
             source_index = target_index;
         }
         self.queue.submit([encoder.finish()]);
         self.device
             .poll(wgpu::PollType::Wait)
             .map_err(|error| format!("GPU compositing failed: {error}"))?;
+        if let Ok(mut pool) = self.layer_texture_pool.lock() {
+            for texture in borrowed_textures {
+                if pool.len() < 32 {
+                    pool.push((texture.width(), texture.height(), texture));
+                }
+            }
+        }
         self.read_texture(&textures[source_index], width, height)
     }
 
@@ -243,27 +252,51 @@ impl GpuCompositor {
         layer: &GpuLayer,
         canvas_width: u32,
         canvas_height: u32,
-    ) {
+    ) -> wgpu::Texture {
         let layer_size = wgpu::Extent3d {
             width: layer.width,
             height: layer.height,
             depth_or_array_layers: 1,
         };
-        let layer_texture = self.device.create_texture_with_data(
-            &self.queue,
-            &wgpu::TextureDescriptor {
-                label: Some("rustcut-layer-texture"),
-                size: layer_size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            },
-            wgpu::util::TextureDataOrder::LayerMajor,
-            &layer.pixels,
-        );
+        let reused = self.layer_texture_pool.lock().ok().and_then(|mut pool| {
+            pool.iter()
+                .position(|(width, height, _)| *width == layer.width && *height == layer.height)
+                .map(|index| pool.remove(index).2)
+        });
+        let layer_texture = if let Some(texture) = reused {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &layer.pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(layer.width * 4),
+                    rows_per_image: Some(layer.height),
+                },
+                layer_size,
+            );
+            texture
+        } else {
+            self.device.create_texture_with_data(
+                &self.queue,
+                &wgpu::TextureDescriptor {
+                    label: Some("rustcut-layer-texture"),
+                    size: layer_size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &layer.pixels,
+            )
+        };
         let params = compositor_params(layer, canvas_width, canvas_height);
         let uniform = self
             .device
@@ -316,6 +349,7 @@ impl GpuCompositor {
             pass.set_bind_group(0, &bind_group, &[]);
             pass.draw(0..3, 0..1);
         }
+        layer_texture
     }
 
     fn read_texture(
@@ -1151,7 +1185,11 @@ fn decode_text_layer(
         style.shadow_y * scale_factor,
         style.shadow_color,
         if style.box_padding > 0.0 { 1 } else { 0 },
-        style.background_color,
+        if style.background_color.is_empty() {
+            "black@0".to_string()
+        } else {
+            style.background_color.clone()
+        },
         style.box_padding * scale_factor,
         style.line_spacing
     );
