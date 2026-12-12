@@ -116,6 +116,9 @@ struct RustcutApp {
     reverse_audio_revision: Option<u64>,
     pending_play: bool,
     audio_playback: Option<AudioPlayback>,
+    scrub_audio: Option<AudioPlayback>,
+    scrub_audio_until: Option<std::time::Instant>,
+    last_scrub_audio: Option<std::time::Instant>,
     waveforms: HashMap<String, Vec<f64>>,
     waveform_tasks: HashMap<String, Receiver<Result<Vec<f64>, String>>>,
     loudness: HashMap<String, f64>,
@@ -209,6 +212,9 @@ impl Default for RustcutApp {
             reverse_audio_revision: None,
             pending_play: false,
             audio_playback: None,
+            scrub_audio: None,
+            scrub_audio_until: None,
+            last_scrub_audio: None,
             waveforms: HashMap::new(),
             waveform_tasks: HashMap::new(),
             loudness: HashMap::new(),
@@ -3113,6 +3119,20 @@ impl eframe::App for RustcutApp {
         let playhead_jump = (self.playhead - self.last_playhead).abs() > 0.5
             || self.playhead < self.last_playhead - 0.05;
         if playhead_jump {
+            if !self.playing
+                && let Some(project) = self.project()
+            {
+                let cache_path = audio_cache_path(project, "out/.cache");
+                let now = std::time::Instant::now();
+                let throttled = self
+                    .last_scrub_audio
+                    .is_some_and(|last| now.duration_since(last).as_millis() < 120);
+                if cache_path.exists() && !throttled {
+                    self.scrub_audio = AudioPlayback::start(cache_path, self.playhead).ok();
+                    self.scrub_audio_until = Some(now + std::time::Duration::from_millis(180));
+                    self.last_scrub_audio = Some(now);
+                }
+            }
             self.preview_stream = None;
             self.preview_stream_revision = None;
             self.preview_stream_buffer.clear();
@@ -3121,6 +3141,15 @@ impl eframe::App for RustcutApp {
             self.preview_stream = None;
             self.preview_stream_revision = None;
             self.preview_stream_buffer.clear();
+        }
+        if self
+            .scrub_audio_until
+            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        {
+            self.scrub_audio = None;
+            self.scrub_audio_until = None;
+        } else if self.scrub_audio_until.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(60));
         }
         if self.preview_stream.is_some()
             && self.project().is_some_and(|project| {

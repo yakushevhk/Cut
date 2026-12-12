@@ -28,7 +28,7 @@ Implemented:
 - two-pass vidstab stabilization and center/template motion tracking; adaptive-template rotation-aware tracking can stabilize/auto-reframe the primary clip or attach overlay/text/mask motion to primary-video movement, with a clickable tracking reference point
 - multicam angle grouping and live angle cutting with keyboard number keys
 - speed ramps with piecewise source-time integration, transition-handle support, and reverse speed-ramp preprocessing/export
-- composited realtime preview using persistent FFmpeg raw-video streaming, adaptive preview scale, safe guides, RGB histogram scopes, filmstrip thumbnails, waveform lanes, loop playback, JKL shuttle, reverse playback, and cached rodio audio synchronized to transport direction/speed
+- composited realtime preview using persistent FFmpeg raw-video streaming, adaptive preview scale, safe guides, RGB histogram scopes, filmstrip thumbnails, waveform lanes, loop playback, JKL shuttle, reverse playback, scrubbing audio snippets, and cached rodio audio synchronized to transport direction/speed
 - multitrack audio mixing with pan, fades, clip/track/master automation, waveform synchronization, sidechain ducking, noise gate, deesser, voice enhancement, noise reduction, pitch shift, reverb, bass/treble/compressor/loudness effects, overlay-video audio, reverse playback audio, and audio-only export
 - text titles, captions/SRT import/export plus optional local whisper.cpp auto-caption transcription and optional Piper/espeak text-to-speech, lower thirds, alignment, font selection, border/shadow/background/line spacing, and animated fade/slide/pop presets
 - social canvas presets, project settings, generated stickers/shapes, freeze-frame image assets, and marker export
