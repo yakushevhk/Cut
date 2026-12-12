@@ -1,5 +1,5 @@
 use crate::animation::{
-    animated_property, clip_volume_expression, ffmpeg_keyframed_expression, master_volume_filter,
+    animated_property, ffmpeg_keyframed_expression, master_volume_filter,
     sample_keyframes,
 };
 use crate::model::{
@@ -5119,57 +5119,7 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
 }
 
 fn audio_filter_chain(clip: &Clip) -> String {
-    let mut filters = Vec::new();
-    filters.push("aresample=48000".into());
-    if clip.reverse {
-        filters.push("areverse".into());
-    }
-    if (clip.speed - 1.0).abs() > 0.000_001 {
-        let mut remaining = clip.speed;
-        while remaining > 2.0 {
-            filters.push("atempo=2.0".into());
-            remaining /= 2.0;
-        }
-        while remaining < 0.5 {
-            filters.push("atempo=0.5".into());
-            remaining /= 0.5;
-        }
-        filters.push(format!("atempo={}", format_number(remaining)));
-    }
-    if let Some(expression) = clip_volume_expression(clip) {
-        filters.push(format!("volume='{}':eval=frame", expression));
-    }
-    if clip.pan.abs() > 0.000_001 {
-        let left = 1.0 - clip.pan.max(0.0);
-        let right = 1.0 + clip.pan.min(0.0);
-        filters.push(format!(
-            "aformat=channel_layouts=stereo,pan=stereo|c0={}*c0|c1={}*c1",
-            format_number(left),
-            format_number(right)
-        ));
-    }
-    filters.extend(crate::audio::audio_effect_filter_chain(clip));
-    for effect in clip.effects.iter().filter(|effect| effect.enabled) {
-        match effect.kind {
-            EffectKind::FadeIn => {
-                let duration =
-                    number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
-                filters.push(format!("afade=t=in:st=0:d={}", format_number(duration)));
-            }
-            EffectKind::FadeOut => {
-                let duration =
-                    number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
-                let start = (clip.duration - duration).max(0.0);
-                filters.push(format!(
-                    "afade=t=out:st={}:d={}",
-                    format_number(start),
-                    format_number(duration)
-                ));
-            }
-            _ => {}
-        }
-    }
-    filters.join(",")
+    crate::audio::clip_audio_filter_chain(clip)
 }
 
 fn parse_hex_rgb(value: &str) -> Option<(f64, f64, f64)> {

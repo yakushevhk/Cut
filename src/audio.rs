@@ -1,4 +1,6 @@
-use crate::animation::{clip_volume_expression, master_volume_filter, sample_keyframes};
+use crate::animation::{
+    clip_pan_volume_expressions, clip_volume_expression, master_volume_filter, sample_keyframes,
+};
 use crate::media::probe_media;
 use crate::model::{AssetType, Clip, EffectKind, Project, TrackKind};
 use std::collections::hash_map::DefaultHasher;
@@ -346,6 +348,78 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
     filters
 }
 
+pub(crate) fn clip_audio_filter_chain(clip: &Clip) -> String {
+    let mut filters = vec!["aresample=48000,aformat=channel_layouts=stereo".to_string()];
+    if clip.reverse {
+        filters.push("areverse".into());
+    }
+    if (clip.speed - 1.0).abs() > 0.000_001 {
+        let mut remaining = clip.speed;
+        while remaining > 2.0 {
+            filters.push("atempo=2.0".into());
+            remaining /= 2.0;
+        }
+        while remaining < 0.5 {
+            filters.push("atempo=0.5".into());
+            remaining /= 0.5;
+        }
+        filters.push(format!("atempo={}", format_number(remaining)));
+    }
+    if let Some(expression) = clip_volume_expression(clip) {
+        filters.push(format!("volume='{}':eval=frame", expression));
+    }
+    let animated_pan = clip_pan_volume_expressions(clip);
+    if animated_pan.is_none() && clip.pan.abs() > 0.000_001 {
+        let left = 1.0 - clip.pan.max(0.0);
+        let right = 1.0 + clip.pan.min(0.0);
+        filters.push(format!(
+            "pan=stereo|c0={}*c0|c1={}*c1",
+            format_number(left),
+            format_number(right)
+        ));
+    }
+    filters.extend(audio_effect_filter_chain(clip));
+    for effect in clip.effects.iter().filter(|effect| effect.enabled) {
+        match effect.kind {
+            EffectKind::FadeIn => {
+                let duration =
+                    number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
+                filters.push(format!("afade=t=in:st=0:d={}", format_number(duration)));
+            }
+            EffectKind::FadeOut => {
+                let duration =
+                    number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
+                let start = (clip.duration - duration).max(0.0);
+                filters.push(format!(
+                    "afade=t=out:st={}:d={}",
+                    format_number(start),
+                    format_number(duration)
+                ));
+            }
+            _ => {}
+        }
+    }
+    let Some((left, right)) = animated_pan else {
+        return filters.join(",");
+    };
+    let head = filters[0].clone();
+    let rest = filters[1..].join(",");
+    let rest = if rest.is_empty() {
+        String::new()
+    } else {
+        format!(",{rest}")
+    };
+    let mut tag = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in clip.id.as_bytes() {
+        tag ^= u64::from(*byte);
+        tag = tag.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let tag = format!("{tag:x}");
+    format!(
+        "{head},channelsplit=channel_layout=stereo[panl{tag}][panr{tag}];[panl{tag}]volume='{left}':eval=frame[panlv{tag}];[panr{tag}]volume='{right}':eval=frame[panrv{tag}];[panlv{tag}][panrv{tag}]amerge=inputs=2,aformat=channel_layouts=stereo{rest}"
+    )
+}
+
 pub fn render_audio_mix(
     project: &Project,
     cache_dir: impl AsRef<Path>,
@@ -411,58 +485,11 @@ pub fn render_audio_mix(
         for (index, (clip, ducking)) in audible_inputs.iter().enumerate() {
             let input_index = index + 1;
             let label = format!("a{index}");
-            let mut filters = vec!["aresample=48000,aformat=channel_layouts=stereo".to_string()];
-            if clip.reverse {
-                filters.push("areverse".into());
-            }
-            if (clip.speed - 1.0).abs() > 0.000_001 {
-                let mut remaining = clip.speed;
-                while remaining > 2.0 {
-                    filters.push("atempo=2.0".into());
-                    remaining /= 2.0;
-                }
-                while remaining < 0.5 {
-                    filters.push("atempo=0.5".into());
-                    remaining /= 0.5;
-                }
-                filters.push(format!("atempo={}", format_number(remaining)));
-            }
-            if let Some(expression) = clip_volume_expression(clip) {
-                filters.push(format!("volume='{}':eval=frame", expression));
-            }
-            if clip.pan.abs() > 0.000_001 {
-                let left = 1.0 - clip.pan.max(0.0);
-                let right = 1.0 + clip.pan.min(0.0);
-                filters.push(format!(
-                    "aformat=channel_layouts=stereo,pan=stereo|c0={}*c0|c1={}*c1",
-                    format_number(left),
-                    format_number(right)
-                ));
-            }
-            filters.extend(audio_effect_filter_chain(clip));
-            for effect in clip.effects.iter().filter(|effect| effect.enabled) {
-                match effect.kind {
-                    EffectKind::FadeIn => {
-                        let duration = number_param(&effect.params, "duration", 0.5)
-                            .clamp(0.01, clip.duration);
-                        filters.push(format!("afade=t=in:st=0:d={}", format_number(duration)));
-                    }
-                    EffectKind::FadeOut => {
-                        let duration = number_param(&effect.params, "duration", 0.5)
-                            .clamp(0.01, clip.duration);
-                        let start = (clip.duration - duration).max(0.0);
-                        filters.push(format!(
-                            "afade=t=out:st={}:d={}",
-                            format_number(start),
-                            format_number(duration)
-                        ));
-                    }
-                    _ => {}
-                }
-            }
             let delay_ms = (clip.timeline_start * 1000.0).round().max(0.0) as u64;
-            filters.push(format!("adelay={delay_ms}|{delay_ms}"));
-            parts.push(format!("[{input_index}:a]{}[{label}]", filters.join(",")));
+            let chain = clip_audio_filter_chain(clip);
+            parts.push(format!(
+                "[{input_index}:a]{chain},adelay={delay_ms}|{delay_ms}[{label}]"
+            ));
             input_labels.push(format!("{label}|{}", format_number(*ducking)));
         }
         let master = master_volume_filter(project)

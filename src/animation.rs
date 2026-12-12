@@ -218,6 +218,18 @@ pub fn clip_volume_expression(clip: &crate::model::Clip) -> Option<String> {
     Some(expression)
 }
 
+pub fn clip_pan_volume_expressions(clip: &crate::model::Clip) -> Option<(String, String)> {
+    let track = clip
+        .keyframes
+        .iter()
+        .find(|track| track.property == "pan" && track.points.len() > 1)?;
+    let pan = ffmpeg_keyframe_track_expression(track, clip.pan, 0.0, "t");
+    Some((
+        format!("min(max(1-max(({pan}),0),0),1)"),
+        format!("min(max(1+min(({pan}),0),0),1)"),
+    ))
+}
+
 pub fn master_volume_filter(project: &crate::model::Project) -> Option<String> {
     let Some(track) = project
         .master_keyframes
