@@ -20,6 +20,8 @@ pub struct GpuLayer {
     pub y: f32,
     pub scale_x: f32,
     pub scale_y: f32,
+    pub anchor_x: f32,
+    pub anchor_y: f32,
     pub rotation_degrees: f32,
     pub opacity: f32,
     pub blend_mode: crate::model::BlendMode,
@@ -82,7 +84,7 @@ impl GpuCompositor {
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(48),
+                        min_binding_size: wgpu::BufferSize::new(64),
                     },
                     count: None,
                 },
@@ -514,6 +516,8 @@ fn composite_gpu_items(
                     y: 0.0,
                     scale_x: 1.0,
                     scale_y: 1.0,
+                    anchor_x: 0.5,
+                    anchor_y: 0.5,
                     rotation_degrees: 0.0,
                     opacity: 1.0,
                     blend_mode: crate::model::BlendMode::Normal,
@@ -668,6 +672,8 @@ fn decode_primary_layer(
         y: (y * scale_factor) as f32,
         scale_x: scale_x as f32,
         scale_y: scale_y as f32,
+        anchor_x: clip.transform.anchor_x as f32,
+        anchor_y: clip.transform.anchor_y as f32,
         rotation_degrees: rotation as f32,
         opacity: opacity as f32,
         blend_mode: clip.blend_mode,
@@ -700,6 +706,8 @@ fn decode_compound_layer(
         y: (y * preview_scale) as f32,
         scale_x: scale_x as f32,
         scale_y: scale_y as f32,
+        anchor_x: clip.transform.anchor_x as f32,
+        anchor_y: clip.transform.anchor_y as f32,
         rotation_degrees: rotation as f32,
         opacity: opacity as f32,
         blend_mode: clip.blend_mode,
@@ -758,6 +766,8 @@ fn decode_text_layer(
         y: (y * scale_factor) as f32,
         scale_x: scale_x as f32,
         scale_y: scale_y as f32,
+        anchor_x: clip.transform.anchor_x as f32,
+        anchor_y: clip.transform.anchor_y as f32,
         rotation_degrees: rotation as f32,
         opacity: opacity as f32,
         blend_mode: clip.blend_mode,
@@ -847,6 +857,8 @@ fn decode_overlay_layer(
         y: (y * preview_scale) as f32,
         scale_x: effective_scale_x as f32,
         scale_y: effective_scale_y as f32,
+        anchor_x: clip.transform.anchor_x as f32,
+        anchor_y: clip.transform.anchor_y as f32,
         rotation_degrees: rotation as f32,
         opacity: opacity as f32,
         blend_mode: clip.blend_mode,
@@ -911,7 +923,7 @@ fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn compositor_params(layer: &GpuLayer, canvas_width: u32, canvas_height: u32) -> [u8; 48] {
+fn compositor_params(layer: &GpuLayer, canvas_width: u32, canvas_height: u32) -> [u8; 64] {
     let values = [
         canvas_width as f32,
         canvas_height as f32,
@@ -921,12 +933,14 @@ fn compositor_params(layer: &GpuLayer, canvas_width: u32, canvas_height: u32) ->
         layer.y,
         layer.scale_x.max(0.001),
         layer.scale_y.max(0.001),
+        layer.anchor_x.clamp(0.0, 1.0),
+        layer.anchor_y.clamp(0.0, 1.0),
         layer.rotation_degrees.to_radians(),
         layer.opacity.clamp(0.0, 1.0),
         blend_mode_number(layer.blend_mode) as f32,
         0.0,
     ];
-    let mut bytes = [0u8; 48];
+    let mut bytes = [0u8; 64];
     for (index, value) in values.iter().enumerate() {
         bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
     }
@@ -959,6 +973,7 @@ struct Params {
     layer: vec2<f32>,
     translation: vec2<f32>,
     scale: vec2<f32>,
+    anchor: vec2<f32>,
     rotation: f32,
     opacity: f32,
     blend_mode: f32,
@@ -1020,14 +1035,14 @@ fn overlay_channel(base: f32, top: f32, mode: u32) -> f32 {
 fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
     let base = textureSample(base_texture, texture_sampler, input.uv);
     let pixel = input.uv * params.canvas;
-    var centered = (pixel - params.canvas * 0.5 - params.translation) / params.scale;
+    var centered = pixel - params.canvas * 0.5 - params.translation;
     let cosine = cos(-params.rotation);
     let sine = sin(-params.rotation);
     centered = vec2<f32>(
         centered.x * cosine - centered.y * sine,
         centered.x * sine + centered.y * cosine
-    );
-    let layer_uv = (centered + params.layer * 0.5) / params.layer;
+    ) / params.scale;
+    let layer_uv = centered / params.layer + params.anchor;
     var top = vec4<f32>(0.0);
     if layer_uv.x >= 0.0 && layer_uv.x <= 1.0 && layer_uv.y >= 0.0 && layer_uv.y <= 1.0 {
         top = textureSample(layer_texture, texture_sampler, layer_uv);
@@ -1065,6 +1080,8 @@ mod tests {
             y: 0.0,
             scale_x: 1.0,
             scale_y: 1.0,
+            anchor_x: 0.5,
+            anchor_y: 0.5,
             rotation_degrees: 0.0,
             opacity: 1.0,
             blend_mode: crate::model::BlendMode::Normal,
@@ -1081,7 +1098,7 @@ mod tests {
     }
 
     #[test]
-    fn params_are_48_bytes() {
+    fn params_are_64_bytes() {
         let layer = GpuLayer {
             width: 1,
             height: 1,
@@ -1090,10 +1107,12 @@ mod tests {
             y: 0.0,
             scale_x: 1.0,
             scale_y: 1.0,
+            anchor_x: 0.5,
+            anchor_y: 0.5,
             rotation_degrees: 0.0,
             opacity: 1.0,
             blend_mode: crate::model::BlendMode::Normal,
         };
-        assert_eq!(compositor_params(&layer, 16, 16).len(), 48);
+        assert_eq!(compositor_params(&layer, 16, 16).len(), 64);
     }
 }
