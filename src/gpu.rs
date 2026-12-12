@@ -692,16 +692,28 @@ fn collect_gpu_items(
                 canvas_height,
                 scale_factor,
             )?;
-            apply_gpu_transition(
-                &mut outgoing,
-                &mut incoming,
+            if let Some(blended) = composite_masked_gpu_transition(
+                compositor,
+                outgoing.clone(),
+                incoming.clone(),
                 transition,
                 progress,
                 canvas_width,
                 canvas_height,
-            );
-            items.push(GpuPreviewItem::Layer(outgoing));
-            items.push(GpuPreviewItem::Layer(incoming));
+            )? {
+                items.push(GpuPreviewItem::Layer(blended));
+            } else {
+                apply_gpu_transition(
+                    &mut outgoing,
+                    &mut incoming,
+                    transition,
+                    progress,
+                    canvas_width,
+                    canvas_height,
+                );
+                items.push(GpuPreviewItem::Layer(outgoing));
+                items.push(GpuPreviewItem::Layer(incoming));
+            }
             transition_rendered = true;
             break;
         }
@@ -817,6 +829,111 @@ fn background_layer(width: u32, height: u32, color: &str) -> GpuLayer {
         opacity: 1.0,
         blend_mode: crate::model::BlendMode::Normal,
     }
+}
+
+fn smooth_mask(edge: f64, position: f64, feather: f64) -> f64 {
+    ((position - edge + feather) / (feather * 2.0)).clamp(0.0, 1.0)
+}
+
+fn geometric_transition_mask(
+    kind: crate::model::TransitionKind,
+    progress: f64,
+    x: f64,
+    y: f64,
+) -> Option<f64> {
+    use crate::model::TransitionKind as Kind;
+    let progress = progress.clamp(0.0, 1.0);
+    let feather = 0.004;
+    let center_x = x - 0.5;
+    let center_y = y - 0.5;
+    let mask = match kind {
+        Kind::WipeLeft => smooth_mask(progress, x, feather),
+        Kind::WipeRight => smooth_mask(progress, 1.0 - x, feather),
+        Kind::WipeUp => smooth_mask(progress, y, feather),
+        Kind::WipeDown => smooth_mask(progress, 1.0 - y, feather),
+        Kind::WipeTl => smooth_mask(progress * 2.0, x + y, feather),
+        Kind::WipeTr => smooth_mask(progress * 2.0, (1.0 - x) + y, feather),
+        Kind::WipeBl => smooth_mask(progress * 2.0, x + (1.0 - y), feather),
+        Kind::WipeBr => smooth_mask(progress * 2.0, (1.0 - x) + (1.0 - y), feather),
+        Kind::DiagTl | Kind::DiagBl => smooth_mask(progress * 2.0, x + y, feather),
+        Kind::DiagTr | Kind::DiagBr => smooth_mask(progress * 2.0, (1.0 - x) + y, feather),
+        Kind::CircleOpen | Kind::CircleCrop | Kind::Distance => {
+            let distance =
+                (center_x * center_x + center_y * center_y).sqrt() / 0.707_106_781_186_547_6;
+            smooth_mask(progress, 1.0 - distance, feather)
+        }
+        Kind::CircleClose => {
+            let distance =
+                (center_x * center_x + center_y * center_y).sqrt() / 0.707_106_781_186_547_6;
+            1.0 - smooth_mask(progress, distance, feather)
+        }
+        Kind::RectCrop => {
+            let distance = center_x.abs().max(center_y.abs()) * 2.0;
+            smooth_mask(progress, 1.0 - distance, feather)
+        }
+        Kind::Radial => {
+            let mut angle = center_y.atan2(center_x) / (std::f64::consts::PI * 2.0);
+            if angle < 0.0 {
+                angle += 1.0;
+            }
+            smooth_mask(progress, angle, feather)
+        }
+        Kind::VertOpen => smooth_mask(progress, center_x.abs() * 2.0, feather),
+        Kind::VertClose => smooth_mask(progress, 1.0 - center_x.abs() * 2.0, feather),
+        Kind::HorzOpen => smooth_mask(progress, center_y.abs() * 2.0, feather),
+        Kind::HorzClose => smooth_mask(progress, 1.0 - center_y.abs() * 2.0, feather),
+        _ => return None,
+    };
+    Some(mask.clamp(0.0, 1.0))
+}
+
+fn composite_masked_gpu_transition(
+    compositor: &GpuCompositor,
+    outgoing: GpuLayer,
+    incoming: GpuLayer,
+    transition: &crate::model::Transition,
+    progress: f64,
+    width: u32,
+    height: u32,
+) -> Result<Option<GpuLayer>, String> {
+    if geometric_transition_mask(transition.kind, progress, 0.5, 0.5).is_none() {
+        return Ok(None);
+    }
+    let outgoing_rgba = compositor.composite(width, height, &[outgoing])?;
+    let incoming_rgba = compositor.composite(width, height, &[incoming])?;
+    let mut rgba = vec![0; width as usize * height as usize * 4];
+    for y in 0..height {
+        for x in 0..width {
+            let index = (y as usize * width as usize + x as usize) * 4;
+            let mask = geometric_transition_mask(
+                transition.kind,
+                progress,
+                (x as f64 + 0.5) / width as f64,
+                (y as f64 + 0.5) / height as f64,
+            )
+            .unwrap_or(progress);
+            for channel in 0..4 {
+                let outgoing_value = outgoing_rgba[index + channel] as f64;
+                let incoming_value = incoming_rgba[index + channel] as f64;
+                rgba[index + channel] =
+                    (outgoing_value * (1.0 - mask) + incoming_value * mask).round() as u8;
+            }
+        }
+    }
+    Ok(Some(GpuLayer {
+        width,
+        height,
+        pixels: rgba,
+        x: 0.0,
+        y: 0.0,
+        scale_x: 1.0,
+        scale_y: 1.0,
+        anchor_x: 0.5,
+        anchor_y: 0.5,
+        rotation_degrees: 0.0,
+        opacity: 1.0,
+        blend_mode: crate::model::BlendMode::Normal,
+    }))
 }
 
 fn apply_gpu_transition(
