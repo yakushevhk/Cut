@@ -185,7 +185,7 @@ impl Default for RustcutApp {
             export_pixel_format: "yuv420p".into(),
             export_color_space: "bt709".into(),
             export_normalize_audio: false,
-            export_tone_map_hdr: false,
+            export_tone_map_hdr: true,
             export_preset: "veryfast".into(),
             export_crf: 20,
             export_audio_codec: "aac".into(),

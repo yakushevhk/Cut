@@ -4,12 +4,13 @@ use crate::animation::{
 use crate::model::{
     BlendMode, Clip, EffectKind, MaskKind, Project, Transition, TransitionKind, ValidationError,
 };
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::sync::{Mutex, mpsc};
 use thiserror::Error;
 
@@ -131,7 +132,7 @@ impl Default for ExportConfig {
             output_aspect: None,
             render_workers: 2,
             normalize_audio: false,
-            tone_map_hdr: false,
+            tone_map_hdr: true,
         }
     }
 }
@@ -642,7 +643,7 @@ fn export_inner(
             output_aspect: None,
             render_workers: 1,
             normalize_audio: false,
-            tone_map_hdr: false,
+            tone_map_hdr: true,
         };
         &intermediate_config
     } else {
@@ -1342,12 +1343,7 @@ fn final_video_filter(config: &ExportConfig) -> String {
     } else {
         String::new()
     };
-    if config.tone_map_hdr {
-        format!(
-            "{aspect_filter}{scale_filter}setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc,zscale=transfer=linear:npl=100,tonemap=hable,zscale=transfer=bt709:matrix=bt709:primaries=bt709,format={}",
-            config.pixel_format
-        )
-    } else {
+    {
         let hdr_conversion = match config.color_space.as_str() {
             "bt2020pq" => {
                 "zscale=matrixin=bt709:primariesin=bt709:transferin=bt709:matrix=bt2020nc:primaries=bt2020:transfer=smpte2084:rangein=limited:range=limited,"
@@ -3873,6 +3869,9 @@ fn primary_transform_filters(project: &Project, clip: &Clip) -> Vec<String> {
 
 fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> String {
     let mut filters = Vec::new();
+    if let Some(color) = input_color_normalize_filter(clip, config) {
+        filters.push(color);
+    }
     if let Some(crop) = crop_filter(clip) {
         filters.push(crop);
     }
@@ -4036,6 +4035,84 @@ fn escape_drawtext(text: &str) -> String {
         }
     }
     out
+}
+
+type ColorMetadataCache = OnceLock<Mutex<HashMap<String, Option<(String, String, String)>>>>;
+
+fn probe_video_color_metadata(path: &str) -> Option<(String, String, String)> {
+    static CACHE: ColorMetadataCache = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(value) = cache.lock().ok()?.get(path) {
+        return value.clone();
+    }
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=color_space,color_primaries,color_transfer",
+            "-of",
+            "json",
+            path,
+        ])
+        .output()
+        .ok()?;
+    let value = if output.status.success() {
+        serde_json::from_slice::<serde_json::Value>(&output.stdout)
+            .ok()
+            .and_then(|json| {
+                let stream = json.get("streams")?.as_array()?.first()?;
+                Some((
+                    stream.get("color_space")?.as_str()?.to_owned(),
+                    stream.get("color_primaries")?.as_str()?.to_owned(),
+                    stream.get("color_transfer")?.as_str()?.to_owned(),
+                ))
+            })
+    } else {
+        None
+    };
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(path.to_owned(), value.clone());
+    }
+    value
+}
+
+fn color_token<'a>(value: &'a str, fallback: &'a str) -> &'a str {
+    if value
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || character == '-')
+    {
+        value
+    } else {
+        fallback
+    }
+}
+
+fn input_color_normalize_filter(clip: &Clip, config: &ExportConfig) -> Option<String> {
+    if !matches!(clip.asset.media_type, crate::model::AssetType::Video) {
+        return None;
+    }
+    let (matrix, primaries, transfer) = probe_video_color_metadata(&clip.asset.path)?;
+    let matrix = color_token(&matrix, "bt709");
+    let primaries = color_token(&primaries, "bt709");
+    let transfer = color_token(&transfer, "bt709");
+    if matrix == "unknown" || primaries == "unknown" || transfer == "unknown" {
+        return None;
+    }
+    let hdr_transfer = matches!(transfer, "smpte2084" | "arib-std-b67");
+    if hdr_transfer && config.tone_map_hdr && config.color_space == "bt709" {
+        return Some(format!(
+            "setparams=color_primaries={primaries}:color_trc={transfer}:colorspace={matrix},zscale=transfer=linear:npl=100,tonemap=hable,zscale=transfer=bt709:matrix=bt709:primaries=bt709"
+        ));
+    }
+    if !hdr_transfer && (matrix != "bt709" || primaries != "bt709" || transfer != "bt709") {
+        return Some(format!(
+            "zscale=matrixin={matrix}:primariesin={primaries}:transferin={transfer}:matrix=bt709:primaries=bt709:transfer=bt709"
+        ));
+    }
+    None
 }
 
 fn probe_has_audio(path: &str) -> Result<bool, ExportError> {

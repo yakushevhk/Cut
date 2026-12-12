@@ -993,6 +993,76 @@ fn hdr_export_converts_color_metadata() {
 }
 
 #[test]
+fn hdr_input_tone_maps_to_bt709_output() {
+    let unique = format!("rustcut-hdr-input-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=1:size=160x90:rate=30",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            "libx264",
+            "-color_primaries",
+            "bt2020",
+            "-color_trc",
+            "smpte2084",
+            "-colorspace",
+            "bt2020nc",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("hdr-input-project", "hdr-input", 160, 90, 30.0);
+    let mut hdr_clip = clip("hdr-input", 0.0, 1.0);
+    hdr_clip.asset.path = media.to_string_lossy().into_owned();
+    project.tracks.push(Track {
+        id: "video-hdr-input".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![hdr_clip],
+    });
+    let output = std::env::temp_dir().join(unique).with_extension("out.mp4");
+    rustcut::render::export_project(&project, &output).unwrap();
+    let probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=color_transfer,color_primaries,color_space",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&output)
+        .output()
+        .unwrap();
+    let metadata = String::from_utf8_lossy(&probe.stdout);
+    assert!(metadata.contains("bt709"), "{metadata}");
+    assert!(!metadata.contains("smpte2084"), "{metadata}");
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn vertical_aspect_export_crops_output() {
     let unique = format!("rustcut-aspect-export-{}", std::process::id());
     let media = std::env::temp_dir().join(&unique).with_extension("mp4");
