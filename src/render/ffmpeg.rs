@@ -5621,6 +5621,23 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                     filters.push(format!("eq=saturation={}", format_number(saturation)));
                 }
             }
+            EffectKind::CornerRadius => {
+                // Rounded frame corners: alpha is zeroed outside the rounded
+                // rectangle with a small smooth edge. Radius is a fraction of
+                // the smaller frame dimension.
+                let radius = number_param(&effect.params, "radius", 0.15).clamp(0.0, 0.5);
+                if radius > 0.001 {
+                    let rpx = format!("({})*min(W,H)", format_number(radius));
+                    let cx = format!("if(lt(X,{r}),{r},if(gt(X,W-{r}),W-{r},X))", r = rpx);
+                    let cy = format!("if(lt(Y,{r}),{r},if(gt(Y,H-{r}),H-{r},Y))", r = rpx);
+                    filters.push(format!(
+                        "format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*min(max(({r})-hypot(X-({cx}),Y-({cy}))+0.5,0),1)'",
+                        r = rpx,
+                        cx = cx,
+                        cy = cy
+                    ));
+                }
+            }
             EffectKind::Vibrance => {
                 let intensity = number_param(&effect.params, "intensity", 0.3).clamp(-2.0, 2.0);
                 filters.push(format!("vibrance=intensity={}", format_number(intensity)));

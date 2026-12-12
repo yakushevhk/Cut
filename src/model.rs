@@ -550,6 +550,7 @@ pub enum EffectKind {
     Lut,
     Dehaze,
     DropShadow,
+    CornerRadius,
     VideoDenoise,
     Curves,
     ColorBalance,
