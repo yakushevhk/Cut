@@ -56,6 +56,12 @@ fn main() {
         });
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum TrimSide {
+    Start,
+    End,
+}
+
 struct Studio {
     engine: CommandEngine,
     project_path: Option<PathBuf>,
@@ -70,6 +76,7 @@ struct Studio {
     timeline_bounds: Option<Bounds<Pixels>>,
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
+    trimming_clip: Option<(String, TrimSide)>,
     playback_anchor: Option<(std::time::Instant, f64)>,
     render_in_flight: bool,
     control_rx: std::sync::mpsc::Receiver<String>,
@@ -121,6 +128,7 @@ impl Studio {
             timeline_bounds: None,
             ruler_bounds: None,
             dragging_clip: None,
+            trimming_clip: None,
             playback_anchor: None,
             render_in_flight: false,
             control_rx: spawn_control_listener(),
@@ -424,6 +432,22 @@ impl Studio {
                         }
                     }
                     self.selected_clip = found;
+                }
+            }
+            "trim" => {
+                if let (Some(clip_id), Some(start), Some(end)) = (
+                    self.selected_clip.clone(),
+                    parts.next().and_then(|v| v.parse::<f64>().ok()),
+                    parts.next().and_then(|v| v.parse::<f64>().ok()),
+                ) {
+                    self.execute(
+                        Command::TrimClip {
+                            clip_id,
+                            new_timeline_start: start,
+                            new_end: end,
+                        },
+                        cx,
+                    );
                 }
             }
             "delete" => {
@@ -876,9 +900,13 @@ impl Studio {
                             MouseButton::Left,
                             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                                 this.selected_clip = Some(clip_id.clone());
+                                let mut clip_width = width;
+                                let mut clip_left = left;
                                 if let Some((_, clip)) = this.project().find_clip(&clip_id) {
                                     let opacity = clip.opacity as f32;
                                     let volume = clip.volume as f32;
+                                    clip_width = (clip.duration as f32) * px_per_second;
+                                    clip_left = (clip.timeline_start as f32) * px_per_second;
                                     this.opacity_slider.update(cx, |state, cx| {
                                         state.set_value(opacity, window, cx);
                                     });
@@ -888,8 +916,17 @@ impl Studio {
                                 }
                                 if let Some(bounds) = this.timeline_bounds {
                                     let local_x: f32 = (event.position.x - bounds.origin.x).into();
-                                    this.dragging_clip =
-                                        Some((clip_id.clone(), (local_x / px_per_second) as f64));
+                                    let within_clip = local_x - clip_left;
+                                    if within_clip < 8.0 && clip_width > 24.0 {
+                                        this.trimming_clip =
+                                            Some((clip_id.clone(), TrimSide::Start));
+                                    } else if within_clip > clip_width - 8.0 && clip_width > 24.0 {
+                                        this.trimming_clip =
+                                            Some((clip_id.clone(), TrimSide::End));
+                                    } else {
+                                        this.dragging_clip =
+                                            Some((clip_id.clone(), (local_x / px_per_second) as f64));
+                                    }
                                 }
                                 cx.notify();
                             }),
@@ -923,6 +960,42 @@ impl Studio {
                         })
                     })
                     .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                        if let Some((clip_id, side)) = this.trimming_clip.clone() {
+                            let Some(bounds) = this.timeline_bounds else {
+                                return;
+                            };
+                            let Some((_, clip)) = this
+                                .project()
+                                .find_clip(&clip_id)
+                                .map(|(t, c)| (t.id.clone(), c.clone()))
+                            else {
+                                this.trimming_clip = None;
+                                return;
+                            };
+                            let local_x: f32 = (event.position.x - bounds.origin.x).into();
+                            let cursor_time = (local_x / px_per_second) as f64;
+                            let (new_start, new_end) = match side {
+                                TrimSide::Start => (
+                                    cursor_time
+                                        .max(0.0)
+                                        .min(clip.timeline_start + clip.duration - 0.1),
+                                    clip.timeline_start + clip.duration,
+                                ),
+                                TrimSide::End => (
+                                    clip.timeline_start,
+                                    cursor_time.max(clip.timeline_start + 0.1),
+                                ),
+                            };
+                            this.execute(
+                                Command::TrimClip {
+                                    clip_id,
+                                    new_timeline_start: new_start,
+                                    new_end,
+                                },
+                                cx,
+                            );
+                            return;
+                        }
                         let Some((clip_id, grab_time)) = this.dragging_clip.clone() else {
                             return;
                         };
@@ -952,7 +1025,11 @@ impl Studio {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            if this.dragging_clip.take().is_some() {
+                            let ended_drag = this.dragging_clip.take().is_some();
+                            let ended_trim = this.trimming_clip.take().is_some();
+                            if ended_drag || ended_trim {
+                                this.preview_at = -1.0;
+                                this.render_preview_frame(cx);
                                 cx.notify();
                             }
                         }),

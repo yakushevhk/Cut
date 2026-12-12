@@ -431,6 +431,8 @@ fn command_coalesce_key(command: &Command) -> Option<String> {
         Command::SetTrackDucking { track_id, .. } => Some(format!("track-ducking:{track_id}")),
         Command::SetTrackHeight { track_id, .. } => Some(format!("track-height:{track_id}")),
         Command::RenameTrack { track_id, .. } => Some(format!("track-name:{track_id}")),
+        Command::MoveClip { clip_id, .. } => Some(format!("clip-move:{clip_id}")),
+        Command::TrimClip { clip_id, .. } => Some(format!("clip-trim:{clip_id}")),
         Command::SetMasterVolume { .. } => Some("master-volume".into()),
         Command::SetMasterKeyframes { .. } => Some("master-keyframes".into()),
         _ => None,
