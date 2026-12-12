@@ -425,19 +425,31 @@ pub fn render_project_gpu_preview(
             if !clip.enabled || !(clip.timeline_start <= time && time < clip.end()) {
                 continue;
             }
-            if !matches!(clip.asset.media_type, AssetType::Video | AssetType::Image) {
-                return Err(
-                    "experimental GPU preview currently supports video/image layers; use FFmpeg preview for text, adjustment or generated layers"
-                        .into(),
-                );
+            if clip.asset.media_type == AssetType::Audio {
+                continue;
             }
-            layers.push(decode_overlay_layer(
-                clip,
-                time,
-                canvas_width,
-                canvas_height,
-                scale_factor,
-            )?);
+            match clip.asset.media_type {
+                AssetType::Video | AssetType::Image => layers.push(decode_overlay_layer(
+                    clip,
+                    time,
+                    canvas_width,
+                    canvas_height,
+                    scale_factor,
+                )?),
+                AssetType::Text => layers.push(decode_text_layer(
+                    clip,
+                    time,
+                    canvas_width,
+                    canvas_height,
+                    scale_factor,
+                )?),
+                _ => {
+                    return Err(
+                        "experimental GPU preview does not yet support adjustment or generated layers; use FFmpeg preview"
+                            .into(),
+                    );
+                }
+            }
         }
     }
     let rgba = compositor.composite(canvas_width, canvas_height, &layers)?;
@@ -513,6 +525,102 @@ fn decode_primary_layer(
         opacity: opacity as f32,
         blend_mode: clip.blend_mode,
     })
+}
+
+fn decode_text_layer(
+    clip: &Clip,
+    time: f64,
+    canvas_width: u32,
+    canvas_height: u32,
+    scale_factor: f64,
+) -> Result<GpuLayer, String> {
+    let style = clip.text_style.clone().unwrap_or_default();
+    let content = clip
+        .text_content
+        .as_deref()
+        .unwrap_or(clip.asset.path.as_str());
+    let font_file = style
+        .font_file
+        .as_deref()
+        .unwrap_or("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+    let font_size = (style.font_size * scale_factor).clamp(6.0, 400.0);
+    let filter = format!(
+        "color=c=black@0:s={}x{},format=rgba,drawtext=fontfile='{}':text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:x=(w-text_w)/2:y=(h-text_h)/2",
+        canvas_width,
+        canvas_height,
+        escape_gpu_drawtext(font_file),
+        escape_gpu_drawtext(content),
+        font_size,
+        style.color,
+        style.border_width,
+        style.border_color,
+        style.shadow_x * scale_factor,
+        style.shadow_y * scale_factor,
+        style.shadow_color,
+        if style.box_padding > 0.0 { 1 } else { 0 },
+        style.background_color,
+        style.box_padding * scale_factor,
+        style.line_spacing
+    );
+    let pixels = decode_generated_rgba_frame(&filter, canvas_width, canvas_height)?;
+    let (x, y, scale_x, scale_y, rotation, opacity) = animated_transform(clip, time);
+    Ok(GpuLayer {
+        width: canvas_width,
+        height: canvas_height,
+        pixels,
+        x: (x * scale_factor) as f32,
+        y: (y * scale_factor) as f32,
+        scale_x: scale_x as f32,
+        scale_y: scale_y as f32,
+        rotation_degrees: rotation as f32,
+        opacity: opacity as f32,
+        blend_mode: clip.blend_mode,
+    })
+}
+
+fn decode_generated_rgba_frame(filter: &str, width: u32, height: u32) -> Result<Vec<u8>, String> {
+    let output = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            filter,
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "pipe:1",
+        ])
+        .output()
+        .map_err(|error| format!("ffmpeg generated frame decode failed: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    let expected = width as usize * height as usize * 4;
+    if output.stdout.len() != expected {
+        return Err(format!(
+            "generated frame size mismatch: got {}, expected {expected}",
+            output.stdout.len()
+        ));
+    }
+    Ok(output.stdout)
+}
+
+fn escape_gpu_drawtext(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace(':', "\\:")
+        .replace('\'', "\\'")
+        .replace('%', "\\%")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
+        .replace(',', "\\,")
+        .replace(';', "\\;")
 }
 
 fn decode_overlay_layer(
