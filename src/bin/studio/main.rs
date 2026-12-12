@@ -81,11 +81,13 @@ struct Studio {
     status: SharedString,
     focus_handle: FocusHandle,
     timeline_bounds: Option<Bounds<Pixels>>,
+    preview_bounds: Option<Bounds<Pixels>>,
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
     trimming_clip: Option<(String, TrimSide)>,
     timeline_scroll: f32,
     window_width: f32,
+    window_height: f32,
     clipboard: Option<rustcut::model::Clip>,
     waveforms: std::collections::HashMap<String, Option<ImageSource>>,
     text_input: Entity<InputState>,
@@ -157,11 +159,13 @@ impl Studio {
             status: "ready".into(),
             focus_handle: cx.focus_handle(),
             timeline_bounds: None,
+            preview_bounds: None,
             ruler_bounds: None,
             dragging_clip: None,
             trimming_clip: None,
             timeline_scroll: 0.0,
             window_width: 1500.0,
+            window_height: 950.0,
             clipboard: None,
             waveforms: std::collections::HashMap::new(),
             text_input,
@@ -1118,22 +1122,37 @@ impl Studio {
         // timeline — a 16:9-ish fit keeps every project aspect visible.
         let canvas_w = self.project().canvas.width.max(1) as f32;
         let canvas_h = self.project().canvas.height.max(1) as f32;
-        let fit_w = 880.0_f32;
-        let fit_h = 480.0_f32;
-        let scale = (fit_w / canvas_w).min(fit_h / canvas_h);
+        let (fit_w, fit_h) = self
+            .preview_bounds
+            .map(|b| {
+                (
+                    f32::from(b.size.width) - 4.0,
+                    f32::from(b.size.height) - 42.0,
+                )
+            })
+            .unwrap_or((880.0, 480.0));
+        let scale = (fit_w / canvas_w).min(fit_h / canvas_h).max(0.05);
         let img_w = (canvas_w * scale).max(1.0);
         let img_h = (canvas_h * scale).max(1.0);
+        let preview_entity = cx.entity();
         v_flex()
-            .flex_1()
+            .h_full()
             .w_full()
             .bg(gpui::black())
+            .on_prepaint(move |bounds, _window, cx| {
+                preview_entity.update(cx, |state, _| {
+                    state.preview_bounds = Some(bounds);
+                })
+            })
             .child(
                 div()
                     .flex_1()
+                    .min_h(px(0.0))
                     .w_full()
                     .flex()
                     .items_center()
                     .justify_center()
+                    .overflow_hidden()
                     .when_some(self.preview.clone(), |el, image| {
                         el.child(
                             img(image)
@@ -2406,6 +2425,8 @@ impl Render for Studio {
         let theme = cx.theme();
         let width: f32 = window.bounds().size.width.into();
         self.window_width = width;
+        let height: f32 = window.bounds().size.height.into();
+        self.window_height = height;
         let mut missing = Vec::new();
         for track in &self.project().tracks {
             for clip in &track.clips {
@@ -2516,13 +2537,19 @@ impl Render for Studio {
                     .flex_1()
                     .w_full()
                     .child(self.media_bin(cx))
-                    .child(
+                    .child({
+                        let track_count = self.project().tracks.len().max(1) as f32;
+                        let chrome = 30.0 + 24.0 + 38.0 + 30.0; // title+status+transport+zoombar
+                        let ruler = 26.0;
+                        let center_h = (self.window_height - chrome).max(300.0);
+                        let timeline_h = ((ruler + track_count * 44.0 + 8.0).min(center_h * 0.5)).max(120.0);
+                        let preview_h = (center_h - timeline_h).max(160.0);
                         v_flex()
                             .flex_1()
                             .h_full()
-                            .child(self.preview_panel(cx))
-                            .child(self.timeline(cx)),
-                    )
+                            .child(div().h(px(preview_h)).w_full().child(self.preview_panel(cx)))
+                            .child(div().h(px(timeline_h)).w_full().child(self.timeline(cx)))
+                    })
                     .child(self.inspector(cx)),
             )
             .child(self.status_bar(cx))
