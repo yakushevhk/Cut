@@ -3066,3 +3066,120 @@ fn export_supports_full_mask_catalog() {
         assert!(gpu_output.exists());
     }
 }
+
+fn probe_duration(path: &std::path::Path) -> f64 {
+    let probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&probe.stdout)
+        .trim()
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn export_survives_randomized_project_shapes() {
+    for seed in [11u64, 42, 1337] {
+        let unique = format!("rustcut-fuzz-{seed}-{}", std::process::id());
+        let media = tiny_media(&unique);
+        let mut state = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        let mut rand = move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as f64 / (u32::MAX as f64)
+        };
+        let mut project = Project::new("fuzz", "fuzz", 64, 64, 10.0);
+        let track_count = 2 + (rand() * 2.0) as usize;
+        for track_index in 0..track_count {
+            let mut clips = Vec::new();
+            let mut cursor = 0.0;
+            let clip_count = 1 + (rand() * 3.0) as usize;
+            for clip_index in 0..clip_count {
+                let duration = 0.3 + rand() * 0.9;
+                let id = format!("t{track_index}c{clip_index}");
+                let mut clip = clip(&id, cursor, duration);
+                clip.asset.path = media.to_string_lossy().into_owned();
+                clip.speed = 0.5 + rand() * 1.5;
+                clip.volume = rand();
+                clip.opacity = 0.3 + rand() * 0.7;
+                clip.transform.x = (rand() - 0.5) * 20.0;
+                clip.transform.y = (rand() - 0.5) * 20.0;
+                clip.transform.scale_x = 0.4 + rand() * 0.6;
+                clip.transform.scale_y = clip.transform.scale_x;
+                clip.transform.rotation_degrees = (rand() - 0.5) * 60.0;
+                if rand() < 0.5 {
+                    clip.effects.push(Effect {
+                        id: format!("fi{id}"),
+                        kind: EffectKind::FadeIn,
+                        enabled: true,
+                        params: serde_json::json!({"duration": rand() * 0.2}),
+                    });
+                }
+                if rand() < 0.5 {
+                    clip.effects.push(Effect {
+                        id: format!("fo{id}"),
+                        kind: EffectKind::FadeOut,
+                        enabled: true,
+                        params: serde_json::json!({"duration": rand() * 0.2}),
+                    });
+                }
+                if rand() < 0.6 {
+                    clip.effects.push(Effect {
+                        id: format!("e{id}"),
+                        kind: if rand() < 0.5 {
+                            EffectKind::Brightness
+                        } else {
+                            EffectKind::Contrast
+                        },
+                        enabled: true,
+                        params: serde_json::json!({"amount": rand() * 0.4}),
+                    });
+                }
+                cursor += duration;
+                if rand() < 0.3 {
+                    cursor += rand() * 0.4;
+                }
+                clips.push(clip);
+            }
+            project.tracks.push(Track {
+                id: format!("fuzz-track{track_index}"),
+                name: "fuzz".into(),
+                kind: TrackKind::Video,
+                muted: false,
+                solo: false,
+                locked: false,
+                volume: 1.0,
+                volume_keyframes: Vec::new(),
+                ducking: 0.0,
+                height: 42.0,
+                clips,
+            });
+        }
+        let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+        rustcut::render::export_project_with_config(
+            &project,
+            &output,
+            &rustcut::render::ExportConfig::default(),
+        )
+        .unwrap_or_else(|error| panic!("seed {seed} export failed: {error}"));
+        let probed = probe_duration(&output);
+        assert!(
+            (probed - project.duration()).abs() < 0.6,
+            "seed {seed} duration {} vs expected {}",
+            probed,
+            project.duration()
+        );
+    }
+}
