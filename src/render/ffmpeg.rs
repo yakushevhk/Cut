@@ -231,6 +231,16 @@ pub fn export_project_gpu_with_config_cancelled(
 ) -> Result<ExportReport, ExportError> {
     project.validate()?;
     preflight_hardware_encoder(config)?;
+    if project.tracks.iter().any(|track| {
+        track
+            .clips
+            .iter()
+            .any(|clip| clip.enabled && clip.optical_flow && clip.speed < 1.0)
+    }) {
+        eprintln!(
+            "warning: GPU export does not apply optical-flow interpolation; slow-motion clips use plain frame retiming"
+        );
+    }
     let output = output.as_ref().to_path_buf();
     let duration = project.duration();
     if duration <= 0.0 {
