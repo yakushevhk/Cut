@@ -1149,6 +1149,7 @@ impl RustcutApp {
         let self_motion_center = self.motion_center;
         let base_x = target_clip.transform.x;
         let base_y = target_clip.transform.y;
+        let base_scale = target_clip.transform.scale_x;
         let invert = target_is_primary;
         std::thread::spawn(move || {
             let center = self_motion_center;
@@ -1160,6 +1161,7 @@ impl RustcutApp {
                 center,
                 base_x,
                 base_y,
+                base_scale,
                 invert,
             )
             .map(|tracks| (clip_id, tracks));
@@ -2609,7 +2611,10 @@ impl eframe::App for RustcutApp {
                         keyframes.retain(|track_keyframes| {
                             !matches!(
                                 track_keyframes.property.as_str(),
-                                "transform.x" | "transform.y"
+                                "transform.x"
+                                    | "transform.y"
+                                    | "transform.scale_x"
+                                    | "transform.scale_y"
                             )
                         });
                         keyframes.extend(tracked_keyframes);
@@ -7162,6 +7167,7 @@ fn track_center_motion(
     center: Option<(f64, f64)>,
     base_x: f64,
     base_y: f64,
+    base_scale: f64,
     invert: bool,
 ) -> Result<Vec<KeyframeTrack>, String> {
     let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
@@ -7258,8 +7264,11 @@ fn track_center_motion(
     let radius = 12isize;
     let mut smooth_x = center_x;
     let mut smooth_y = center_y;
+    let mut smooth_scale = 1.0f64;
     let mut x_points = Vec::new();
     let mut y_points = Vec::new();
+    let mut scale_x_points = Vec::new();
+    let mut scale_y_points = Vec::new();
     let x_scale = canvas_width as f64 / width as f64;
     let y_scale = canvas_height as f64 / height as f64;
     for frame_index in 0..frame_count {
@@ -7269,53 +7278,61 @@ fn track_center_motion(
             let guess_y = smooth_y.round() as isize;
             let mut best_x = guess_x;
             let mut best_y = guess_y;
+            let mut best_scale = smooth_scale;
             let mut best_error = f64::MAX;
-            for candidate_y in (guess_y - radius)..=(guess_y + radius) {
-                for candidate_x in (guess_x - radius)..=(guess_x + radius) {
-                    let origin_x = candidate_x - template_size as isize / 2;
-                    let origin_y = candidate_y - template_size as isize / 2;
-                    if origin_x < 0
-                        || origin_y < 0
-                        || origin_x + template_size as isize > width as isize
-                        || origin_y + template_size as isize > height as isize
-                    {
-                        continue;
-                    }
-                    let mut candidate_sum = 0.0;
-                    let mut sample_count = 0usize;
-                    for ty in (0..template_size).step_by(2) {
-                        for tx in (0..template_size).step_by(2) {
-                            candidate_sum += frames[frame_offset
-                                + (origin_y as usize + ty) * width
-                                + origin_x as usize
-                                + tx] as f64;
-                            sample_count += 1;
+            for scale in [0.92f64, 1.0, 1.08] {
+                let scaled_size = ((template_size as f64) * scale).round().max(6.0) as usize;
+                for candidate_y in (guess_y - radius)..=(guess_y + radius) {
+                    for candidate_x in (guess_x - radius)..=(guess_x + radius) {
+                        let origin_x = candidate_x - scaled_size as isize / 2;
+                        let origin_y = candidate_y - scaled_size as isize / 2;
+                        if origin_x < 0
+                            || origin_y < 0
+                            || origin_x + scaled_size as isize > width as isize
+                            || origin_y + scaled_size as isize > height as isize
+                        {
+                            continue;
                         }
-                    }
-                    let candidate_mean = candidate_sum / sample_count.max(1) as f64;
-                    let mut error = 0.0;
-                    for ty in (0..template_size).step_by(2) {
-                        for tx in (0..template_size).step_by(2) {
-                            let template_value = frames[(start_y + ty) * width + start_x + tx]
-                                as f64
-                                - template_sample_mean;
-                            let candidate_value = frames[frame_offset
-                                + (origin_y as usize + ty) * width
-                                + origin_x as usize
-                                + tx] as f64
-                                - candidate_mean;
-                            error += (template_value - candidate_value).abs();
+                        let origin_x = origin_x as usize;
+                        let origin_y = origin_y as usize;
+                        let sample_at = |tx: usize, ty: usize| {
+                            let sample_x = origin_x + ((tx as f64) * scale).round() as usize;
+                            let sample_y = origin_y + ((ty as f64) * scale).round() as usize;
+                            frames[frame_offset
+                                + sample_y.min(height - 1) * width
+                                + sample_x.min(width - 1)] as f64
+                        };
+                        let mut candidate_sum = 0.0;
+                        let mut sample_count = 0usize;
+                        for ty in (0..template_size).step_by(2) {
+                            for tx in (0..template_size).step_by(2) {
+                                candidate_sum += sample_at(tx, ty);
+                                sample_count += 1;
+                            }
                         }
-                    }
-                    if error < best_error {
-                        best_error = error;
-                        best_x = candidate_x;
-                        best_y = candidate_y;
+                        let candidate_mean = candidate_sum / sample_count.max(1) as f64;
+                        let mut error = 0.0;
+                        for ty in (0..template_size).step_by(2) {
+                            for tx in (0..template_size).step_by(2) {
+                                let template_value = frames[(start_y + ty) * width + start_x + tx]
+                                    as f64
+                                    - template_sample_mean;
+                                let candidate_value = sample_at(tx, ty) - candidate_mean;
+                                error += (template_value - candidate_value).abs();
+                            }
+                        }
+                        if error < best_error {
+                            best_error = error;
+                            best_x = candidate_x;
+                            best_y = candidate_y;
+                            best_scale = scale;
+                        }
                     }
                 }
             }
             smooth_x = smooth_x * 0.55 + best_x as f64 * 0.45;
             smooth_y = smooth_y * 0.55 + best_y as f64 * 0.45;
+            smooth_scale = (smooth_scale * 0.7 + best_scale * 0.3).clamp(0.75, 1.35);
         }
         if frame_index % 2 == 0 || frame_index + 1 == frame_count {
             let time = (frame_index as f64 / fps / clip.speed.max(0.000_001)).min(clip.duration);
@@ -7334,6 +7351,23 @@ fn track_center_motion(
                 easing: Easing::Linear,
                 bezier: None,
             });
+            let scale_factor = if invert {
+                1.0 / smooth_scale.max(0.1)
+            } else {
+                smooth_scale
+            };
+            scale_x_points.push(Keyframe {
+                time,
+                value: base_scale * scale_factor,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+            scale_y_points.push(Keyframe {
+                time,
+                value: base_scale * scale_factor,
+                easing: Easing::Linear,
+                bezier: None,
+            });
         }
     }
     Ok(vec![
@@ -7344,6 +7378,14 @@ fn track_center_motion(
         KeyframeTrack {
             property: "transform.y".into(),
             points: y_points,
+        },
+        KeyframeTrack {
+            property: "transform.scale_x".into(),
+            points: scale_x_points,
+        },
+        KeyframeTrack {
+            property: "transform.scale_y".into(),
+            points: scale_y_points,
         },
     ])
 }
@@ -7598,8 +7640,8 @@ mod tests {
             keyframes: Vec::new(),
             group_id: None,
         };
-        let tracks = track_center_motion(&clip, 12.0, 320, 180, None, 0.0, 0.0, true).unwrap();
-        assert_eq!(tracks.len(), 2);
+        let tracks = track_center_motion(&clip, 12.0, 320, 180, None, 0.0, 0.0, 1.0, true).unwrap();
+        assert_eq!(tracks.len(), 4);
         assert!(tracks[0].points.len() >= 8);
         assert!(tracks[1].points.len() >= 8);
     }
