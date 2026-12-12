@@ -93,6 +93,9 @@ struct Studio {
     export_progress: Option<Arc<rustcut::render::ffmpeg::ExportProgress>>,
     export_format: String,
     scrubbing: bool,
+    audio_playback: Option<rustcut::audio_playback::AudioPlayback>,
+    audio_mix_ready: bool,
+    audio_mix_dirty: bool,
     _text_sub: Subscription,
     playback_anchor: Option<(std::time::Instant, f64)>,
     render_in_flight: bool,
@@ -166,6 +169,9 @@ impl Studio {
             export_progress: None,
             export_format: "mp4".into(),
             scrubbing: false,
+            audio_playback: None,
+            audio_mix_ready: false,
+            audio_mix_dirty: true,
             _text_sub: text_sub,
             playback_anchor: None,
             render_in_flight: false,
@@ -198,6 +204,16 @@ impl Studio {
             loop {
                 cx.background_executor().timer(Duration::from_millis(33)).await;
                 let alive = this.update(cx, |this, cx| {
+                    // audio follows playback state
+                    if this.playing && this.audio_playback.is_none() {
+                        if this.audio_mix_dirty {
+                            this.rebuild_audio_mix(cx);
+                        } else {
+                            this.start_audio();
+                        }
+                    } else if !this.playing && this.audio_playback.is_some() {
+                        this.stop_audio();
+                    }
                     if let Some(progress) = &this.export_progress {
                         this.status = format!(
                             "exporting {} {:.0}%",
@@ -290,6 +306,7 @@ impl Studio {
     }
 
     fn scrub_to(&mut self, time: f64, cx: &mut Context<Self>) {
+        self.stop_audio();
         self.playhead = time.clamp(0.0, self.duration());
         self.preview_at = -1.0;
         self.render_preview_frame(cx);
@@ -300,6 +317,7 @@ impl Studio {
         match self.engine.execute(command) {
             Ok(()) => {
                 self.status = "edit applied".into();
+                self.audio_mix_dirty = true;
                 if self.dragging_clip.is_none() {
                     self.preview_at = -1.0;
                     self.render_preview_frame(cx);
@@ -663,6 +681,57 @@ impl Studio {
                 );
             }
         }
+    }
+
+    fn audio_mix_path() -> PathBuf {
+        std::env::temp_dir().join("rustcut-studio-audiomix.wav")
+    }
+
+    fn start_audio(&mut self) {
+        self.stop_audio();
+        if !self.audio_mix_ready {
+            return;
+        }
+        let path = Self::audio_mix_path();
+        if let Ok(playback) = rustcut::audio_playback::AudioPlayback::start(path, self.playhead) {
+            self.audio_playback = Some(playback);
+        }
+    }
+
+    fn stop_audio(&mut self) {
+        if let Some(playback) = self.audio_playback.take() {
+            playback.stop();
+        }
+    }
+
+    fn rebuild_audio_mix(&mut self, cx: &mut Context<Self>) {
+        if !self.audio_mix_dirty {
+            return;
+        }
+        self.audio_mix_dirty = false;
+        let project = self.project().clone();
+        let output = Self::audio_mix_path();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    rustcut::audio::export_audio_mix(&project, &output, "wav", "192k")
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if result.is_ok() {
+                    this.audio_mix_ready = true;
+                    if this.playing && this.audio_playback.is_none() {
+                        this.start_audio();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn close_gap_at_playhead(&mut self, cx: &mut Context<Self>) {
