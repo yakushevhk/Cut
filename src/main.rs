@@ -316,7 +316,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 export_end: range_end,
                 ..ExportConfig::default()
             };
-            let report = export_project_with_config(&project, &output, &config)?;
+            let is_gif = std::path::Path::new(&output)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(|extension| extension.eq_ignore_ascii_case("gif"))
+                .unwrap_or(false);
+            let report = if is_gif {
+                rustcut::render::export_gif_with_config(&project, &output, &config)?
+            } else {
+                export_project_with_config(&project, &output, &config)?
+            };
             println!(
                 "exported {} ({} clips, {} gaps, {:.3}s)",
                 report.output.display(),
