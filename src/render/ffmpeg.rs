@@ -411,6 +411,9 @@ pub fn export_project_gpu_with_config_cancelled(
             "failed writing GPU frames to ffmpeg: {error}"
         )));
     }
+    embed_marker_chapters(project, &output, config)
+        .and_then(|_| apply_master_volume_export(project, &output, config))
+        .and_then(|_| apply_two_pass_loudness_export(&output, config))?;
     Ok(ExportReport {
         output,
         rendered_clips: project
