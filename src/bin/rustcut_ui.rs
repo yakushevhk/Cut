@@ -8077,6 +8077,8 @@ fn track_center_motion(
     let mut smooth_y = center_y;
     let mut smooth_scale = 1.0f64;
     let mut smooth_rotation = 0.0f64;
+    let mut velocity_x = 0.0f64;
+    let mut velocity_y = 0.0f64;
     let mut x_points = Vec::new();
     let mut y_points = Vec::new();
     let mut scale_x_points = Vec::new();
@@ -8093,8 +8095,10 @@ fn track_center_motion(
         }
         if frame_index > 0 {
             let frame_offset = frame_index * frame_size;
-            let guess_x = smooth_x.round() as isize;
-            let guess_y = smooth_y.round() as isize;
+            let guess_x = (smooth_x + velocity_x).round() as isize;
+            let guess_y = (smooth_y + velocity_y).round() as isize;
+            let previous_x = smooth_x;
+            let previous_y = smooth_y;
             let mut best_x = guess_x;
             let mut best_y = guess_y;
             let mut best_scale = smooth_scale;
@@ -8207,8 +8211,12 @@ fn track_center_motion(
                 smooth_y = smooth_y * 0.55 + best_y as f64 * 0.45;
                 smooth_scale = (smooth_scale * 0.7 + best_scale * 0.3).clamp(0.75, 1.35);
                 radius = (radius - 1).max(12);
+                velocity_x = smooth_x - previous_x;
+                velocity_y = smooth_y - previous_y;
             } else {
                 radius = (radius + 6).min(48);
+                velocity_x *= 0.7;
+                velocity_y *= 0.7;
             }
         }
         let tracked_frame = frame_confidences
