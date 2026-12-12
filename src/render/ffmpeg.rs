@@ -658,7 +658,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 8;
+const CACHE_SCHEMA_VERSION: u32 = 9;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -5110,8 +5110,11 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
             EffectKind::Pixelate => {
                 let size =
                     effect_amount_expression(clip, effect, "pixelate", "size", 8.0, time_origin);
+                // Round every step to even dimensions: the downscale/upscale
+                // roundtrip otherwise produces odd or off-by-a-few-pixel
+                // frames that break chroma-subsampled encoders downstream.
                 filters.push(format!(
-                    "scale=w='max(1,trunc(iw/({size})))':h='max(1,trunc(ih/({size})))':eval=frame,scale=w='iw*({size})':h='ih*({size})':flags=neighbor:eval=frame"
+                    "scale=w='max(2,trunc(iw/({size})/2)*2)':h='max(2,trunc(ih/({size})/2)*2)':eval=frame,scale=w='max(2,trunc(iw*({size})/2)*2)':h='max(2,trunc(ih*({size})/2)*2)':flags=neighbor:eval=frame"
                 ));
             }
             EffectKind::Stabilize => {
@@ -5396,7 +5399,17 @@ fn video_filter_chain(
     filters.push(format!("trim=end={}", format_number(exact_duration)));
     filters.push("setpts=PTS-STARTPTS".into());
     filters.extend(primary_transform_filters(project, clip));
+    let has_effects = clip.effects.iter().any(|effect| effect.enabled);
     filters.extend(effect_filters(clip, 0.0, project.frame_rate));
+    if has_effects {
+        // Some effects (pixelate, lens distortion) resample the frame and can
+        // drift the dimensions by a few pixels. Snap the frame back to the
+        // exact canvas size so downstream concat/xfade inputs stay uniform.
+        filters.push(format!(
+            "scale={}x{}",
+            project.canvas.width, project.canvas.height
+        ));
+    }
     filters.push(format!("format={}", config.pixel_format));
     filters.join(",")
 }
