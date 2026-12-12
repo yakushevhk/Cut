@@ -2291,3 +2291,116 @@ fn export_embeds_caption_track_subtitles() {
     let _ = std::fs::remove_file(media);
     let _ = std::fs::remove_file(output);
 }
+
+#[test]
+fn export_animates_audio_pan() {
+    let unique = format!("rustcut-pan-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x64:rate=10:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-pix_fmt",
+            "yuv420p",
+            "-shortest",
+            media.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let mut project = Project::new("pan-project", "pan", 64, 64, 10.0);
+    let mut source = clip("pan-source", 0.0, 2.0);
+    source.asset.path = media.to_string_lossy().into_owned();
+    source.keyframes = vec![KeyframeTrack {
+        property: "pan".into(),
+        points: vec![
+            Keyframe {
+                time: 0.0,
+                value: -1.0,
+                easing: Easing::Linear,
+                bezier: None,
+            },
+            Keyframe {
+                time: 2.0,
+                value: 1.0,
+                easing: Easing::Linear,
+                bezier: None,
+            },
+        ],
+    }];
+    project.tracks.push(Track {
+        id: "video-pan".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![source],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let raw = std::env::temp_dir().join(&unique).with_extension("s16le");
+    let decoded = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-i",
+            output.to_str().unwrap(),
+            "-vn",
+            "-f",
+            "s16le",
+            "-acodec",
+            "pcm_s16le",
+            raw.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(decoded.status.success());
+    let bytes = std::fs::read(&raw).unwrap();
+    let samples: Vec<i16> = bytes
+        .chunks_exact(2)
+        .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect();
+    let left: Vec<i64> = samples.iter().step_by(2).map(|v| i64::from(*v)).collect();
+    let right: Vec<i64> = samples.iter().skip(1).step_by(2).map(|v| i64::from(*v)).collect();
+    let rate = 48_000usize;
+    let rms = |channel: &[i64], start: usize, end: usize| {
+        let slice = &channel[start.min(channel.len())..end.min(channel.len())];
+        (slice.iter().map(|v| v * v).sum::<i64>() as f64 / slice.len().max(1) as f64).sqrt()
+    };
+    let frames = left.len();
+    let end = (frames).min(2 * rate);
+    let early_l = rms(&left, 0, (0.6 * rate as f64) as usize);
+    let early_r = rms(&right, 0, (0.6 * rate as f64) as usize);
+    let late_l = rms(&left, (1.4 * rate as f64) as usize, end);
+    let late_r = rms(&right, (1.4 * rate as f64) as usize, end);
+    assert!(
+        early_l > early_r * 1.5,
+        "early pan should favor left: {early_l} vs {early_r}"
+    );
+    assert!(
+        late_r > late_l * 1.5,
+        "late pan should favor right: {late_r} vs {late_l}"
+    );
+}
