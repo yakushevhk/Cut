@@ -131,7 +131,7 @@ impl Default for ExportConfig {
             output_size: None,
             output_aspect: None,
             render_workers: std::thread::available_parallelism()
-                .map(|parallelism| parallelism.get().clamp(2, 4))
+                .map(|parallelism| parallelism.get().clamp(2, 8))
                 .unwrap_or(2),
             normalize_audio: false,
             tone_map_hdr: true,
@@ -322,11 +322,11 @@ pub fn export_project_gpu_with_config_cancelled(
         .ok_or_else(|| ExportError::InvalidInput("failed to open ffmpeg raw-video stdin".into()))?;
     let mut write_error = None;
     let mut cancelled_during_render = false;
-    let workers = config.render_workers.clamp(1, 4).min(frames as usize);
+    let workers = config.render_workers.clamp(1, 8).min(frames as usize);
     let stop_workers = AtomicBool::new(false);
     std::thread::scope(|scope| {
         let (sender, receiver) =
-            mpsc::channel::<(u64, Result<crate::gpu::GpuPreviewFrame, String>)>();
+            mpsc::sync_channel::<(u64, Result<crate::gpu::GpuPreviewFrame, String>)>(workers * 2);
         for worker in 0..workers {
             let sender = sender.clone();
             let project = project.clone();

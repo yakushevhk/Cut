@@ -220,7 +220,7 @@ impl Default for RustcutApp {
             export_height: 0,
             export_aspect: "original".into(),
             export_workers: std::thread::available_parallelism()
-                .map(|parallelism| parallelism.get().clamp(2, 4))
+                .map(|parallelism| parallelism.get().clamp(2, 8))
                 .unwrap_or(2),
             export_range_enabled: false,
             export_range_start: 0.0,
@@ -4545,7 +4545,7 @@ impl eframe::App for RustcutApp {
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label("render threads");
-                    for workers in [1usize, 2, 4] {
+                    for workers in [1usize, 2, 4, 8] {
                         ui.selectable_value(&mut self.export_workers, workers, workers.to_string());
                     }
                 });
