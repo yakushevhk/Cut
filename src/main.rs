@@ -254,6 +254,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             export_markers(Path::new(&project_path), Path::new(&output))?;
             println!("exported markers: {output}");
         }
+        Some("markers-import") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut markers-import PROJECT.json INPUT.(txt|csv) [OUT.json]")?;
+            let input = args
+                .next()
+                .ok_or("usage: rustcut markers-import PROJECT.json INPUT.(txt|csv) [OUT.json]")?;
+            let output = args.next().unwrap_or_else(|| project_path.clone());
+            let count = import_markers(
+                Path::new(&project_path),
+                Path::new(&input),
+                Path::new(&output),
+            )?;
+            println!("imported {count} markers into {output}");
+        }
         Some("snapshot") => {
             let project_path = args
                 .next()
@@ -515,6 +530,98 @@ fn unbundle_project(
     }
     project.save_json(&project_path)?;
     Ok(project_path)
+}
+
+fn parse_marker_time(value: &str) -> Option<f64> {
+    let value = value.trim();
+    if let Ok(seconds) = value.parse::<f64>() {
+        return (seconds.is_finite() && seconds >= 0.0).then_some(seconds);
+    }
+    let parts: Vec<&str> = value.split(':').collect();
+    let seconds: f64 = match parts.as_slice() {
+        [minutes, seconds] => minutes.parse::<f64>().ok()? * 60.0 + seconds.parse::<f64>().ok()?,
+        [hours, minutes, seconds] => {
+            hours.parse::<f64>().ok()? * 3600.0
+                + minutes.parse::<f64>().ok()? * 60.0
+                + seconds.parse::<f64>().ok()?
+        }
+        _ => return None,
+    };
+    (seconds.is_finite() && seconds >= 0.0).then_some(seconds)
+}
+
+fn import_markers(
+    project_path: &Path,
+    input: &Path,
+    output: &Path,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let mut project = Project::load_json(project_path)?;
+    let text = std::fs::read_to_string(input)?;
+    let csv = input
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("csv"));
+    let mut imported = 0usize;
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if csv {
+            if index == 0 && line.to_ascii_lowercase().starts_with("time") {
+                continue;
+            }
+            let mut fields = line.splitn(3, ',');
+            let Some(time) = fields.next().and_then(parse_marker_time) else {
+                continue;
+            };
+            let raw_name = fields.next().unwrap_or("marker").trim();
+            let unquoted = raw_name
+                .strip_prefix('"')
+                .and_then(|name| name.strip_suffix('"'))
+                .unwrap_or(raw_name);
+            let name = unquoted.replace("\"\"", "\"");
+            let color = fields
+                .next()
+                .map(str::trim)
+                .filter(|color| color.starts_with('#') && color.len() <= 9)
+                .unwrap_or("#ffcc00");
+            project.markers.push(rustcut::model::Marker {
+                id: format!("marker-{}-{imported}", project.markers.len()),
+                name: if name.is_empty() {
+                    "marker".into()
+                } else {
+                    name
+                },
+                time,
+                color: color.to_string(),
+            });
+            imported += 1;
+        } else {
+            let Some((time_text, name)) = line.split_once(char::is_whitespace) else {
+                continue;
+            };
+            let Some(time) = parse_marker_time(time_text) else {
+                continue;
+            };
+            project.markers.push(rustcut::model::Marker {
+                id: format!("marker-{}-{imported}", project.markers.len()),
+                name: {
+                    let name = name.trim();
+                    if name.is_empty() {
+                        "marker".into()
+                    } else {
+                        name.to_string()
+                    }
+                },
+                time,
+                color: "#ffcc00".into(),
+            });
+            imported += 1;
+        }
+    }
+    project.save_json(output)?;
+    Ok(imported)
 }
 
 fn export_markers(project_path: &Path, output: &Path) -> Result<(), Box<dyn std::error::Error>> {

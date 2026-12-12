@@ -89,6 +89,7 @@ cargo run -- gpu-snapshot project.json 4.0 gpu-frame.png
 cargo run -- gpu-export project.json output.mp4 [START END]
 cargo run -- bundle project.json project-bundle.tar.gz
 cargo run -- markers-export project.json markers.csv
+cargo run -- markers-import project.json markers.csv [project-out.json]
 cargo run -- edl-export project.json timeline.edl
 cargo run -- otio-export project.json timeline.otio
 cargo run -- otio-import timeline.otio project.json
