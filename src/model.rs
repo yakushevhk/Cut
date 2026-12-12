@@ -568,6 +568,8 @@ pub enum EffectKind {
     FadeOut,
     ChromaKey,
     Lut,
+    Levels,
+    Vibrance,
     VocalRemoval,
     VocalIsolation,
     Deinterlace,

@@ -5198,6 +5198,27 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                     format_number(4.0 - amount.min(0.8))
                 ));
             }
+            EffectKind::Levels => {
+                let black_in = number_param(&effect.params, "black_in", 0.0).clamp(0.0, 1.0);
+                let white_in = number_param(&effect.params, "white_in", 1.0).clamp(0.0, 1.0);
+                let black_out = number_param(&effect.params, "black_out", 0.0).clamp(0.0, 1.0);
+                let white_out = number_param(&effect.params, "white_out", 1.0).clamp(0.0, 1.0);
+                let gamma = number_param(&effect.params, "gamma", 1.0).clamp(0.1, 10.0);
+                filters.push(format!(
+                    "colorlevels=rimin={}:gimin={}:bimin={}:rimax={}:gimax={}:bimax={}:romin={}:gomin={}:bomin={}:romax={}:gomax={}:bomax={}",
+                    format_number(black_in), format_number(black_in), format_number(black_in),
+                    format_number(white_in), format_number(white_in), format_number(white_in),
+                    format_number(black_out), format_number(black_out), format_number(black_out),
+                    format_number(white_out), format_number(white_out), format_number(white_out)
+                ));
+                if (gamma - 1.0).abs() > 0.001 {
+                    filters.push(format!("gamma=gamma={}", format_number(gamma)));
+                }
+            }
+            EffectKind::Vibrance => {
+                let intensity = number_param(&effect.params, "intensity", 0.3).clamp(-2.0, 2.0);
+                filters.push(format!("vibrance=intensity={}", format_number(intensity)));
+            }
             EffectKind::Deinterlace => {
                 let mode = number_param(&effect.params, "mode", 0.0).round() as i64;
                 filters.push(format!("yadif=mode={}", mode.clamp(0, 3)));
