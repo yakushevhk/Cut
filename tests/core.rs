@@ -3388,3 +3388,35 @@ fn export_supports_relative_output_paths() {
     let _ = std::fs::remove_dir_all(&unique);
     let _ = std::fs::remove_dir_all(format!("{unique}/.rustcut-render-cache"));
 }
+
+#[test]
+fn gpu_export_matches_cpu_timeline_duration() {
+    let unique = format!("rustcut-gpuparity-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    let mut second = clip("second", 1.0, 1.0);
+    second.asset.path = media.to_string_lossy().into_owned();
+    project.tracks[0].clips[0].duration = 1.0;
+    project.tracks[0].clips[0].transition_out = Some(rustcut::model::Transition {
+        id: "tr".into(),
+        kind: rustcut::model::TransitionKind::Dissolve,
+        duration: 0.2,
+        alignment: rustcut::model::TransitionAlignment::Center,
+    });
+    project.tracks[0].clips.push(second);
+    if rustcut::gpu::render_project_gpu_preview(&project, 0.5, 1.0).is_err() {
+        return;
+    }
+    let gpu_output = std::env::temp_dir().join(&unique).with_extension("gpu.mp4");
+    rustcut::render::export_project_gpu_with_config(
+        &project,
+        &gpu_output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let gpu_duration = probe_duration(&gpu_output);
+    assert!(
+        (gpu_duration - 2.0).abs() < 0.45,
+        "gpu export duration {gpu_duration}, expected 2.0"
+    );
+}
