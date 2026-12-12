@@ -1711,7 +1711,7 @@ fn blur_fill_video_graph(
 ) -> String {
     let temporal = temporal_video_prefix(project, clip, missing_pre_seconds, missing_post_seconds);
     let mut foreground_pre = Vec::new();
-    if let Some(crop) = crop_filter(clip) {
+    if let Some(crop) = animated_crop_filter(clip, project.frame_rate) {
         foreground_pre.push(crop);
     }
     if let Some(mask) = mask_filter(clip, true, 0.0) {
@@ -2370,7 +2370,7 @@ fn push_preview_media_layer(
         clip.transform.anchor_y
     };
     let mut overlay_prefilters = Vec::new();
-    if let Some(crop) = crop_filter(clip) {
+    if let Some(crop) = animated_crop_filter(clip, project.frame_rate) {
         overlay_prefilters.push(crop);
     }
     if let Some(mask) = mask_filter(clip, false, time - clip.timeline_start) {
@@ -2792,11 +2792,12 @@ fn append_visual_composite_filters(
                 keyframed_time_expression_with_var(clip, "opacity", clip.opacity, 0.0, "T")
             );
             let mut effect_prefix = effect_filters(clip, clip.timeline_start, project.frame_rate);
-            if let Some(crop) = crop_filter(clip) {
+            if let Some(crop) = animated_crop_filter(clip, project.frame_rate) {
                 effect_prefix.insert(0, crop);
             }
             if let Some(mask) = mask_filter(clip, false, clip.timeline_start) {
-                let position = usize::from(crop_filter(clip).is_some());
+                let position =
+                    usize::from(animated_crop_filter(clip, project.frame_rate).is_some());
                 effect_prefix.insert(position, mask);
             }
             if clip.transform.flip_horizontal {
@@ -3826,7 +3827,7 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<Stri
 
 pub fn clip_visual_prefilters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String> {
     let mut filters = Vec::new();
-    if let Some(crop) = crop_filter(clip) {
+    if let Some(crop) = animated_crop_filter(clip, frame_rate) {
         filters.push(crop);
     }
     if let Some(mask) = mask_filter(clip, false, time_origin) {
@@ -3840,6 +3841,80 @@ pub fn clip_visual_prefilters(clip: &Clip, time_origin: f64, frame_rate: f64) ->
         filters.push("vflip".into());
     }
     filters
+}
+
+fn animated_crop_filter(clip: &Clip, frame_rate: f64) -> Option<String> {
+    let animated = ["left", "right", "top", "bottom"].iter().any(|parameter| {
+        let property = format!("crop.{parameter}");
+        clip.keyframes
+            .iter()
+            .any(|track| track.property == property && track.points.len() > 1)
+    });
+    if !animated {
+        return crop_filter(clip);
+    }
+    let crop_value = |clip: &Clip, parameter: &str, time: f64| {
+        let property = format!("crop.{parameter}");
+        let value = clip
+            .keyframes
+            .iter()
+            .find(|track| track.property == property)
+            .and_then(|track| sample_keyframes(&track.points, time))
+            .unwrap_or(match parameter {
+                "left" => clip.crop.left,
+                "right" => clip.crop.right,
+                "top" => clip.crop.top,
+                _ => clip.crop.bottom,
+            });
+        value.clamp(0.0, 0.95)
+    };
+    let crop_values = |clip: &Clip, time: f64| {
+        let mut left = crop_value(clip, "left", time);
+        let mut right = crop_value(clip, "right", time);
+        let mut top = crop_value(clip, "top", time);
+        let mut bottom = crop_value(clip, "bottom", time);
+        if left + right > 0.95 {
+            let scale = 0.95 / (left + right).max(0.000_001);
+            left *= scale;
+            right *= scale;
+        }
+        if top + bottom > 0.95 {
+            let scale = 0.95 / (top + bottom).max(0.000_001);
+            top *= scale;
+            bottom *= scale;
+        }
+        (left, right, top, bottom)
+    };
+    let duration = clip.duration.max(0.001);
+    let step = (1.0 / frame_rate.clamp(1.0, 120.0)).max(duration / 240.0);
+    let steps = (duration / step).ceil().max(1.0) as usize;
+    let mut commands = String::new();
+    for index in 0..=steps {
+        let start = index as f64 * step;
+        let end = ((index + 1) as f64 * step).min(duration.max(step));
+        let (left, right, top, bottom) = crop_values(clip, start.min(duration));
+        commands.push_str(&format!(
+            "{}-{} [enter] crop@clipcrop w iw*(1-{}-{}),[enter] crop@clipcrop h ih*(1-{}-{}),[enter] crop@clipcrop x iw*{},[enter] crop@clipcrop y ih*{};",
+            format_number(start),
+            format_number(end.max(start + 0.000_001)),
+            format_number(left),
+            format_number(right),
+            format_number(top),
+            format_number(bottom),
+            format_number(left),
+            format_number(top),
+        ));
+    }
+    let (left, right, top, bottom) = crop_values(clip, 0.0);
+    Some(format!(
+        "sendcmd='{commands}',crop@clipcrop=w='iw*(1-{}-{})':h='ih*(1-{}-{})':x='iw*{}':y='ih*{}'",
+        format_number(left),
+        format_number(right),
+        format_number(top),
+        format_number(bottom),
+        format_number(left),
+        format_number(top),
+    ))
 }
 
 fn crop_filter(clip: &Clip) -> Option<String> {
@@ -4938,7 +5013,7 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
     if let Some(color) = input_color_normalize_filter(clip, config) {
         filters.push(color);
     }
-    if let Some(crop) = crop_filter(clip) {
+    if let Some(crop) = animated_crop_filter(clip, project.frame_rate) {
         filters.push(crop);
     }
     if let Some(mask) = mask_filter(clip, true, 0.0) {

@@ -1474,6 +1474,14 @@ fn bake_animated_gpu_filters(clip: &Clip, local_time: f64) -> Clip {
                     }
                 }
             }
+        } else if let Some(property) = track.property.strip_prefix("crop.") {
+            match property {
+                "left" => baked.crop.left = value,
+                "right" => baked.crop.right = value,
+                "top" => baked.crop.top = value,
+                "bottom" => baked.crop.bottom = value,
+                _ => {}
+            }
         } else if let Some(property) = track.property.strip_prefix("mask.")
             && let Some(mask) = &mut baked.mask
         {
@@ -1501,7 +1509,9 @@ fn bake_animated_gpu_filters(clip: &Clip, local_time: f64) -> Clip {
         }
     }
     baked.keyframes.retain(|track| {
-        !track.property.starts_with("effect.") && !track.property.starts_with("mask.")
+        !track.property.starts_with("effect.")
+            && !track.property.starts_with("mask.")
+            && !track.property.starts_with("crop.")
     });
     baked
 }
