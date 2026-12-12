@@ -6407,6 +6407,29 @@ impl eframe::App for RustcutApp {
                                 ));
                             }
                         }
+                        if let Some(selected) = &self.selected_clip
+                            && let Some((_, clip)) = project.find_clip(selected)
+                            && let Some(mask) = &clip.mask
+                        {
+                            let mask_rect = Rect::from_min_size(
+                                Pos2::new(
+                                    response.rect.left()
+                                        + mask.x as f32 * response.rect.width(),
+                                    response.rect.top()
+                                        + mask.y as f32 * response.rect.height(),
+                                ),
+                                Vec2::new(
+                                    mask.width as f32 * response.rect.width(),
+                                    mask.height as f32 * response.rect.height(),
+                                ),
+                            );
+                            ui.painter().rect_stroke(
+                                mask_rect,
+                                0.0,
+                                Stroke::new(1.5_f32, Color32::from_rgb(60, 220, 255)),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
                         if let Some((center_x, center_y)) = self.motion_center {
                             let center = Pos2::new(
                                 response.rect.left() + center_x as f32 * response.rect.width(),
