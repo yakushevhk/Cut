@@ -13,7 +13,13 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
 - **Preview** — live composited frame at the playhead, rendered in a
   background thread so the interface never freezes. Playback is
   wall-clock accurate: the playhead tracks real time even when frame
-  rendering is slower than realtime on CPU-only machines.
+  rendering is slower than realtime on CPU-only machines. The panel
+  sizes itself to the window and letterboxes any canvas aspect.
+- **Audio playback** — on play, the project's full audio mix (all
+  tracks, volume/pan/keyframe automation) renders to a temp wav in the
+  background and plays in sync from the playhead offset; the mix is
+  rebuilt after any edit. Machines without an audio device degrade
+  silently to video-only.
 - **Inspector** — per-clip editing:
   - opacity/volume sliders (coalesced into single undo steps)
   - speed presets 0.5x/1x/2x/4x
@@ -27,6 +33,7 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
   - crop steppers
   - effects: list with remove buttons + scrollable picker of 28 video
     effects
+  - masks: one-click rectangle/ellipse/linear mask add/remove
   - text input for text clips, applied live through the command engine
 - **Timeline** — colored clips per asset type, white selection border,
   drag to move, drag edges to trim, snapping to playhead/edges/zero,
@@ -53,6 +60,10 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
 | ctrl+s / ctrl+o | save / open project |
 | m | add marker at playhead |
 
+The transport bar also exposes: add video/audio track, close gap at
+playhead, split — mirroring the keyboard-driven workflow for mouse
+users.
+
 ## Verification harness
 
 Mouse input cannot be injected into the nested-weston development
@@ -60,7 +71,8 @@ environment, so the studio exposes a debug control channel on
 `127.0.0.1:7899` — one command per line:
 `play pause toggle scrub T split undo redo save export exportfmt FMT
 zoomin zoomout scroll PX select T trim START END copy paste
-rippledelete delete transition KIND keyframe PROP marker state`
+rippledelete delete transition KIND keyframe PROP marker state addtrack
+reverse closegap`
 
 Every editing interaction above was verified end-to-end through this
 channel against the same code paths the input handlers use.
