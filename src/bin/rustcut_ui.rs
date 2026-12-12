@@ -6419,16 +6419,10 @@ impl eframe::App for RustcutApp {
                                     _ => None,
                                 };
                                 if let Some(effect_name) = effect_name {
-                                    let parameter = if effect_name == "brightness" {
-                                        "brightness"
-                                    } else if effect_name == "contrast" {
-                                        "contrast"
-                                    } else if effect_name == "saturation" {
-                                        "saturation"
-                                    } else if effect_name == "gamma" {
-                                        "gamma"
-                                    } else {
+                                    let parameter = if effect_name == "hue_rotate" {
                                         "degrees"
+                                    } else {
+                                        "amount"
                                     };
                                     properties.push(format!(
                                         "effect.{effect_name}.{parameter}"

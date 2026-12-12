@@ -3600,8 +3600,22 @@ fn effect_amount_expression(
     default: f64,
     time_origin: f64,
 ) -> String {
-    let base = number_param(&effect.params, parameter, default);
-    let property = format!("effect.{effect_name}.{parameter}");
+    let base = number_param(
+        &effect.params,
+        parameter,
+        number_param(&effect.params, "amount", default),
+    );
+    let specific_property = format!("effect.{effect_name}.{parameter}");
+    let amount_property = format!("effect.{effect_name}.amount");
+    let property = if clip
+        .keyframes
+        .iter()
+        .any(|track| track.property == specific_property)
+    {
+        specific_property
+    } else {
+        amount_property
+    };
     keyframed_time_expression_with_var(clip, &property, base, time_origin, "t")
 }
 

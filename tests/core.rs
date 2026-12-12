@@ -1,5 +1,5 @@
 use rustcut::model::{
-    AssetRef, AssetType, Clip, Crop, Easing, Keyframe, KeyframeTrack, Marker, Mask, MaskKind,
+    AssetRef, AssetType, Clip, Crop, Easing, Effect, EffectKind, Keyframe, KeyframeTrack, Marker, Mask, MaskKind,
     Project, Track, TrackKind, Transform, Transition, TransitionKind,
 };
 use rustcut::{Command, CommandEngine};
@@ -988,6 +988,82 @@ fn hdr_export_converts_color_metadata() {
     assert!(metadata.contains("yuv420p10le"), "{metadata}");
     assert!(metadata.contains("smpte2084"), "{metadata}");
     assert!(metadata.contains("bt2020"), "{metadata}");
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}
+
+
+#[test]
+fn brightness_amount_effect_changes_exported_video() {
+    let unique = format!("rustcut-brightness-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=gray:size=64x64:rate=10:duration=0.4",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("brightness-project", "brightness", 64, 64, 10.0);
+    let mut bright_clip = clip("bright", 0.0, 0.4);
+    bright_clip.asset.path = media.to_string_lossy().into_owned();
+    bright_clip.effects.push(Effect {
+        id: "brightness".into(),
+        kind: EffectKind::Brightness,
+        enabled: true,
+        params: serde_json::json!({"amount": 0.25}),
+    });
+    project.tracks.push(Track {
+        id: "video-brightness".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![bright_clip],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project(&project, &output).unwrap();
+    let frame = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            "0.1",
+            "-i",
+            output.to_str().unwrap(),
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "pipe:1",
+        ])
+        .output()
+        .unwrap();
+    assert!(frame.status.success());
+    assert_eq!(frame.stdout.len(), 64 * 64 * 3);
+    let mean = frame.stdout.iter().map(|byte| *byte as f64).sum::<f64>()
+        / frame.stdout.len() as f64;
+    assert!(mean > 145.0, "brightness effect was not applied: mean {mean}");
     let _ = std::fs::remove_file(media);
     let _ = std::fs::remove_file(output);
 }
