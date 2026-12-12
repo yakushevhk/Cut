@@ -89,6 +89,7 @@ struct RustcutApp {
     effects_clipboard: Vec<Effect>,
     keyframes_clipboard: Vec<KeyframeTrack>,
     paste_insert_mode: bool,
+    speed_rate_stretch: bool,
     auto_proxy: bool,
     status: String,
     preview_time: f64,
@@ -193,6 +194,7 @@ impl Default for RustcutApp {
             effects_clipboard: Vec::new(),
             keyframes_clipboard: Vec::new(),
             paste_insert_mode: false,
+            speed_rate_stretch: true,
             auto_proxy: true,
             status: "open a project file or start with out/demo.project.json".into(),
             preview_time: -1.0,
@@ -5502,21 +5504,36 @@ impl eframe::App for RustcutApp {
                                 .add(egui::Slider::new(&mut speed, 0.1..=4.0).text("speed"))
                                 .changed()
                             {
-                                self.execute(Command::SetSpeed {
-                                    clip_id: selected.clone(),
-                                    speed,
-                                });
+                                if self.speed_rate_stretch {
+                                    self.execute(Command::SetSpeedPreserveSource {
+                                        clip_id: selected.clone(),
+                                        speed,
+                                    });
+                                } else {
+                                    self.execute(Command::SetSpeed {
+                                        clip_id: selected.clone(),
+                                        speed,
+                                    });
+                                }
                             }
                             ui.horizontal_wrapped(|ui| {
                                 for preset in [0.25, 0.5, 1.0, 2.0, 4.0] {
                                     if ui.small_button(format!("{preset}x")).clicked() {
-                                        self.execute(Command::SetSpeed {
-                                            clip_id: selected.clone(),
-                                            speed: preset,
-                                        });
+                                        if self.speed_rate_stretch {
+                                            self.execute(Command::SetSpeedPreserveSource {
+                                                clip_id: selected.clone(),
+                                                speed: preset,
+                                            });
+                                        } else {
+                                            self.execute(Command::SetSpeed {
+                                                clip_id: selected.clone(),
+                                                speed: preset,
+                                            });
+                                        }
                                     }
                                 }
                             });
+                            ui.checkbox(&mut self.speed_rate_stretch, "rate stretch duration");
                             let mut fit_mode = clip.fit_mode;
                             egui::ComboBox::from_label("canvas fit")
                                 .selected_text(match fit_mode {

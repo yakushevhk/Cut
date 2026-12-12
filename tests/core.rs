@@ -1401,6 +1401,23 @@ fn duplicate_places_copy_after_source_without_overlap() {
 }
 
 #[test]
+fn rate_stretch_speed_preserves_source_range() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::SetSpeedPreserveSource {
+            clip_id: "a".into(),
+            speed: 2.0,
+        })
+        .unwrap();
+    let clip = &engine.project().tracks[0].clips[0];
+    assert_eq!(clip.speed, 2.0);
+    assert!((clip.source_duration() - 2.0).abs() < 0.000_001);
+    assert!((clip.duration - 1.0).abs() < 0.000_001);
+    assert!(engine.undo());
+    assert_eq!(engine.project().tracks[0].clips[0].duration, 2.0);
+}
+
+#[test]
 fn transition_alignment_controls_handle_distribution() {
     let mut transition = Transition {
         id: "aligned".into(),

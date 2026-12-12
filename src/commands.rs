@@ -184,6 +184,10 @@ pub enum Command {
         clip_id: String,
         speed: f64,
     },
+    SetSpeedPreserveSource {
+        clip_id: String,
+        speed: f64,
+    },
     SetReverse {
         clip_id: String,
         reverse: bool,
@@ -1103,6 +1107,13 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetSpeed { clip_id, speed } => {
             mutate_clip(project, &clip_id, |clip| clip.speed = speed)?;
+        }
+        Command::SetSpeedPreserveSource { clip_id, speed } => {
+            mutate_clip(project, &clip_id, |clip| {
+                let source_duration = clip.source_duration();
+                clip.speed = speed;
+                clip.duration = (source_duration / speed.max(0.000_001)).max(0.001);
+            })?;
         }
         Command::SetReverse { clip_id, reverse } => {
             mutate_clip(project, &clip_id, |clip| clip.reverse = reverse)?;
