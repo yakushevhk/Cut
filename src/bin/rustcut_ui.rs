@@ -1267,6 +1267,7 @@ impl RustcutApp {
         let base_x = target_clip.transform.x;
         let base_y = target_clip.transform.y;
         let base_scale = target_clip.transform.scale_x;
+        let base_rotation = target_clip.transform.rotation_degrees;
         let invert = target_is_primary;
         std::thread::spawn(move || {
             let center = self_motion_center;
@@ -1279,6 +1280,7 @@ impl RustcutApp {
                 base_x,
                 base_y,
                 base_scale,
+                base_rotation,
                 invert,
             )
             .map(|tracks| (clip_id, tracks));
@@ -7317,6 +7319,7 @@ fn track_center_motion(
     base_x: f64,
     base_y: f64,
     base_scale: f64,
+    base_rotation: f64,
     invert: bool,
 ) -> Result<Vec<KeyframeTrack>, String> {
     let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
@@ -7414,10 +7417,12 @@ fn track_center_motion(
     let mut smooth_x = center_x;
     let mut smooth_y = center_y;
     let mut smooth_scale = 1.0f64;
+    let mut smooth_rotation = 0.0f64;
     let mut x_points = Vec::new();
     let mut y_points = Vec::new();
     let mut scale_x_points = Vec::new();
     let mut scale_y_points = Vec::new();
+    let mut rotation_points = Vec::new();
     let x_scale = canvas_width as f64 / width as f64;
     let y_scale = canvas_height as f64 / height as f64;
     for frame_index in 0..frame_count {
@@ -7479,6 +7484,45 @@ fn track_center_motion(
                     }
                 }
             }
+            let mut best_rotation = smooth_rotation;
+            let half = template_size as f64 / 2.0;
+            for degrees in [-8.0f64, 0.0, 8.0] {
+                let rotation = (smooth_rotation + degrees).to_radians();
+                let cos = rotation.cos();
+                let sin = rotation.sin();
+                let sample_at = |tx: usize, ty: usize| {
+                    let local_x = (tx as f64 - half) * best_scale;
+                    let local_y = (ty as f64 - half) * best_scale;
+                    let sample_x = best_x as f64 + local_x * cos - local_y * sin;
+                    let sample_y = best_y as f64 + local_x * sin + local_y * cos;
+                    frames[frame_offset
+                        + (sample_y.round() as usize).min(height - 1) * width
+                        + (sample_x.round() as usize).min(width - 1)] as f64
+                };
+                let mut candidate_sum = 0.0;
+                let mut sample_count = 0usize;
+                for ty in (0..template_size).step_by(2) {
+                    for tx in (0..template_size).step_by(2) {
+                        candidate_sum += sample_at(tx, ty);
+                        sample_count += 1;
+                    }
+                }
+                let candidate_mean = candidate_sum / sample_count.max(1) as f64;
+                let mut error = 0.0;
+                for ty in (0..template_size).step_by(2) {
+                    for tx in (0..template_size).step_by(2) {
+                        let template_value = frames[(start_y + ty) * width + start_x + tx] as f64
+                            - template_sample_mean;
+                        let candidate_value = sample_at(tx, ty) - candidate_mean;
+                        error += (template_value - candidate_value).abs();
+                    }
+                }
+                if error < best_error {
+                    best_error = error;
+                    best_rotation = smooth_rotation + degrees;
+                }
+            }
+            smooth_rotation = (smooth_rotation * 0.7 + best_rotation * 0.3).clamp(-45.0, 45.0);
             smooth_x = smooth_x * 0.55 + best_x as f64 * 0.45;
             smooth_y = smooth_y * 0.55 + best_y as f64 * 0.45;
             smooth_scale = (smooth_scale * 0.7 + best_scale * 0.3).clamp(0.75, 1.35);
@@ -7517,6 +7561,12 @@ fn track_center_motion(
                 easing: Easing::Linear,
                 bezier: None,
             });
+            rotation_points.push(Keyframe {
+                time,
+                value: base_rotation + direction * smooth_rotation,
+                easing: Easing::Linear,
+                bezier: None,
+            });
         }
     }
     Ok(vec![
@@ -7535,6 +7585,10 @@ fn track_center_motion(
         KeyframeTrack {
             property: "transform.scale_y".into(),
             points: scale_y_points,
+        },
+        KeyframeTrack {
+            property: "transform.rotation_degrees".into(),
+            points: rotation_points,
         },
     ])
 }
@@ -7789,8 +7843,9 @@ mod tests {
             keyframes: Vec::new(),
             group_id: None,
         };
-        let tracks = track_center_motion(&clip, 12.0, 320, 180, None, 0.0, 0.0, 1.0, true).unwrap();
-        assert_eq!(tracks.len(), 4);
+        let tracks =
+            track_center_motion(&clip, 12.0, 320, 180, None, 0.0, 0.0, 1.0, 0.0, true).unwrap();
+        assert_eq!(tracks.len(), 5);
         assert!(tracks[0].points.len() >= 8);
         assert!(tracks[1].points.len() >= 8);
     }
