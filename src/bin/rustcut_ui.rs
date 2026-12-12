@@ -365,6 +365,73 @@ impl RustcutApp {
         }
     }
 
+    fn detect_audio_beats(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let Some((track, clip)) = project
+            .tracks
+            .iter()
+            .filter(|track| track.kind == TrackKind::Audio)
+            .flat_map(|track| track.clips.iter().map(move |clip| (track, clip)))
+            .find(|(_, clip)| {
+                clip.asset.media_type == AssetType::Audio
+                    && clip.timeline_start <= self.playhead
+                    && self.playhead < clip.end()
+            })
+            .or_else(|| {
+                project
+                    .tracks
+                    .iter()
+                    .filter(|track| track.kind == TrackKind::Audio)
+                    .flat_map(|track| track.clips.iter().map(move |clip| (track, clip)))
+                    .find(|(_, clip)| clip.asset.media_type == AssetType::Audio)
+            })
+        else {
+            self.status = "no audio clip available for beat detection".into();
+            return;
+        };
+        let _ = track;
+        match detect_beat_times(&clip.asset.path) {
+            Ok(times) => {
+                let speed = clip.speed.max(0.000_001);
+                let mut commands = Vec::new();
+                let mut count = 0usize;
+                for source_time in times {
+                    let local_time = if clip.reverse {
+                        (clip.source_out() - source_time) / speed
+                    } else {
+                        (source_time - clip.source_in) / speed
+                    };
+                    if !(0.0..clip.duration).contains(&local_time) {
+                        continue;
+                    }
+                    count += 1;
+                    commands.push(Command::AddMarker {
+                        marker: Marker {
+                            id: unique_id("beat"),
+                            name: format!("B{count}"),
+                            time: clip.timeline_start + local_time,
+                            color: "#22d3ee".into(),
+                        },
+                    });
+                    if count >= 200 {
+                        break;
+                    }
+                }
+                if commands.is_empty() {
+                    self.status = "no beats detected in clip range".into();
+                } else {
+                    let total = commands.len();
+                    self.execute(Command::Batch { commands });
+                    self.status = format!("added {total} beat markers");
+                }
+            }
+            Err(error) => self.status = format!("beat detection failed: {error}"),
+        }
+    }
+
     fn open_compound_clip(&mut self, clip: &Clip) {
         if clip.asset.media_type != AssetType::Compound {
             return;
@@ -3714,6 +3781,9 @@ impl eframe::App for RustcutApp {
                                     color: "#ffcc33".into(),
                                 },
                             });
+                        }
+                        if ui.small_button("detect beats").clicked() {
+                            self.detect_audio_beats();
                         }
                     });
                     let mut remove_marker = None;
@@ -7593,6 +7663,88 @@ fn track_center_motion(
     ])
 }
 
+fn detect_beat_times(path: &str) -> Result<Vec<f64>, String> {
+    let output = ProcessCommand::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            path,
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "8000",
+            "-f",
+            "f32le",
+            "pipe:1",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    if output.stdout.len() < 4096 {
+        return Err("not enough audio samples for beat detection".into());
+    }
+    let (chunks, _) = output.stdout.as_chunks::<4>();
+    let samples = chunks
+        .iter()
+        .map(|bytes| f32::from_le_bytes(*bytes))
+        .collect::<Vec<_>>();
+    Ok(onset_times_from_samples(&samples, 8000.0))
+}
+
+fn onset_times_from_samples(samples: &[f32], sample_rate: f64) -> Vec<f64> {
+    const WINDOW: usize = 1024;
+    const HOP: usize = 512;
+    let frame_count = samples.len().saturating_sub(WINDOW) / HOP;
+    if frame_count < 8 {
+        return Vec::new();
+    }
+    let mut energies = Vec::with_capacity(frame_count);
+    for frame in 0..frame_count {
+        let start = frame * HOP;
+        let energy = samples[start..start + WINDOW]
+            .iter()
+            .map(|sample| f64::from(sample * sample))
+            .sum::<f64>()
+            / WINDOW as f64;
+        energies.push(energy);
+    }
+    let mut flux = vec![0.0; frame_count];
+    for index in 1..frame_count {
+        flux[index] = (energies[index] - energies[index - 1]).max(0.0);
+    }
+    let mean = flux.iter().sum::<f64>() / frame_count as f64;
+    let variance = flux
+        .iter()
+        .map(|value| {
+            let delta = value - mean;
+            delta * delta
+        })
+        .sum::<f64>()
+        / frame_count as f64;
+    let threshold = mean + variance.sqrt() * 1.15;
+    let min_spacing_frames = (0.22 * sample_rate / HOP as f64).ceil() as usize;
+    let mut peaks = Vec::new();
+    let mut last_peak = 0usize;
+    for index in 2..frame_count.saturating_sub(2) {
+        let value = flux[index];
+        if value < threshold
+            || value <= flux[index - 1]
+            || value < flux[index + 1]
+            || (!peaks.is_empty() && index - last_peak < min_spacing_frames)
+        {
+            continue;
+        }
+        peaks.push((index as f64 * HOP as f64 + WINDOW as f64 * 0.5) / sample_rate);
+        last_peak = index;
+    }
+    peaks
+}
+
 fn extract_waveform_cached(path: &str, buckets: usize) -> Result<Vec<f64>, String> {
     let cache_dir = cache_directory("waveforms");
     std::fs::create_dir_all(&cache_dir).map_err(|error| error.to_string())?;
@@ -7848,5 +8000,22 @@ mod tests {
         assert_eq!(tracks.len(), 5);
         assert!(tracks[0].points.len() >= 8);
         assert!(tracks[1].points.len() >= 8);
+    }
+
+    #[test]
+    fn onset_detector_finds_repeated_impulse_peaks() {
+        let sample_rate = 8000.0;
+        let mut samples = vec![0.0f32; sample_rate as usize * 3];
+        for beat in 0..6 {
+            let center = ((0.25 + beat as f64 * 0.45) * sample_rate) as usize;
+            for offset in 0..24 {
+                if center + offset < samples.len() {
+                    samples[center + offset] = if offset % 2 == 0 { 0.8 } else { -0.8 };
+                }
+            }
+        }
+        let times = onset_times_from_samples(&samples, sample_rate);
+        assert!(times.len() >= 4, "times: {times:?}");
+        assert!(times.iter().any(|time| (*time - 0.25).abs() < 0.08));
     }
 }
