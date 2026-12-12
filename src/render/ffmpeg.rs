@@ -1,5 +1,6 @@
 use crate::animation::{
     animated_property, clip_volume_expression, ffmpeg_keyframed_expression, master_volume_filter,
+    sample_keyframes,
 };
 use crate::model::{
     BlendMode, Clip, EffectKind, MaskKind, Project, Transition, TransitionKind, ValidationError,
@@ -3592,6 +3593,61 @@ fn crop_filter(clip: &Clip) -> Option<String> {
     })
 }
 
+fn effect_instance_name(effect: &crate::model::Effect) -> String {
+    format!(
+        "fx{:x}",
+        stable_hash_bytes(effect.id.as_bytes(), 0xfeed_u64)
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn keyframed_sendcmd_prefix(
+    clip: &Clip,
+    effect: &crate::model::Effect,
+    effect_name: &str,
+    parameter: &str,
+    default: f64,
+    filter_name: &str,
+    frame_rate: f64,
+    minimum: f64,
+    maximum: f64,
+) -> Option<(String, String)> {
+    let property = format!("effect.{effect_name}.{parameter}");
+    let track = clip
+        .keyframes
+        .iter()
+        .find(|track| track.property == property && track.points.len() > 1)?;
+    let instance = effect_instance_name(effect);
+    let target = format!("{filter_name}@{instance}");
+    let duration = clip.duration.max(0.001);
+    let step = (1.0 / frame_rate.clamp(1.0, 120.0)).max(duration / 240.0);
+    let steps = (duration / step).ceil().max(1.0) as usize;
+    let mut commands = String::new();
+    for index in 0..=steps {
+        let start = index as f64 * step;
+        let end = ((index + 1) as f64 * step).min(duration.max(step));
+        let value = sample_keyframes(&track.points, start.min(duration))
+            .unwrap_or_else(|| number_param(&effect.params, parameter, default))
+            .clamp(minimum, maximum);
+        commands.push_str(&format!(
+            "{}-{} [enter] {target} {parameter} {};",
+            format_number(start),
+            format_number(end.max(start + 0.000_001)),
+            format_number(value)
+        ));
+    }
+    let initial = sample_keyframes(&track.points, 0.0)
+        .unwrap_or_else(|| number_param(&effect.params, parameter, default))
+        .clamp(minimum, maximum);
+    Some((
+        format!(
+            "sendcmd='{commands}',{target}={parameter}={}",
+            format_number(initial)
+        ),
+        instance,
+    ))
+}
+
 fn effect_amount_expression(
     clip: &Clip,
     effect: &crate::model::Effect,
@@ -3657,7 +3713,7 @@ fn selective_color_filter(effect: &crate::model::Effect) -> String {
     format!("selectivecolor=correction_method=relative:{range}='{correction}'")
 }
 
-pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, _frame_rate: f64) -> Vec<String> {
+pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String> {
     let mut filters = Vec::new();
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
         match effect.kind {
@@ -3765,8 +3821,14 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, _frame_rate: f64
                 filters.push(selective_color_filter(effect));
             }
             EffectKind::Blur => {
-                let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
-                filters.push(format!("gblur=sigma={}", format_number(sigma)));
+                if let Some((filter, _)) = keyframed_sendcmd_prefix(
+                    clip, effect, "blur", "sigma", 2.0, "gblur", frame_rate, 0.1, 100.0,
+                ) {
+                    filters.push(filter);
+                } else {
+                    let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
+                    filters.push(format!("gblur=sigma={}", format_number(sigma)));
+                }
             }
             EffectKind::Sharpen => {
                 let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 3.0);
@@ -4045,8 +4107,14 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                 filters.push(corner_pin_filter(clip, effect, time_origin, frame_rate));
             }
             EffectKind::Blur => {
-                let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
-                filters.push(format!("gblur=sigma={}", format_number(sigma)));
+                if let Some((filter, _)) = keyframed_sendcmd_prefix(
+                    clip, effect, "blur", "sigma", 2.0, "gblur", frame_rate, 0.1, 100.0,
+                ) {
+                    filters.push(filter);
+                } else {
+                    let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
+                    filters.push(format!("gblur=sigma={}", format_number(sigma)));
+                }
             }
             EffectKind::Sharpen => {
                 let amount = number_param(&effect.params, "amount", 1.0).clamp(0.0, 3.0);
