@@ -2753,6 +2753,7 @@ impl RustcutApp {
                     source_in: 0.0,
                     speed: 1.0,
                     reverse: false,
+                    loop_source: false,
                     optical_flow: false,
                     fit_mode: rustcut::model::FitMode::Fit,
                     crop: Crop::default(),
@@ -2918,6 +2919,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            loop_source: false,
             optical_flow: false,
             fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
@@ -3022,6 +3024,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            loop_source: false,
             optical_flow: false,
             fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
@@ -3102,6 +3105,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            loop_source: false,
             optical_flow: false,
             fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
@@ -3217,6 +3221,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            loop_source: false,
             optical_flow: false,
             fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
@@ -3534,6 +3539,7 @@ impl RustcutApp {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            loop_source: false,
             optical_flow: false,
             fit_mode: rustcut::model::FitMode::Fit,
             crop: Crop::default(),
@@ -6149,6 +6155,17 @@ impl eframe::App for RustcutApp {
                                 self.execute(Command::SetReverse {
                                     clip_id: selected.clone(),
                                     reverse,
+                                });
+                            }
+                            let mut loop_source = clip.loop_source;
+                            if ui
+                                .checkbox(&mut loop_source, "loop source")
+                                .on_hover_text("repeat the source media when the clip outlasts it")
+                                .changed()
+                            {
+                                self.execute(Command::SetLoopSource {
+                                    clip_id: selected.clone(),
+                                    loop_source,
                                 });
                             }
                             let mut optical_flow = clip.optical_flow;
@@ -11194,6 +11211,7 @@ fn template_text_clip(
         source_in: 0.0,
         speed: 1.0,
         reverse: false,
+        loop_source: false,
         optical_flow: false,
         fit_mode: FitMode::Fit,
         crop: Crop::default(),
@@ -11770,6 +11788,7 @@ mod tests {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            loop_source: false,
             optical_flow: false,
             fit_mode: FitMode::Fit,
             crop: Crop::default(),
@@ -11842,6 +11861,7 @@ mod tests {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            loop_source: false,
             optical_flow: false,
             fit_mode: FitMode::Fit,
             crop: Crop::default(),

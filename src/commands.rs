@@ -196,6 +196,10 @@ pub enum Command {
         clip_id: String,
         reverse: bool,
     },
+    SetLoopSource {
+        clip_id: String,
+        loop_source: bool,
+    },
     SetOpticalFlow {
         clip_id: String,
         optical_flow: bool,
@@ -1117,6 +1121,7 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 source_in: 0.0,
                 speed: 1.0,
                 reverse: false,
+                loop_source: false,
                 optical_flow: false,
                 fit_mode: crate::model::FitMode::Fit,
                 crop: crate::model::Crop::default(),
@@ -1161,6 +1166,12 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetReverse { clip_id, reverse } => {
             mutate_clip(project, &clip_id, |clip| clip.reverse = reverse)?;
+        }
+        Command::SetLoopSource {
+            clip_id,
+            loop_source,
+        } => {
+            mutate_clip(project, &clip_id, |clip| clip.loop_source = loop_source)?;
         }
         Command::SetOpticalFlow {
             clip_id,

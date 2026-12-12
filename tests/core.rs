@@ -22,6 +22,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
         source_in: 0.0,
         speed: 1.0,
         reverse: false,
+        loop_source: false,
         optical_flow: false,
         fit_mode: rustcut::model::FitMode::Fit,
         crop: Crop::default(),
@@ -3943,4 +3944,25 @@ fn mean_volume_db(path: &std::path::Path) -> f64 {
         .and_then(|tail| tail.split_whitespace().next())
         .and_then(|value| value.parse::<f64>().ok())
         .unwrap_or(0.0)
+}
+
+#[test]
+fn export_loop_source_repeats_media_to_full_duration() {
+    let unique = format!("rustcut-loop-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].clips[0].duration = 2.5;
+    project.tracks[0].clips[0].loop_source = true;
+    let output = std::env::temp_dir().join(format!("rustcut-loop-out-{}.mp4", std::process::id()));
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 2.5).abs() < 0.08,
+        "looped export must reach the full clip duration, got {duration}"
+    );
 }

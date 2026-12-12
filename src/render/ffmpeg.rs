@@ -478,7 +478,7 @@ fn preflight_media_bounds(project: &Project) -> Result<(), ExportError> {
                         clip.id, clip.source_in, media_duration
                     )));
                 }
-                if !clip.reverse {
+                if !clip.reverse && !clip.loop_source {
                     let consumed = if speed_ramp_track(clip).is_some() {
                         crate::animation::speed_ramp_source_offset(clip, clip.duration)
                     } else {
@@ -1809,9 +1809,13 @@ fn clip_handle_timing(clip: &Clip, pre_extension: f64, post_extension: f64) -> C
         .ok()
         .map(|info| info.duration);
     let actual_source_start = desired_source_start.max(0.0);
-    let actual_source_end = media_duration
-        .map(|duration| desired_source_end.min(duration))
-        .unwrap_or(desired_source_end);
+    let actual_source_end = if clip.loop_source {
+        desired_source_end
+    } else {
+        media_duration
+            .map(|duration| desired_source_end.min(duration))
+            .unwrap_or(desired_source_end)
+    };
     let source_duration = (actual_source_end - actual_source_start).max(0.001);
     let missing_pre_seconds = ((actual_source_start - desired_source_start) / clip.speed).max(0.0);
     let missing_post_seconds = ((desired_source_end - actual_source_end) / clip.speed).max(0.0);
@@ -3698,9 +3702,13 @@ fn render_clip(
         .ok()
         .map(|info| info.duration);
     let actual_source_start = desired_source_start.max(0.0);
-    let actual_source_end = media_duration
-        .map(|duration| desired_source_end.min(duration))
-        .unwrap_or(desired_source_end);
+    let actual_source_end = if clip.loop_source {
+        desired_source_end
+    } else {
+        media_duration
+            .map(|duration| desired_source_end.min(duration))
+            .unwrap_or(desired_source_end)
+    };
     let source_duration = (actual_source_end - actual_source_start).max(0.001);
     let missing_pre_seconds = ((actual_source_start - desired_source_start) / clip.speed).max(0.0);
     let missing_post_seconds = ((desired_source_end - actual_source_end) / clip.speed).max(0.0);
@@ -3720,17 +3728,58 @@ fn render_clip(
             format_number(project.frame_rate)
         ));
     } else {
-        if matches!(clip.asset.media_type, crate::model::AssetType::Image) {
-            args.push("-loop".into());
-            args.push("1".into());
+        let looped_concat_list = if clip.loop_source
+            && !matches!(clip.asset.media_type, crate::model::AssetType::Image)
+        {
+            // Looping is assembled through the concat demuxer with per-entry
+            // inpoint directives: every iteration replays exactly the used
+            // source window with continuous timestamps. A plain -stream_loop
+            // restarts timestamps and breaks downstream duration accounting.
+            let iteration_length = media_duration
+                .map(|duration| (duration - actual_source_start).max(0.01))
+                .unwrap_or(source_duration);
+            let iterations = (source_duration / iteration_length).ceil() as usize + 1;
+            if iterations > 1 && media_duration.is_some() {
+                let list_path = output.with_extension("looplist.txt");
+                let entry = format!(
+                    "file '{}'\ninpoint {}",
+                    escape_concat_path(Path::new(&clip.asset.path)),
+                    format_number(actual_source_start)
+                );
+                let listing = vec![entry; iterations.min(256)].join("\n");
+                if fs::write(&list_path, listing).is_ok() {
+                    Some(list_path)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
         } else {
-            args.push("-ss".into());
-            args.push(format_time(actual_source_start));
+            None
+        };
+        if let Some(list_path) = &looped_concat_list {
+            args.extend([
+                "-f".into(),
+                "concat".into(),
+                "-safe".into(),
+                "0".into(),
+                "-i".into(),
+                list_path.to_string_lossy().into_owned(),
+            ]);
+        } else {
+            if matches!(clip.asset.media_type, crate::model::AssetType::Image) {
+                args.push("-loop".into());
+                args.push("1".into());
+            } else {
+                args.push("-ss".into());
+                args.push(format_time(actual_source_start));
+            }
+            args.push("-t".into());
+            args.push(format_time(source_duration));
+            args.push("-i".into());
+            args.push(clip.asset.path.clone());
         }
-        args.push("-t".into());
-        args.push(format_time(source_duration));
-        args.push("-i".into());
-        args.push(clip.asset.path.clone());
     }
     let has_audio = !is_text_clip && probe_has_audio(&clip.asset.path)?;
     if !has_audio {

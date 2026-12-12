@@ -412,6 +412,10 @@ pub struct Clip {
     pub speed: f64,
     #[serde(default)]
     pub reverse: bool,
+    /// Repeat the source media when the clip duration times speed consumes
+    /// more source time than the media has, instead of freezing or failing.
+    #[serde(default)]
+    pub loop_source: bool,
     #[serde(default)]
     pub optical_flow: bool,
     #[serde(default)]
@@ -622,6 +626,7 @@ impl Clip {
             source_in: 0.0,
             speed: 1.0,
             reverse: false,
+            loop_source: false,
             optical_flow: false,
             fit_mode: FitMode::Fit,
             crop: Crop::default(),

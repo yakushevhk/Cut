@@ -159,6 +159,7 @@ fn empty_clip(id: String, name: String, path: String, media_type: AssetType) -> 
         source_in: 0.0,
         speed: 1.0,
         reverse: false,
+        loop_source: false,
         optical_flow: false,
         fit_mode: crate::model::FitMode::Fit,
         crop: Crop::default(),

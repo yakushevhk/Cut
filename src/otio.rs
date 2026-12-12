@@ -247,6 +247,7 @@ pub fn read_otio(json_text: &str) -> Result<Project, String> {
                     .and_then(|value| value.get("reverse"))
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                loop_source: false,
                 optical_flow: false,
                 fit_mode: crate::model::FitMode::Fit,
                 crop: Crop::default(),
@@ -324,6 +325,7 @@ mod tests {
             source_in: 0.25,
             speed: 1.0,
             reverse: false,
+            loop_source: false,
             optical_flow: false,
             fit_mode: crate::model::FitMode::Fit,
             crop: Crop::default(),
@@ -384,6 +386,7 @@ mod tests {
                 source_in: 0.25,
                 speed: 1.0,
                 reverse: false,
+                loop_source: false,
                 optical_flow: false,
                 fit_mode: crate::model::FitMode::Fit,
                 crop: Crop::default(),

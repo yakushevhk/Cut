@@ -530,6 +530,14 @@ fn parse_edit_operation(
             clip_id: clip_id()?,
             reverse: matches!(arg(args, 2, operation)?.as_str(), "1" | "true" | "on" | "yes"),
         },
+        "loop" => EditCommand::SetLoopSource {
+            clip_id: clip_id()?,
+            loop_source: true,
+        },
+        "unloop" => EditCommand::SetLoopSource {
+            clip_id: clip_id()?,
+            loop_source: false,
+        },
         "optical-flow" => EditCommand::SetOpticalFlow {
             clip_id: clip_id()?,
             optical_flow: matches!(arg(args, 2, operation)?.as_str(), "1" | "true" | "on" | "yes"),
@@ -1187,6 +1195,7 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
         source_in: 0.0,
         speed: 1.0,
         reverse: false,
+        loop_source: false,
         optical_flow: false,
         fit_mode: rustcut::model::FitMode::Fit,
         crop: Crop::default(),
@@ -1422,6 +1431,7 @@ fn make_clip(
         source_in,
         speed,
         reverse: false,
+        loop_source: false,
         optical_flow: false,
         fit_mode: rustcut::model::FitMode::Fit,
         crop: Crop::default(),
