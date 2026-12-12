@@ -609,16 +609,15 @@ fn export_project_with_depth(
                 .map(|(_, prepared)| prepared.clone())
         })
         .collect();
-    if let Some(track_id) = primary_track_id.as_deref() {
-        if let Some(track) = prepared_project
+    if let Some(track) = primary_track_id.as_deref().and_then(|track_id| {
+        prepared_project
             .tracks
             .iter()
             .find(|track| track.id == track_id)
             .cloned()
-        {
-            for clip in &mut prepared_clips {
-                apply_track_audio(&track, clip);
-            }
+    }) {
+        for clip in &mut prepared_clips {
+            apply_track_audio(&track, clip);
         }
     }
     let result = export_inner(
