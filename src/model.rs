@@ -47,6 +47,7 @@ impl std::error::Error for ValidationError {}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Project {
+    #[serde(default)]
     pub schema_version: u32,
     pub id: String,
     pub name: String,
@@ -77,9 +78,11 @@ pub struct Track {
     pub id: String,
     pub name: String,
     pub kind: TrackKind,
+    #[serde(default)]
     pub muted: bool,
     #[serde(default)]
     pub solo: bool,
+    #[serde(default)]
     pub locked: bool,
     #[serde(default = "default_track_volume")]
     pub volume: f64,
@@ -346,6 +349,10 @@ pub struct Crop {
     pub bottom: f64,
 }
 
+fn default_clip_opacity() -> f64 {
+    1.0
+}
+
 fn default_clip_enabled() -> bool {
     true
 }
@@ -374,6 +381,7 @@ pub enum FitMode {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Clip {
     pub id: String,
+    #[serde(default)]
     pub name: String,
     #[serde(default = "default_clip_enabled")]
     pub enabled: bool,
@@ -402,12 +410,17 @@ pub struct Clip {
     pub transition_out: Option<Transition>,
     #[serde(default)]
     pub blend_mode: BlendMode,
+    #[serde(default)]
     pub transform: Transform,
+    #[serde(default = "default_clip_opacity")]
     pub opacity: f64,
+    #[serde(default = "default_clip_opacity")]
     pub volume: f64,
     #[serde(default)]
     pub pan: f64,
+    #[serde(default)]
     pub effects: Vec<Effect>,
+    #[serde(default)]
     pub keyframes: Vec<KeyframeTrack>,
     #[serde(default)]
     pub group_id: Option<String>,
@@ -468,7 +481,9 @@ impl Default for Transform {
 pub struct Effect {
     pub id: String,
     pub kind: EffectKind,
+    #[serde(default = "default_clip_enabled")]
     pub enabled: bool,
+    #[serde(default)]
     pub params: Value,
 }
 

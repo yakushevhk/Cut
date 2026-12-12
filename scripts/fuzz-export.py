@@ -42,6 +42,33 @@ for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
             ovc['blend_mode']=random.choice(['screen','multiply','overlay','add','darken'])
         ov['clips']=[ovc]
         d['tracks'].append(ov)
+    # random audio track clips — sometimes extending past the primary end
+    audio_end=0.0
+    if random.random()<0.6:
+        at=json.loads(json.dumps(base['tracks'][0]))
+        at['id']='au'+str(seed)
+        at['kind']='audio'
+        aclips=[]
+        nac=random.randint(1,3)
+        tpos=0.0
+        for j in range(nac):
+            ac=json.loads(json.dumps(base['tracks'][0]['clips'][0]))
+            ac['id']=f'ac{seed}-{j}'
+            ac['duration']=round(random.uniform(0.2,1.2),2)
+            ac['timeline_start']=round(tpos,2)
+            ac['source_in']=0.0
+            ac['speed']=1.0
+            ac['reverse']=False
+            ac.pop('transition_out',None)
+            ac.pop('effects',None)
+            if random.random()<0.4:
+                ac['volume']=round(random.uniform(0.2,1.0),2)
+            aclips.append(ac)
+            tpos+=ac['duration']
+            if random.random()<0.3: tpos+=0.15  # audio gap
+        at['clips']=aclips
+        d['tracks'].append(at)
+        audio_end=aclips[-1]['timeline_start']+aclips[-1]['duration']
     p=f'/tmp/fz{seed}.json'
     json.dump(d, open(p,'w'))
     out=f'/tmp/fz{seed}.mp4'
@@ -56,6 +83,7 @@ for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
     expected=max(c['timeline_start']+c['duration'] for c in clips)
     if has_overlay:
         expected=max(expected,0.6)  # overlay track clip always spans 0..0.6
+    expected=max(expected,audio_end)
     status='ok' if ok and dur and abs(dur-expected)<0.35 else 'MISMATCH'
     if not ok: status='FAIL'
     print(f'seed{seed}: {status} expected={expected:.2f} got={dur}')
