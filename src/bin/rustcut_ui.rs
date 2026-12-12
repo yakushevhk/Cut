@@ -1756,6 +1756,91 @@ impl RustcutApp {
         };
     }
 
+    fn start_face_blur_tracking(&mut self) {
+        let Some(selected) = self.selected_clip.clone() else {
+            self.status = "select a primary video clip for face blur".into();
+            return;
+        };
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let Some((source_track, source_clip)) = project
+            .find_clip(&selected)
+            .map(|(track, clip)| (track.clone(), clip.clone()))
+        else {
+            return;
+        };
+        let Some(primary_track) = project.primary_video_track() else {
+            self.status = "face blur requires a primary video track".into();
+            return;
+        };
+        if source_track.id != primary_track.id || source_clip.asset.media_type != AssetType::Video {
+            self.status = "select the primary video clip to blur faces in".into();
+            return;
+        }
+        let overlay_track = project
+            .tracks
+            .iter()
+            .find(|track| {
+                track.id != primary_track.id
+                    && matches!(track.kind, TrackKind::Video | TrackKind::Sticker)
+                    && !track.locked
+            })
+            .cloned();
+        let mut commands = Vec::new();
+        let track_id = if let Some(track) = &overlay_track {
+            track.id.clone()
+        } else {
+            let track_id = unique_id("face-blur-track");
+            commands.push(Command::AddTrack {
+                track: Track {
+                    id: track_id.clone(),
+                    name: "Face blur".into(),
+                    kind: TrackKind::Video,
+                    muted: false,
+                    solo: false,
+                    locked: false,
+                    volume: 1.0,
+                    volume_keyframes: Vec::new(),
+                    ducking: 0.0,
+                    height: 42.0,
+                    clips: Vec::new(),
+                },
+                index: None,
+            });
+            track_id
+        };
+        let mut blur_clip = source_clip.clone();
+        blur_clip.id = unique_id("face-blur");
+        blur_clip.name = "Tracked face blur".into();
+        blur_clip.transition_out = None;
+        blur_clip.volume = 0.0;
+        blur_clip.mask = Some(Mask {
+            kind: MaskKind::Ellipse,
+            x: 0.5,
+            y: 0.5,
+            width: 0.16,
+            height: 0.16,
+            feather: 0.04,
+            rotation_degrees: 0.0,
+            points: Vec::new(),
+            invert: false,
+        });
+        let mut pixelate = make_effect(EffectKind::Pixelate);
+        pixelate.params = json!({"size": 18.0});
+        blur_clip.effects.push(pixelate);
+        let blur_clip_id = blur_clip.id.clone();
+        commands.push(Command::AddClip {
+            track_id,
+            clip: blur_clip,
+        });
+        self.execute(Command::Batch { commands });
+        self.selected_clip = Some(blur_clip_id);
+        self.motion_track_mask = true;
+        self.start_face_tracking();
+    }
+
     fn start_face_tracking(&mut self) {
         let Some(selected) = self.selected_clip.clone() else {
             return;
@@ -5362,6 +5447,9 @@ impl eframe::App for RustcutApp {
                                     }
                                     if ui.small_button("face track").clicked() {
                                         self.start_face_tracking();
+                                    }
+                                    if ui.small_button("face blur").clicked() {
+                                        self.start_face_blur_tracking();
                                     }
                                     ui.checkbox(&mut self.motion_track_mask, "mask");
                                     ui.checkbox(&mut self.motion_position_only, "reframe x/y");
