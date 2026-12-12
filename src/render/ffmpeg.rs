@@ -631,7 +631,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 5;
+const CACHE_SCHEMA_VERSION: u32 = 7;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -684,7 +684,7 @@ fn clip_segment_cache_path(
             hash = stable_hash_bytes(duration.as_nanos().to_string().as_bytes(), hash);
         }
     }
-    cache_dir.join(format!("segment-{hash:016x}.ts"))
+    cache_dir.join(format!("segment-{hash:016x}.mkv"))
 }
 
 fn gap_cache_path(
@@ -704,7 +704,7 @@ fn gap_cache_path(
         config.pixel_format
     );
     cache_dir.join(format!(
-        "gap-{:016x}.ts",
+        "gap-{:016x}.mkv",
         stable_hash_bytes(key.as_bytes(), 0)
     ))
 }
@@ -3601,6 +3601,18 @@ fn render_clip(
             format_number(missing_post_seconds)
         ));
     }
+    // Trim the audio stream to the exact segment length at sample precision.
+    // Lossy audio codecs encode in fixed-size frames, so without this the
+    // container ends slightly after the video and the concat demuxer drifts
+    // later segments later and later.
+    if !audio_filter.is_empty() {
+        audio_filter.push(',');
+    }
+    audio_filter.push_str("apad");
+    audio_filter.push_str(&format!(
+        ",atrim=end={}",
+        format_time(clip.duration + pre_extension + post_extension)
+    ));
     let use_blur_fill = clip.fit_mode == crate::model::FitMode::BlurFill;
     if use_blur_fill {
         args.extend([
@@ -3643,16 +3655,16 @@ fn render_clip(
         "-pix_fmt".into(),
         "yuv420p".into(),
         "-c:a".into(),
-        "aac".into(),
-        "-b:a".into(),
-        "192k".into(),
+        "pcm_s16le".into(),
         "-ar".into(),
         "48000".into(),
         "-ac".into(),
         "2".into(),
+        "-t".into(),
+        format_time(clip.duration + pre_extension + post_extension),
         "-shortest".into(),
         "-f".into(),
-        "mpegts".into(),
+        "matroska".into(),
         output.to_string_lossy().into_owned(),
     ]);
     run_ffmpeg(&args, &format!("clip {}", clip.id))
@@ -3701,16 +3713,14 @@ fn render_gap(
             "-pix_fmt".into(),
             "yuv420p".into(),
             "-c:a".into(),
-            "aac".into(),
-            "-b:a".into(),
-            "192k".into(),
+            "pcm_s16le".into(),
             "-ar".into(),
             "48000".into(),
             "-ac".into(),
             "2".into(),
             "-shortest".into(),
             "-f".into(),
-            "mpegts".into(),
+            "matroska".into(),
             output.to_string_lossy().into_owned(),
         ],
         "timeline gap",
@@ -5311,11 +5321,16 @@ fn video_filter_chain(
         filters.push(format!("setpts=PTS/{}", format_number(clip.speed)));
     }
     filters.push(format!("fps={}", format_number(project.frame_rate)));
-    if optical_flow_retime {
-        let padded_duration = clip.duration + pre_extension + post_extension + 0.05;
-        filters.push(format!("trim=end={}", format_number(padded_duration)));
-        filters.push("setpts=PTS-STARTPTS".into());
+    // Normalize every segment to an exact frame count. Source frame rates
+    // rarely match the project rate, so the fps filter alone leaves each
+    // segment slightly long or short; those errors accumulate across concat.
+    let exact_duration = clip.duration + pre_extension + post_extension;
+    let pad_frames = (exact_duration * project.frame_rate).ceil() as u32 + 1;
+    if pad_frames > 0 {
+        filters.push(format!("tpad=stop_mode=clone:stop={pad_frames}"));
     }
+    filters.push(format!("trim=end={}", format_number(exact_duration)));
+    filters.push("setpts=PTS-STARTPTS".into());
     filters.extend(primary_transform_filters(project, clip));
     filters.extend(effect_filters(clip, 0.0, project.frame_rate));
     filters.push(format!("format={}", config.pixel_format));
