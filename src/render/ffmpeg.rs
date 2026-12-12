@@ -1694,6 +1694,10 @@ fn render_primary_filter(
     ]);
     args.extend(video_quality_args(config));
     push_color_metadata(&mut args, config);
+    // xfade output length derives from stream timestamps and overshoots the
+    // exact timeline by up to one frame when a transition ends exactly on a
+    // media boundary, so clamp the composition to the exact timeline length.
+    args.extend(["-t".into(), format_time(current_timeline_duration)]);
     args.push(output.to_string_lossy().into_owned());
     run_ffmpeg(&args, "primary timeline transition composition")
 }
