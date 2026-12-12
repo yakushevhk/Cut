@@ -1069,12 +1069,53 @@ fn composite_positional_gpu_transition(
             | Kind::SqueezeV
             | Kind::Pixelize
             | Kind::HBlur
+            | Kind::FadeGrays
     ) {
         return Ok(None);
     }
     let outgoing_rgba = compositor.composite(width, height, &[outgoing])?;
     let incoming_rgba = compositor.composite(width, height, &[incoming])?;
     let progress = progress.clamp(0.0, 1.0);
+    if transition.kind == Kind::FadeGrays {
+        let desaturate = (progress * std::f64::consts::PI).sin();
+        let mut rgba = vec![0_u8; width as usize * height as usize * 4];
+        for pixel in 0..(width as usize * height as usize) {
+            let index = pixel * 4;
+            for channel in 0..3 {
+                let outgoing_color = outgoing_rgba[index + channel] as f64;
+                let incoming_color = incoming_rgba[index + channel] as f64;
+                let outgoing_gray = u32::from(outgoing_rgba[index]) as f64 * 0.2126
+                    + u32::from(outgoing_rgba[index + 1]) as f64 * 0.7152
+                    + u32::from(outgoing_rgba[index + 2]) as f64 * 0.0722;
+                let incoming_gray = u32::from(incoming_rgba[index]) as f64 * 0.2126
+                    + u32::from(incoming_rgba[index + 1]) as f64 * 0.7152
+                    + u32::from(incoming_rgba[index + 2]) as f64 * 0.0722;
+                let outgoing_value =
+                    outgoing_color * (1.0 - desaturate) + outgoing_gray * desaturate;
+                let incoming_value =
+                    incoming_color * (1.0 - desaturate) + incoming_gray * desaturate;
+                rgba[index + channel] =
+                    (outgoing_value * (1.0 - progress) + incoming_value * progress).round() as u8;
+            }
+            rgba[index + 3] = (outgoing_rgba[index + 3] as f64 * (1.0 - progress)
+                + incoming_rgba[index + 3] as f64 * progress)
+                .round() as u8;
+        }
+        return Ok(Some(GpuLayer {
+            width,
+            height,
+            pixels: rgba,
+            x: 0.0,
+            y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            anchor_x: 0.5,
+            anchor_y: 0.5,
+            rotation_degrees: 0.0,
+            opacity: 1.0,
+            blend_mode: crate::model::BlendMode::Normal,
+        }));
+    }
     if transition.kind == Kind::HBlur {
         let mut blended = vec![0_u8; width as usize * height as usize * 4];
         for index in 0..blended.len() {
