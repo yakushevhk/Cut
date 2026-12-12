@@ -204,6 +204,60 @@ impl Default for RustcutApp {
 }
 
 impl RustcutApp {
+    fn export_current_frame_gpu(&mut self) {
+        let Some(project) = self.project().cloned() else {
+            self.status = "open a project first".into();
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("PNG image", &["png"])
+            .set_file_name("gpu-frame.png")
+            .save_file()
+        else {
+            return;
+        };
+        match rustcut::gpu::render_project_gpu_preview(&project, self.playhead, 1.0) {
+            Ok(frame) => {
+                let raw_path = path.with_extension(format!("gpu-{}.raw", std::process::id()));
+                let result = std::fs::write(&raw_path, &frame.rgba)
+                    .map_err(|error| error.to_string())
+                    .and_then(|_| {
+                        let output = ProcessCommand::new("ffmpeg")
+                            .args([
+                                "-hide_banner",
+                                "-loglevel",
+                                "error",
+                                "-y",
+                                "-f",
+                                "rawvideo",
+                                "-pix_fmt",
+                                "rgba",
+                                "-s",
+                                &format!("{}x{}", frame.width, frame.height),
+                                "-i",
+                                &raw_path.to_string_lossy(),
+                                "-frames:v",
+                                "1",
+                            ])
+                            .arg(&path)
+                            .output()
+                            .map_err(|error| error.to_string())?;
+                        if output.status.success() {
+                            Ok(())
+                        } else {
+                            Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+                        }
+                    });
+                let _ = std::fs::remove_file(&raw_path);
+                match result {
+                    Ok(()) => self.status = "GPU frame exported".into(),
+                    Err(error) => self.status = format!("GPU frame encode failed: {error}"),
+                }
+            }
+            Err(error) => self.status = format!("GPU frame render unavailable: {error}"),
+        }
+    }
+
     fn open_project(&mut self, path: PathBuf) {
         match Project::load_json(&path) {
             Ok(project) => {
@@ -3289,6 +3343,9 @@ impl eframe::App for RustcutApp {
                 }
                 if ui.small_button("frame").clicked() {
                     self.export_current_frame();
+                }
+                if ui.small_button("gpu frame").clicked() {
+                    self.export_current_frame_gpu();
                 }
                 let export_button = ui.add_enabled(
                     self.export_task.is_none(),
