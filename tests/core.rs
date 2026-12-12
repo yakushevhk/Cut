@@ -3615,3 +3615,45 @@ fn export_concat_timeline_is_frame_exact_across_many_clips() {
         "concat of ten 0.2s clips must total 2.0s, got {duration}"
     );
 }
+
+#[test]
+fn export_supports_long_chained_transitions() {
+    let unique = format!("rustcut-chain-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    let template = project.tracks[0].clips[0].clone();
+    project.tracks[0].clips.clear();
+    let kinds = [
+        rustcut::model::TransitionKind::Dissolve,
+        rustcut::model::TransitionKind::WipeLeft,
+        rustcut::model::TransitionKind::SlideUp,
+    ];
+    for index in 0..8u32 {
+        let mut clip = template.clone();
+        clip.id = format!("chain-{index}");
+        clip.timeline_start = index as f64 * 0.2;
+        clip.duration = 0.2;
+        clip.source_in = 0.0;
+        if index < 7 {
+            clip.transition_out = Some(rustcut::model::Transition {
+                id: format!("chain-tr-{index}"),
+                kind: kinds[index as usize % kinds.len()],
+                duration: 0.1,
+                alignment: rustcut::model::TransitionAlignment::Center,
+            });
+        }
+        project.tracks[0].clips.push(clip);
+    }
+    let output = std::env::temp_dir().join(&unique).with_extension("mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .expect("chained transition export");
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 1.6).abs() < 0.15,
+        "eight 0.2s clips should total 1.6s, got {duration}"
+    );
+}
