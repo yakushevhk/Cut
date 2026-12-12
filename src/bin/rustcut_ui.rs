@@ -1100,6 +1100,66 @@ impl RustcutApp {
         };
     }
 
+    fn apply_ken_burns(&mut self, variant: &str) {
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(clip) = self
+            .project()
+            .and_then(|project| project.find_clip(&selected))
+            .map(|(_, clip)| clip.clone())
+        else {
+            return;
+        };
+        if !matches!(clip.asset.media_type, AssetType::Image | AssetType::Video) {
+            self.status = "select an image or video clip for pan/zoom".into();
+            return;
+        }
+        let duration = clip.duration.max(0.01);
+        let (start_scale, end_scale, start_x, end_x, start_y, end_y) = match variant {
+            "out" => (1.15, 1.0, 24.0, 0.0, -12.0, 0.0),
+            "right" => (1.08, 1.08, -36.0, 36.0, 0.0, 0.0),
+            "up" => (1.08, 1.08, 0.0, 0.0, 28.0, -28.0),
+            _ => (1.0, 1.15, 0.0, -24.0, 0.0, 12.0),
+        };
+        let point = |time, value| Keyframe {
+            time,
+            value,
+            easing: Easing::Linear,
+            bezier: None,
+        };
+        let mut keyframes = clip.keyframes.clone();
+        keyframes.retain(|track| {
+            !matches!(
+                track.property.as_str(),
+                "transform.x" | "transform.y" | "transform.scale_x" | "transform.scale_y"
+            )
+        });
+        keyframes.extend([
+            KeyframeTrack {
+                property: "transform.x".into(),
+                points: vec![point(0.0, start_x), point(duration, end_x)],
+            },
+            KeyframeTrack {
+                property: "transform.y".into(),
+                points: vec![point(0.0, start_y), point(duration, end_y)],
+            },
+            KeyframeTrack {
+                property: "transform.scale_x".into(),
+                points: vec![point(0.0, start_scale), point(duration, end_scale)],
+            },
+            KeyframeTrack {
+                property: "transform.scale_y".into(),
+                points: vec![point(0.0, start_scale), point(duration, end_scale)],
+            },
+        ]);
+        self.execute(Command::SetKeyframes {
+            clip_id: selected,
+            keyframes,
+        });
+        self.status = "pan/zoom animation applied".into();
+    }
+
     fn start_motion_tracking(&mut self) {
         let Some(selected) = self.selected_clip.clone() else {
             return;
@@ -3694,6 +3754,16 @@ impl eframe::App for RustcutApp {
                                     }
                                     if ui.small_button("speech").clicked() {
                                         self.start_text_to_speech();
+                                    }
+                                    for (label, variant) in [
+                                        ("zoom in", "in"),
+                                        ("zoom out", "out"),
+                                        ("pan right", "right"),
+                                        ("pan up", "up"),
+                                    ] {
+                                        if ui.small_button(label).clicked() {
+                                            self.apply_ken_burns(variant);
+                                        }
                                     }
                                 });
                             }
