@@ -5920,6 +5920,59 @@ impl eframe::App for RustcutApp {
                                             }
                                         }
                                     }
+                                    EffectKind::Mirror => {
+                                        let mut mode = effect_string(effect, "mode", "horizontal");
+                                        egui::ComboBox::from_label("mirror mode")
+                                            .selected_text(&mode)
+                                            .show_ui(ui, |ui| {
+                                                for value in ["horizontal", "vertical", "both"] {
+                                                    ui.selectable_value(&mut mode, value.to_string(), value);
+                                                }
+                                            });
+                                        if mode != effect_string(effect, "mode", "horizontal") {
+                                            effect.params = json!({"mode": mode});
+                                        }
+                                    }
+                                    EffectKind::LensDistortion => {
+                                        for key in ["k1", "k2"] {
+                                            let mut value = effect_amount(effect, key, 0.0);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, -1.0..=1.0).text(key))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
+                                    EffectKind::SkinSmooth => {
+                                        for (key, range, default) in [
+                                            ("radius", 0.1..=5.0, 1.6),
+                                            ("strength", -1.0..=1.0, 0.65),
+                                            ("threshold", -30.0..=30.0, 8.0),
+                                        ] {
+                                            let mut value = effect_amount(effect, key, default);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, range).text(key))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
+                                    EffectKind::Amplify => {
+                                        for (key, range, default) in [
+                                            ("radius", 1.0..=8.0, 2.0),
+                                            ("factor", 0.0..=16.0, 2.0),
+                                        ] {
+                                            let mut value = effect_amount(effect, key, default);
+                                            if ui
+                                                .add(egui::Slider::new(&mut value, range).text(key))
+                                                .changed()
+                                            {
+                                                effect.params[key] = json!(value);
+                                            }
+                                        }
+                                    }
                                     EffectKind::EdgeDetect => {
                                         for (key, label, default) in [("low", "low threshold", 0.1), ("high", "high threshold", 0.4)] {
                                             let mut value = effect_amount(effect, key, default);
@@ -6416,6 +6469,10 @@ impl eframe::App for RustcutApp {
                                     ("+selective", EffectKind::SelectiveColor),
                                     ("+corner pin", EffectKind::CornerPin),
                                     ("+chroma shift", EffectKind::ChromaticAberration),
+                                    ("+mirror", EffectKind::Mirror),
+                                    ("+lens", EffectKind::LensDistortion),
+                                    ("+skin", EffectKind::SkinSmooth),
+                                    ("+amplify", EffectKind::Amplify),
                                     ("+edges", EffectKind::EdgeDetect),
                                     ("+posterize", EffectKind::Posterize),
                                     ("+chroma", EffectKind::ChromaKey),
@@ -6541,6 +6598,11 @@ impl eframe::App for RustcutApp {
                                         ("color_balance", "green"),
                                         ("color_balance", "blue"),
                                     ],
+                                    EffectKind::LensDistortion => vec![
+                                        ("lens_distortion", "k1"),
+                                        ("lens_distortion", "k2"),
+                                    ],
+                                    EffectKind::Amplify => vec![("amplify", "factor")],
                                     _ => Vec::new(),
                                 };
                                 for (effect_name, parameter) in effect_parameters {
@@ -8069,6 +8131,8 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
                                 | (EffectKind::NoiseGate, "noise_gate")
                                 | (EffectKind::ChromaticAberration, "chromatic_aberration")
                                 | (EffectKind::ColorBalance, "color_balance")
+                                | (EffectKind::LensDistortion, "lens_distortion")
+                                | (EffectKind::Amplify, "amplify")
                         )
                     })
                     .and_then(|effect| effect.params.get(parameter))
@@ -8386,6 +8450,10 @@ fn effect_label(kind: &EffectKind) -> &'static str {
         EffectKind::SelectiveColor => "selective color",
         EffectKind::CornerPin => "corner pin",
         EffectKind::ChromaticAberration => "chromatic aberration",
+        EffectKind::Mirror => "mirror",
+        EffectKind::LensDistortion => "lens distortion",
+        EffectKind::SkinSmooth => "skin smooth",
+        EffectKind::Amplify => "amplify",
         EffectKind::EdgeDetect => "edge detect",
         EffectKind::Posterize => "posterize",
         EffectKind::FadeIn => "fade in",
@@ -8436,6 +8504,10 @@ fn make_effect(kind: EffectKind) -> Effect {
             json!({"x0": 0.0, "y0": 0.0, "x1": 1.0, "y1": 0.0, "x2": 0.0, "y2": 1.0, "x3": 1.0, "y3": 1.0})
         }
         EffectKind::ChromaticAberration => json!({"horizontal": 2.0, "vertical": 0.0}),
+        EffectKind::Mirror => json!({"mode": "horizontal"}),
+        EffectKind::LensDistortion => json!({"k1": 0.0, "k2": 0.0}),
+        EffectKind::SkinSmooth => json!({"radius": 1.6, "strength": 0.65, "threshold": 8.0}),
+        EffectKind::Amplify => json!({"radius": 2.0, "factor": 2.0}),
         EffectKind::EdgeDetect => json!({"low": 0.1, "high": 0.4}),
         EffectKind::Posterize => json!({"colors": 8.0}),
         EffectKind::ChromaKey => {

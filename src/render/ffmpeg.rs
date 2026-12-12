@@ -4256,6 +4256,68 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                     format_number(-vertical)
                 ));
             }
+            EffectKind::Mirror => {
+                let mode = effect
+                    .params
+                    .get("mode")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("horizontal");
+                let x = if mode == "vertical" { "X" } else { "W-1-X" };
+                let y = if mode == "horizontal" { "Y" } else { "H-1-Y" };
+                filters.push(format!("geq=r='r({x},{y})':g='g({x},{y})':b='b({x},{y})'"));
+            }
+            EffectKind::LensDistortion => {
+                let k1 = number_param(&effect.params, "k1", 0.0).clamp(-1.0, 1.0);
+                let k2 = number_param(&effect.params, "k2", 0.0).clamp(-1.0, 1.0);
+                let specs = vec![
+                    ("k1".into(), "k1".into(), 0.0, -1.0, 1.0, 1.0),
+                    ("k2".into(), "k2".into(), 0.0, -1.0, 1.0, 1.0),
+                ];
+                let (sendcmd, instance) = keyframed_sendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "lens_distortion",
+                    &specs,
+                    "lenscorrection",
+                    frame_rate,
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
+                filters.push(format!(
+                    "{sendcmd}lenscorrection{instance}=k1={}:k2={}:i=bilinear",
+                    format_number(k1),
+                    format_number(k2)
+                ));
+            }
+            EffectKind::SkinSmooth => {
+                let radius = number_param(&effect.params, "radius", 1.6).clamp(0.1, 5.0);
+                let strength = number_param(&effect.params, "strength", 0.65).clamp(-1.0, 1.0);
+                let threshold = number_param(&effect.params, "threshold", 8.0).clamp(-30.0, 30.0);
+                filters.push(format!(
+                    "smartblur=lr={}:ls={}:lt={}",
+                    format_number(radius),
+                    format_number(strength),
+                    format_number(threshold)
+                ));
+            }
+            EffectKind::Amplify => {
+                let radius = number_param(&effect.params, "radius", 2.0)
+                    .clamp(1.0, 63.0)
+                    .round();
+                let factor = number_param(&effect.params, "factor", 2.0).clamp(0.0, 64.0);
+                if let Some((filter, _)) = keyframed_sendcmd_prefix(
+                    clip, effect, "amplify", "factor", "factor", 2.0, "amplify", frame_rate, 0.0,
+                    64.0,
+                ) {
+                    filters.push(format!("{filter}:radius={}", format_number(radius)));
+                } else {
+                    filters.push(format!(
+                        "amplify=radius={}:factor={}",
+                        format_number(radius),
+                        format_number(factor)
+                    ));
+                }
+            }
             EffectKind::EdgeDetect => {
                 let low = number_param(&effect.params, "low", 0.1).clamp(0.0, 1.0);
                 let high = number_param(&effect.params, "high", 0.4).clamp(0.0, 1.0);
