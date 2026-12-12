@@ -55,7 +55,17 @@ for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
             ovc['mask']={'kind':random.choice(['ellipse','rectangle','linear']),'x':0.2,'y':0.2,'width':0.5,'height':0.5,'feather':0.1,'invert':False,'rotation_degrees':0.0,'points':[]}
         if random.random()<0.5:
             ovc['blend_mode']=random.choice(['screen','multiply','overlay','add','darken'])
-        ov['clips']=[ovc]
+        if random.random()<0.4:
+            # second overlay clip with a transition between them
+            ovc2=json.loads(json.dumps(ovc))
+            ovc2['id']='ovc2'+str(seed)
+            ovc2['timeline_start']=ovc['timeline_start']+ovc['duration']
+            ovc2['mask']=None
+            ovc['transition_out']={'id':'ovt'+str(seed),'kind':'dissolve','duration':min(0.2,ovc['duration']/2),'alignment':'center'}
+            ov['clips']=[ovc,ovc2]
+        else:
+            ovc.pop('transition_out',None)
+            ov['clips']=[ovc]
         d['tracks'].append(ov)
     # random audio track clips — sometimes extending past the primary end
     audio_end=0.0
@@ -97,7 +107,9 @@ for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
     # expected duration: last clip end (since no clip) — gaps included
     expected=max(c['timeline_start']+c['duration'] for c in clips)
     if has_overlay:
-        expected=max(expected,0.6)  # overlay track clip always spans 0..0.6
+        ovtrack=[tr for tr in d['tracks'] if tr['id']=='ov'+str(seed)]
+        overlay_end=max((c['timeline_start']+c['duration'] for tr in ovtrack for c in tr['clips']),default=0.0)
+        expected=max(expected,overlay_end)
     expected=max(expected,audio_end)
     status='ok' if ok and dur and abs(dur-expected)<0.35 else 'MISMATCH'
     if not ok: status='FAIL'
