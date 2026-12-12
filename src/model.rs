@@ -565,6 +565,58 @@ pub enum Easing {
 }
 
 impl Clip {
+    pub fn new_media(
+        id: impl Into<String>,
+        path: impl Into<String>,
+        media_type: AssetType,
+        timeline_start: Seconds,
+        duration: Seconds,
+    ) -> Self {
+        let id = id.into();
+        Self {
+            name: id.clone(),
+            enabled: true,
+            color: None,
+            asset: AssetRef {
+                path: path.into(),
+                proxy_path: None,
+                media_type,
+            },
+            text_content: None,
+            text_style: None,
+            timeline_start,
+            duration,
+            source_in: 0.0,
+            speed: 1.0,
+            reverse: false,
+            optical_flow: false,
+            fit_mode: FitMode::Fit,
+            crop: Crop::default(),
+            mask: None,
+            transition_out: None,
+            blend_mode: BlendMode::Normal,
+            transform: Transform::default(),
+            opacity: 1.0,
+            volume: 1.0,
+            pan: 0.0,
+            effects: Vec::new(),
+            keyframes: Vec::new(),
+            group_id: None,
+            id,
+        }
+    }
+
+    pub fn new_text(
+        id: impl Into<String>,
+        text: impl Into<String>,
+        timeline_start: Seconds,
+        duration: Seconds,
+    ) -> Self {
+        let mut clip = Self::new_media(id, "", AssetType::Text, timeline_start, duration);
+        clip.text_content = Some(text.into());
+        clip
+    }
+
     pub fn end(&self) -> Seconds {
         self.timeline_start + self.duration
     }

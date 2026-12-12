@@ -534,13 +534,63 @@ fn parse_edit_operation(
                 at: start,
             }
         }
+        "add-clip" => {
+            let track_id = arg(args, 1, operation)?;
+            let media_path = arg(args, 2, operation)?;
+            let extension = std::path::Path::new(&media_path)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .map(|extension| extension.to_ascii_lowercase())
+                .unwrap_or_default();
+            let media_type = match extension.as_str() {
+                "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "tif" => {
+                    rustcut::model::AssetType::Image
+                }
+                "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" => {
+                    rustcut::model::AssetType::Audio
+                }
+                _ => rustcut::model::AssetType::Video,
+            };
+            let start = number(arg(args, 3, operation)?, operation)?;
+            let duration = number(arg(args, 4, operation)?, operation)?;
+            let clip_id = format!(
+                "cli-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|time| time.as_nanos())
+                    .unwrap_or(0)
+            );
+            EditCommand::AddClip {
+                track_id,
+                clip: rustcut::model::Clip::new_media(
+                    clip_id, media_path, media_type, start, duration,
+                ),
+            }
+        }
+        "add-text" => {
+            let track_id = arg(args, 1, operation)?;
+            let text = arg(args, 2, operation)?;
+            let start = number(arg(args, 3, operation)?, operation)?;
+            let duration = number(arg(args, 4, operation)?, operation)?;
+            let clip_id = format!(
+                "cli-text-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|time| time.as_nanos())
+                    .unwrap_or(0)
+            );
+            EditCommand::AddClip {
+                track_id,
+                clip: rustcut::model::Clip::new_text(clip_id, text, start, duration),
+            }
+        }
         "ripple-insert" => EditCommand::RippleInsertTime {
             at: number(arg(args, 1, operation)?, operation)?,
             duration: number(arg(args, 2, operation)?, operation)?,
         },
         _ => {
             return Err(format!(
-                "unknown edit operation {operation}; expected split/move/trim-start/trim-end/opacity/volume/pan/rename/remove/duplicate/ripple-delete/slip/speed/reverse/optical-flow/enable/disable/fit-mode/close-gap/ripple-insert"
+                "unknown edit operation {operation}; expected split/move/trim-start/trim-end/opacity/volume/pan/rename/remove/duplicate/ripple-delete/slip/speed/reverse/optical-flow/enable/disable/fit-mode/close-gap/ripple-insert/add-clip/add-text"
             )
             .into())
         }
