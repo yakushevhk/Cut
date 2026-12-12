@@ -2988,6 +2988,24 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<Stri
     Some(format!("format=rgba,geq={rgb}:a='alpha(X,Y)*({coverage})'"))
 }
 
+pub fn clip_visual_prefilters(clip: &Clip, time_origin: f64) -> Vec<String> {
+    let mut filters = Vec::new();
+    if let Some(crop) = crop_filter(clip) {
+        filters.push(crop);
+    }
+    if let Some(mask) = mask_filter(clip, false, time_origin) {
+        filters.push(mask);
+    }
+    filters.extend(effect_filters(clip, time_origin));
+    if clip.transform.flip_horizontal {
+        filters.push("hflip".into());
+    }
+    if clip.transform.flip_vertical {
+        filters.push("vflip".into());
+    }
+    filters
+}
+
 fn crop_filter(clip: &Clip) -> Option<String> {
     let crop = &clip.crop;
     let active = crop.left > 0.0 || crop.right > 0.0 || crop.top > 0.0 || crop.bottom > 0.0;

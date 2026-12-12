@@ -7,6 +7,7 @@
 use crate::animation::{animated_property, speed_ramp_source_offset};
 use crate::media::probe_media;
 use crate::model::{AssetType, Clip, FitMode, Project};
+use crate::render::clip_visual_prefilters;
 use std::process::Command;
 use wgpu::util::DeviceExt;
 
@@ -504,10 +505,13 @@ fn decode_primary_layer(
         ),
         FitMode::Stretch => format!("scale={canvas_width}x{canvas_height}"),
     };
+    let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
+    let mut prefilters = clip_visual_prefilters(clip, -local_time);
+    prefilters.push(fit_filter);
     let pixels = decode_rgba_frame(
         &clip.asset.path,
         (clip.asset.media_type == AssetType::Video).then(|| clip_source_time(clip, time)),
-        &fit_filter,
+        &prefilters.join(","),
         canvas_width,
         canvas_height,
     )?;
@@ -562,6 +566,13 @@ fn decode_text_layer(
         style.box_padding * scale_factor,
         style.line_spacing
     );
+    let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
+    let visual_filters = clip_visual_prefilters(clip, -local_time);
+    let filter = if visual_filters.is_empty() {
+        filter
+    } else {
+        format!("{},{}", filter, visual_filters.join(","))
+    };
     let pixels = decode_generated_rgba_frame(&filter, canvas_width, canvas_height)?;
     let (x, y, scale_x, scale_y, rotation, opacity) = animated_transform(clip, time);
     Ok(GpuLayer {
@@ -631,17 +642,22 @@ fn decode_overlay_layer(
     preview_scale: f64,
 ) -> Result<GpuLayer, String> {
     let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
-    let source_width = info.width.ok_or("overlay width unavailable")? as f64;
-    let source_height = info.height.ok_or("overlay height unavailable")? as f64;
+    let source_width = info.width.ok_or("overlay width unavailable")? as f64
+        * (1.0 - clip.crop.left - clip.crop.right).clamp(0.01, 1.0);
+    let source_height = info.height.ok_or("overlay height unavailable")? as f64
+        * (1.0 - clip.crop.top - clip.crop.bottom).clamp(0.01, 1.0);
     let decode_scale = (canvas_width as f64 / source_width)
         .min(canvas_height as f64 / source_height)
         .clamp(0.01, 1.0);
     let decode_width = (source_width * decode_scale).round().max(2.0) as u32;
     let decode_height = (source_height * decode_scale).round().max(2.0) as u32;
+    let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
+    let mut prefilters = clip_visual_prefilters(clip, -local_time);
+    prefilters.push(format!("scale={decode_width}x{decode_height}"));
     let pixels = decode_rgba_frame(
         &clip.asset.path,
         (clip.asset.media_type == AssetType::Video).then(|| clip_source_time(clip, time)),
-        &format!("scale={decode_width}x{decode_height}"),
+        &prefilters.join(","),
         decode_width,
         decode_height,
     )?;
