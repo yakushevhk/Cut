@@ -808,12 +808,18 @@ fn parse_edit_operation(
                 let kind = rustcut::model::TransitionKind::from_name(&kind_name)
                     .ok_or_else(|| format!("unknown transition kind: {kind_name}"))?;
                 let duration = number(arg(args, 3, operation)?, operation)?;
+                let alignment = match args.get(4).map(String::as_str) {
+                    None | Some("center") => rustcut::model::TransitionAlignment::Center,
+                    Some("start") => rustcut::model::TransitionAlignment::Start,
+                    Some("end") => rustcut::model::TransitionAlignment::End,
+                    Some(other) => return Err(format!("unknown transition alignment: {other}").into()),
+                };
                 let base = format!("cli-transition-{clip_id}");
                 Some(rustcut::model::Transition {
                     id: rustcut::commands::unique_transition_id(project, &base),
                     kind,
                     duration,
-                    alignment: rustcut::model::TransitionAlignment::Center,
+                    alignment,
                 })
             };
             EditCommand::SetTransitionOut { clip_id, transition }
