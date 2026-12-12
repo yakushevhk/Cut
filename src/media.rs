@@ -355,6 +355,64 @@ fn onset_times_from_samples(samples: &[f32], sample_rate: f64) -> Vec<f64> {
     peaks
 }
 
+/// Detect silent intervals inside a media range using ffmpeg's
+/// silencedetect filter. Positions are relative to `source_in`, so they
+/// can be mapped straight onto clip-local time.
+pub fn detect_silence_intervals(
+    path: &str,
+    source_in: f64,
+    source_out: f64,
+    threshold_db: f64,
+    minimum_duration: f64,
+) -> Result<Vec<(f64, f64)>, String> {
+    let output = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "info",
+            "-i",
+            path,
+            "-af",
+            &format!(
+                "atrim=start={source_in:.6}:end={source_out:.6},asetpts=PTS-STARTPTS,silencedetect=noise={threshold_db:.1}dB:d={minimum_duration:.3}"
+            ),
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let mut intervals = Vec::new();
+    let mut current_start: Option<f64> = None;
+    for line in stderr.lines() {
+        if let Some(position) = line.find("silence_start:") {
+            let value = line[position + "silence_start:".len()..]
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<f64>().ok());
+            current_start = value;
+        } else if let Some(position) = line.find("silence_end:") {
+            let value = line[position + "silence_end:".len()..]
+                .split_whitespace()
+                .next()
+                .and_then(|value| value.parse::<f64>().ok());
+            if let (Some(start), Some(end)) = (current_start.take(), value)
+                && end > start
+            {
+                intervals.push((start, end));
+            }
+        }
+    }
+    if !output.status.success() {
+        return Err(stderr.trim().to_owned());
+    }
+    if let Some(start) = current_start {
+        intervals.push((start, source_out - source_in));
+    }
+    Ok(intervals)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

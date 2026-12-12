@@ -354,6 +354,41 @@ pub fn ease(t: f64, easing: Easing) -> f64 {
     }
 }
 
+/// Slice keyframe tracks to a source-time window of a constant-speed clip,
+/// shifting them into the sliced segment's local time. Used by silence
+/// cutting when splitting one clip into audible segments.
+pub fn slice_constant_speed_keyframes(
+    tracks: &[crate::model::KeyframeTrack],
+    source_start: f64,
+    source_end: f64,
+    speed: f64,
+) -> Vec<crate::model::KeyframeTrack> {
+    let speed = speed.max(0.000_001);
+    tracks
+        .iter()
+        .filter_map(|track| {
+            let points = track
+                .points
+                .iter()
+                .filter_map(|point| {
+                    let source_time = point.time * speed;
+                    ((source_start - 0.000_001..=source_end + 0.000_001).contains(&source_time))
+                        .then(|| crate::model::Keyframe {
+                            time: ((source_time - source_start) / speed).max(0.0),
+                            value: point.value,
+                            easing: point.easing,
+                            bezier: point.bezier,
+                        })
+                })
+                .collect::<Vec<_>>();
+            (!points.is_empty()).then(|| crate::model::KeyframeTrack {
+                property: track.property.clone(),
+                points,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

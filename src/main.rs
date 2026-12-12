@@ -118,7 +118,105 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             let project = Project::load_json(&project_path)?;
             let mut engine = CommandEngine::new(project);
-            if plain.first().map(String::as_str) == Some("split-scenes") {
+            if plain.first().map(String::as_str) == Some("cut-silence") {
+                let clip_id = plain
+                    .get(1)
+                    .ok_or("usage: rustcut edit PROJECT.json cut-silence CLIP_ID [THRESHOLD_DB] [MIN_DURATION]")?
+                    .clone();
+                let threshold = plain
+                    .get(2)
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .unwrap_or(-40.0);
+                let minimum = plain
+                    .get(3)
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .unwrap_or(0.5)
+                    .max(0.05);
+                let (track_id, clip) = engine
+                    .project()
+                    .tracks
+                    .iter()
+                    .flat_map(|track| track.clips.iter().map(move |clip| (track.id.clone(), clip)))
+                    .find(|(_, clip)| clip.id == clip_id)
+                    .map(|(track_id, clip)| (track_id, clip.clone()))
+                    .ok_or_else(|| format!("clip not found: {clip_id}"))?;
+                if clip.reverse || clip.keyframes.iter().any(|track| track.property == "speed") {
+                    return Err("cut-silence requires forward constant-speed media".into());
+                }
+                let source_duration = clip.source_out() - clip.source_in;
+                if source_duration <= 0.2 {
+                    return Err("clip is too short for silence cutting".into());
+                }
+                let silences = rustcut::media::detect_silence_intervals(
+                    &clip.asset.path,
+                    clip.source_in,
+                    clip.source_out(),
+                    threshold,
+                    minimum,
+                )
+                .map_err(|error| format!("silence detection failed: {error}"))?;
+                let speed = clip.speed.max(0.000_001);
+                let mut audible = Vec::new();
+                let mut cursor = 0.0f64;
+                for (start, end) in silences {
+                    let start = start.clamp(0.0, source_duration);
+                    let end = end.clamp(0.0, source_duration);
+                    if start > cursor + 0.08 {
+                        audible.push((cursor, start));
+                    }
+                    cursor = cursor.max(end);
+                }
+                if cursor < source_duration - 0.08 {
+                    audible.push((cursor, source_duration));
+                }
+                if audible.is_empty() {
+                    return Err("the whole clip is silent".into());
+                }
+                let mut commands = vec![EditCommand::RemoveClip {
+                    clip_id: clip_id.clone(),
+                }];
+                let mut timeline_cursor = clip.timeline_start;
+                for (index, (start, end)) in audible.iter().enumerate() {
+                    let mut segment = clip.clone();
+                    segment.id = rustcut::commands::unique_transition_id(
+                        engine.project(),
+                        &format!("silence-cut-{index}"),
+                    );
+                    segment.name = format!("{} · {}", clip.name, index + 1);
+                    segment.timeline_start = timeline_cursor;
+                    segment.duration = (end - start) / speed;
+                    segment.source_in = clip.source_in + start;
+                    segment.keyframes = rustcut::animation::slice_constant_speed_keyframes(
+                        &clip.keyframes,
+                        *start,
+                        *end,
+                        speed,
+                    );
+                    segment.transition_out = None;
+                    timeline_cursor += segment.duration;
+                    commands.push(EditCommand::AddClip {
+                        track_id: track_id.clone(),
+                        clip: segment,
+                    });
+                }
+                let removed_duration = (clip.duration
+                    - audible
+                        .iter()
+                        .map(|(start, end)| (end - start) / speed)
+                        .sum::<f64>())
+                .max(0.0);
+                if removed_duration > 0.000_001 {
+                    commands.push(EditCommand::RippleShiftAfter {
+                        at: clip.end(),
+                        delta: -removed_duration,
+                    });
+                }
+                engine.execute(EditCommand::Batch { commands })?;
+                println!(
+                    "cut silence into {} audible segments, rippled {removed_duration:.2}s",
+                    audible.len()
+                );
+            } else if plain.first().map(String::as_str) == Some("split-scenes") {
                 // Macro operation: detect scene cuts in the clip's media and
                 // split at each one, right to left so earlier positions stay
                 // valid. Undo history records one entry per cut.
@@ -251,6 +349,30 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let frame = render_project_gpu_preview(&project, time, 1.0)?;
             write_rgba_png(&frame.rgba, frame.width, frame.height, Path::new(&output))?;
             println!("gpu snapshot exported: {output}");
+        }
+        Some("silences") => {
+            let media = args
+                .next()
+                .ok_or("usage: rustcut silences MEDIA [THRESHOLD_DB] [MIN_DURATION]")?;
+            let threshold = args
+                .next()
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(-40.0);
+            let minimum = args
+                .next()
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(0.5);
+            let duration = rustcut::media::probe_media(&media)
+                .map(|info| info.duration)
+                .unwrap_or(0.0);
+            let intervals = rustcut::media::detect_silence_intervals(
+                &media, 0.0, duration, threshold, minimum,
+            )
+            .map_err(|error| format!("silence detection failed: {error}"))?;
+            println!("{} silent intervals:", intervals.len());
+            for (start, end) in &intervals {
+                println!("  {start:.3}..{end:.3}");
+            }
         }
         Some("beats") => {
             let media = args.next().ok_or("usage: rustcut beats MEDIA")?;
