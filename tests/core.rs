@@ -2550,7 +2550,7 @@ fn export_supports_full_visual_effect_catalog() {
         .enumerate()
         .map(|(index, kind)| Effect {
             id: format!("fx{index}"),
-            kind: *kind,
+            kind: kind.clone(),
             enabled: true,
             params: serde_json::json!({}),
         })
@@ -2627,7 +2627,7 @@ fn audio_mix_supports_full_audio_effect_catalog() {
         .enumerate()
         .map(|(index, kind)| Effect {
             id: format!("afx{index}"),
-            kind: *kind,
+            kind: kind.clone(),
             enabled: true,
             params: serde_json::json!({}),
         })
