@@ -676,6 +676,20 @@ fn collect_gpu_items(
                 continue;
             }
             let progress = ((time - start) / transition.duration).clamp(0.0, 1.0);
+            if matches!(
+                transition.kind,
+                crate::model::TransitionKind::FadeBlack | crate::model::TransitionKind::FadeWhite
+            ) {
+                items.push(GpuPreviewItem::Layer(background_layer(
+                    canvas_width,
+                    canvas_height,
+                    if transition.kind == crate::model::TransitionKind::FadeWhite {
+                        "white"
+                    } else {
+                        "black"
+                    },
+                )));
+            }
             let mut outgoing = decode_primary_layer(
                 project,
                 outgoing_clip,
@@ -947,12 +961,14 @@ fn apply_gpu_transition(
     let progress = progress.clamp(0.0, 1.0) as f32;
     match transition.kind {
         crate::model::TransitionKind::FadeBlack | crate::model::TransitionKind::FadeWhite => {
-            if progress < 0.5 {
-                outgoing.opacity *= 1.0 - progress * 2.0;
+            if progress < 0.2 {
+                let amount = (progress / 0.2).clamp(0.0, 1.0);
+                outgoing.opacity *= 1.0 - amount * amount;
                 incoming.opacity = 0.0;
             } else {
+                let amount = ((progress - 0.2) / 0.8).clamp(0.0, 1.0);
                 outgoing.opacity = 0.0;
-                incoming.opacity *= (progress - 0.5) * 2.0;
+                incoming.opacity *= amount * amount * (3.0 - 2.0 * amount);
             }
         }
         crate::model::TransitionKind::SlideLeft | crate::model::TransitionKind::SmoothLeft => {
