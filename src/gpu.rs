@@ -962,6 +962,80 @@ fn composite_masked_gpu_transition(
     }))
 }
 
+fn box_blur_rgba(frame: &[u8], width: u32, height: u32, radius: u32) -> Vec<u8> {
+    if radius == 0 {
+        return frame.to_vec();
+    }
+    let width = width as usize;
+    let height = height as usize;
+    let radius = radius as usize;
+    let mut horizontal = vec![0_u8; frame.len()];
+    for y in 0..height {
+        let mut sums = [0_u32; 4];
+        let mut count = 0_u32;
+        for x in 0..width + radius {
+            if x < width {
+                let add_index = (y * width + x) * 4;
+                for channel in 0..4 {
+                    sums[channel] += u32::from(frame[add_index + channel]);
+                }
+                count += 1;
+            }
+            if x > radius {
+                let remove_x = x - radius - 1;
+                if remove_x < width {
+                    let remove_index = (y * width + remove_x) * 4;
+                    for channel in 0..4 {
+                        sums[channel] =
+                            sums[channel].saturating_sub(u32::from(frame[remove_index + channel]));
+                    }
+                    count = count.saturating_sub(1);
+                }
+            }
+            let out_x = x as i64 - radius as i64;
+            if out_x >= 0 && (out_x as usize) < width && count > 0 {
+                let out_index = (y * width + out_x as usize) * 4;
+                for channel in 0..4 {
+                    horizontal[out_index + channel] = (sums[channel] / count) as u8;
+                }
+            }
+        }
+    }
+    let mut output = vec![0_u8; frame.len()];
+    for x in 0..width {
+        let mut sums = [0_u32; 4];
+        let mut count = 0_u32;
+        for y in 0..height + radius {
+            if y < height {
+                let add_index = (y * width + x) * 4;
+                for channel in 0..4 {
+                    sums[channel] += u32::from(horizontal[add_index + channel]);
+                }
+                count += 1;
+            }
+            if y > radius {
+                let remove_y = y - radius - 1;
+                if remove_y < height {
+                    let remove_index = (remove_y * width + x) * 4;
+                    for channel in 0..4 {
+                        sums[channel] = sums[channel]
+                            .saturating_sub(u32::from(horizontal[remove_index + channel]));
+                    }
+                    count = count.saturating_sub(1);
+                }
+            }
+            let out_y = y as i64 - radius as i64;
+            if out_y >= 0 && (out_y as usize) < height && count > 0 {
+                let out_index = (out_y as usize * width + x) * 4;
+                for channel in 0..4 {
+                    output[out_index + channel] = (sums[channel] / count) as u8;
+                }
+            }
+        }
+    }
+    output
+}
+
 fn sample_rgba(frame: &[u8], width: u32, height: u32, x: i64, y: i64) -> [u8; 4] {
     if x < 0 || y < 0 || x >= width as i64 || y >= height as i64 {
         return [0, 0, 0, 0];
@@ -994,13 +1068,38 @@ fn composite_positional_gpu_transition(
             | Kind::SqueezeH
             | Kind::SqueezeV
             | Kind::Pixelize
+            | Kind::HBlur
     ) {
         return Ok(None);
     }
     let outgoing_rgba = compositor.composite(width, height, &[outgoing])?;
     let incoming_rgba = compositor.composite(width, height, &[incoming])?;
-    let mut rgba = vec![0; width as usize * height as usize * 4];
     let progress = progress.clamp(0.0, 1.0);
+    if transition.kind == Kind::HBlur {
+        let mut blended = vec![0_u8; width as usize * height as usize * 4];
+        for index in 0..blended.len() {
+            blended[index] = (outgoing_rgba[index] as f64 * (1.0 - progress)
+                + incoming_rgba[index] as f64 * progress)
+                .round() as u8;
+        }
+        let radius = ((progress * std::f64::consts::PI).sin() * 8.0).round() as u32;
+        let rgba = box_blur_rgba(&blended, width, height, radius);
+        return Ok(Some(GpuLayer {
+            width,
+            height,
+            pixels: rgba,
+            x: 0.0,
+            y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            anchor_x: 0.5,
+            anchor_y: 0.5,
+            rotation_degrees: 0.0,
+            opacity: 1.0,
+            blend_mode: crate::model::BlendMode::Normal,
+        }));
+    }
+    let mut rgba = vec![0; width as usize * height as usize * 4];
     let strips = 12_i64;
     for y in 0..height as i64 {
         for x in 0..width as i64 {
