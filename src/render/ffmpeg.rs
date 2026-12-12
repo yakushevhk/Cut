@@ -2313,6 +2313,7 @@ fn rotation_anchor_prefilter(clip: &Clip) -> Option<String> {
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_preview_media_layer(
     project: &Project,
     time: f64,
