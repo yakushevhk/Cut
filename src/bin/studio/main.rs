@@ -25,7 +25,7 @@ use std::time::Duration;
 const TRACK_HEADER_WIDTH: f32 = 110.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
-actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject]);
+actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead]);
 
 fn main() {
     gpui::application()
@@ -50,6 +50,7 @@ fn main() {
                 KeyBinding::new("s", SplitAtPlayhead, None),
                 KeyBinding::new("ctrl-s", SaveProject, None),
                 KeyBinding::new("ctrl-o", OpenProject, None),
+                KeyBinding::new("m", AddMarkerAtPlayhead, None),
                 KeyBinding::new("ctrl-c", CopyClip, None),
                 KeyBinding::new("ctrl-v", PasteClip, None),
                 KeyBinding::new("shift-backspace", RippleDelete, None),
@@ -569,6 +570,25 @@ impl Studio {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     self.execute(Command::RippleDeleteClip { clip_id }, cx);
                     self.selected_clip = None;
+                }
+            }
+            "marker" => {
+                self.execute(
+                    Command::AddMarker {
+                        marker: rustcut::model::Marker {
+                            id: format!("mk-{}", uuid_like()),
+                            name: "marker".into(),
+                            time: self.playhead,
+                            color: "#ffcc00".into(),
+                        },
+                    },
+                    cx,
+                );
+            }
+            "keyframe" => {
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    let property = parts.next().unwrap_or("opacity").to_string();
+                    self.toggle_keyframe_at_playhead(&clip_id, &property, cx);
                 }
             }
             "delete" => {
@@ -1357,6 +1377,22 @@ impl Studio {
                 );
             mark_time += mark_step;
         }
+        for marker in &self.project().markers {
+            let x = (marker.time as f32) * px_per_second - scroll;
+            if x < -4.0 || x > viewport {
+                continue;
+            }
+            ruler_marks = ruler_marks.child(
+                div()
+                    .absolute()
+                    .left(px(x - 3.0))
+                    .top(px(2.0))
+                    .w(px(7.0))
+                    .h(px(7.0))
+                    .rounded(px(1.0))
+                    .bg(hsla(0.13, 0.9, 0.55, 1.0)),
+            );
+        }
         let ruler_entity = cx.entity();
         let ruler_inner = div()
             .id("ruler")
@@ -1452,6 +1488,27 @@ impl Studio {
                             },
                         )
                         .child(clip.name.clone())
+                        .when(!clip.keyframes.is_empty(), |el| {
+                            let mut marks = div().absolute().left(px(0.0)).bottom(px(1.0)).w_full().h(px(5.0));
+                            for track in &clip.keyframes {
+                                for point in &track.points {
+                                    let kx = (point.time as f32) * px_per_second;
+                                    if kx >= 0.0 && kx < width {
+                                        marks = marks.child(
+                                            div()
+                                                .absolute()
+                                                .left(px(kx))
+                                                .top(px(0.0))
+                                                .w(px(4.0))
+                                                .h(px(4.0))
+                                                .rounded(px(1.0))
+                                                .bg(hsla(0.55, 0.9, 0.7, 1.0)),
+                                        );
+                                    }
+                                }
+                            }
+                            el.child(marks)
+                        })
                         .when(clip.transition_out.is_some(), |el| {
                             el.child(
                                 div()
@@ -1797,6 +1854,19 @@ impl Render for Studio {
             }))
             .on_action(cx.listener(|this, _: &OpenProject, window, cx| {
                 this.open_project_dialog(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AddMarkerAtPlayhead, _, cx| {
+                this.execute(
+                    Command::AddMarker {
+                        marker: rustcut::model::Marker {
+                            id: format!("mk-{}", uuid_like()),
+                            name: "marker".into(),
+                            time: this.playhead,
+                            color: "#ffcc00".into(),
+                        },
+                    },
+                    cx,
+                );
             }))
             .on_action(cx.listener(|this, _: &CopyClip, _, cx| {
                 if let Some(selected) = &this.selected_clip {
