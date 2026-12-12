@@ -323,12 +323,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut preset = None;
             let mut crf = None;
             let mut size = None;
+            let mut watermark = None;
+            let mut normalize = false;
             while let Some(value) = args.next() {
                 match value.as_str() {
                     "--codec" => codec = args.next(),
                     "--preset" => preset = args.next(),
                     "--crf" => crf = args.next(),
                     "--size" => size = args.next(),
+                    "--watermark" => watermark = args.next(),
+                    "--normalize" => normalize = true,
+                    _ if value.starts_with("--") => {
+                        return Err(format!("unknown export flag: {value}").into());
+                    }
                     _ => positional.push(value),
                 }
             }
@@ -360,6 +367,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Some((width.parse().ok()?, height.parse().ok()?))
             }) {
                 config.output_size = Some(size);
+            }
+            if let Some(watermark) = watermark {
+                config.watermark_text = Some(watermark);
+            }
+            if normalize {
+                config.normalize_audio = true;
             }
             let project = Project::load_json(project_path)?;
             let is_gif = std::path::Path::new(&output)
