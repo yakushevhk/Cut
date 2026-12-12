@@ -90,6 +90,7 @@ struct RustcutApp {
     keyframes_clipboard: Vec<KeyframeTrack>,
     effect_template_name: String,
     effect_search: String,
+    transition_search: String,
     paste_insert_mode: bool,
     speed_rate_stretch: bool,
     auto_proxy: bool,
@@ -199,6 +200,7 @@ impl Default for RustcutApp {
             keyframes_clipboard: Vec::new(),
             effect_template_name: "template".into(),
             effect_search: String::new(),
+            transition_search: String::new(),
             paste_insert_mode: false,
             speed_rate_stretch: true,
             auto_proxy: true,
@@ -5665,10 +5667,23 @@ impl eframe::App for RustcutApp {
                                 }
                                 let mut transition = clip.transition_out.clone();
                                 let original_transition = transition.clone();
+                                ui.horizontal(|ui| {
+                                    ui.label("transition search");
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.transition_search)
+                                            .hint_text("fade, wipe, slide...")
+                                            .desired_width(135.0),
+                                    );
+                                    if ui.small_button("clear").clicked() {
+                                        self.transition_search.clear();
+                                    }
+                                });
                                 ui.horizontal_wrapped(|ui| {
                                     if ui.small_button("none").clicked() {
                                         transition = None;
                                     }
+                                    let transition_query =
+                                        self.transition_search.trim().to_ascii_lowercase();
                                     for kind in [
                                         TransitionKind::FadeBlack,
                                         TransitionKind::FadeWhite,
@@ -5712,12 +5727,20 @@ impl eframe::App for RustcutApp {
                                         TransitionKind::SqueezeH,
                                         TransitionKind::SqueezeV,
                                         TransitionKind::HBlur,
-                                    ] {
-                                        if ui
-                                            .small_button(transition_kind_label(kind))
-                                            .clicked()
-                                        {
-                                            transition = Some(Transition {
+                                    ]
+                                    .into_iter()
+                                    .filter(|kind| {
+                                        transition_query.is_empty()
+                                            || transition_kind_label(*kind)
+                                                .to_ascii_lowercase()
+                                                .contains(&transition_query)
+                                    })
+                                {
+                                    if ui
+                                        .small_button(transition_kind_label(kind))
+                                        .clicked()
+                                    {
+                                        transition = Some(Transition {
                                                 id: unique_id("transition"),
                                                 kind,
                                                 duration: 0.5,
