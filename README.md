@@ -39,6 +39,7 @@ Implemented:
 Remaining gaps versus a finished commercial editor:
 
 - no GPU-accelerated incremental compositor or hardware encoding abstraction yet, though NVENC exports are preflighted for device availability; realtime playback and export are FFmpeg/CPU oriented
+- the GPU-composited export path applies luma color effects (brightness/contrast/levels/color wheels) at reduced strength because compositing happens in full-range RGB; CPU export is exact for color grading (the exporter prints a warning)
 - polygon mask point insertion/removal remaps indexed deformation tracks, though some pivot semantics are approximations
 - motion tracking includes local template, frontal-face, and multi-point planar tracking, but not production-grade object/pose tracking or occlusion-proof planar solving
 - realtime audio playback is cached-mix based rather than a fully sample-accurate incremental audio engine, though export segments are frame- and sample-exact across the timeline

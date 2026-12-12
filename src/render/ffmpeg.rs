@@ -243,6 +243,29 @@ pub fn export_project_gpu_with_config_cancelled(
             "warning: GPU export does not apply optical-flow interpolation; slow-motion clips use plain frame retiming"
         );
     }
+    if project.tracks.iter().any(|track| {
+        track.clips.iter().any(|clip| {
+            clip.enabled
+                && clip.effects.iter().any(|effect| {
+                    effect.enabled
+                        && matches!(
+                            effect.kind,
+                            crate::model::EffectKind::Brightness
+                                | crate::model::EffectKind::Contrast
+                                | crate::model::EffectKind::Saturation
+                                | crate::model::EffectKind::Gamma
+                                | crate::model::EffectKind::Levels
+                                | crate::model::EffectKind::LiftGammaGain
+                                | crate::model::EffectKind::Curves
+                                | crate::model::EffectKind::ColorBalance
+                        )
+                })
+        })
+    }) {
+        eprintln!(
+            "warning: GPU export applies luma color effects in full-range RGB which renders them at reduced strength; use CPU export for exact color grading"
+        );
+    }
     let output = output.as_ref().to_path_buf();
     let duration = project.duration();
     if duration <= 0.0 {
