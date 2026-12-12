@@ -4255,9 +4255,17 @@ fn escape_drawtext(text: &str) -> String {
     out
 }
 
-type ColorMetadataCache = OnceLock<Mutex<HashMap<String, Option<(String, String, String)>>>>;
+#[derive(Clone)]
+struct InputColorMetadata {
+    matrix: String,
+    primaries: String,
+    transfer: String,
+    range: String,
+}
 
-fn probe_video_color_metadata(path: &str) -> Option<(String, String, String)> {
+type ColorMetadataCache = OnceLock<Mutex<HashMap<String, Option<InputColorMetadata>>>>;
+
+fn probe_video_color_metadata(path: &str) -> Option<InputColorMetadata> {
     static CACHE: ColorMetadataCache = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Some(value) = cache.lock().ok()?.get(path) {
@@ -4270,7 +4278,7 @@ fn probe_video_color_metadata(path: &str) -> Option<(String, String, String)> {
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=color_space,color_primaries,color_transfer",
+            "stream=color_space,color_primaries,color_transfer,color_range",
             "-of",
             "json",
             path,
@@ -4282,11 +4290,16 @@ fn probe_video_color_metadata(path: &str) -> Option<(String, String, String)> {
             .ok()
             .and_then(|json| {
                 let stream = json.get("streams")?.as_array()?.first()?;
-                Some((
-                    stream.get("color_space")?.as_str()?.to_owned(),
-                    stream.get("color_primaries")?.as_str()?.to_owned(),
-                    stream.get("color_transfer")?.as_str()?.to_owned(),
-                ))
+                Some(InputColorMetadata {
+                    matrix: stream.get("color_space")?.as_str()?.to_owned(),
+                    primaries: stream.get("color_primaries")?.as_str()?.to_owned(),
+                    transfer: stream.get("color_transfer")?.as_str()?.to_owned(),
+                    range: stream
+                        .get("color_range")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("unknown")
+                        .to_owned(),
+                })
             })
     } else {
         None
@@ -4308,26 +4321,37 @@ fn color_token<'a>(value: &'a str, fallback: &'a str) -> &'a str {
     }
 }
 
+fn color_range_token(value: &str) -> &str {
+    match value {
+        "pc" | "full" => "full",
+        "tv" | "limited" | "mpeg" => "limited",
+        _ => "limited",
+    }
+}
+
 fn input_color_normalize_filter(clip: &Clip, config: &ExportConfig) -> Option<String> {
     if !matches!(clip.asset.media_type, crate::model::AssetType::Video) {
         return None;
     }
-    let (matrix, primaries, transfer) = probe_video_color_metadata(&clip.asset.path)?;
-    let matrix = color_token(&matrix, "bt709");
-    let primaries = color_token(&primaries, "bt709");
-    let transfer = color_token(&transfer, "bt709");
+    let metadata = probe_video_color_metadata(&clip.asset.path)?;
+    let matrix = color_token(&metadata.matrix, "bt709");
+    let primaries = color_token(&metadata.primaries, "bt709");
+    let transfer = color_token(&metadata.transfer, "bt709");
+    let range = color_range_token(&metadata.range);
     if matrix == "unknown" || primaries == "unknown" || transfer == "unknown" {
         return None;
     }
     let hdr_transfer = matches!(transfer, "smpte2084" | "arib-std-b67");
     if hdr_transfer && config.tone_map_hdr && config.color_space == "bt709" {
         return Some(format!(
-            "setparams=color_primaries={primaries}:color_trc={transfer}:colorspace={matrix},zscale=transfer=linear:npl=100,tonemap=hable,zscale=transfer=bt709:matrix=bt709:primaries=bt709"
+            "setparams=color_primaries={primaries}:color_trc={transfer}:colorspace={matrix},zscale=rangein={range}:transfer=linear:npl=100,tonemap=hable,zscale=transfer=bt709:matrix=bt709:primaries=bt709:range=limited"
         ));
     }
-    if !hdr_transfer && (matrix != "bt709" || primaries != "bt709" || transfer != "bt709") {
+    if !hdr_transfer
+        && (matrix != "bt709" || primaries != "bt709" || transfer != "bt709" || range != "limited")
+    {
         return Some(format!(
-            "zscale=matrixin={matrix}:primariesin={primaries}:transferin={transfer}:matrix=bt709:primaries=bt709:transfer=bt709"
+            "zscale=matrixin={matrix}:primariesin={primaries}:transferin={transfer}:rangein={range}:matrix=bt709:primaries=bt709:transfer=bt709:range=limited"
         ));
     }
     None
