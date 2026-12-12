@@ -4416,6 +4416,7 @@ impl eframe::App for RustcutApp {
                             ui.label("mask");
                             let mut mask = clip.mask.clone();
                             let original_mask = mask.clone();
+                            let mut remapped_mask_keyframes = None;
                             ui.horizontal_wrapped(|ui| {
                                 if ui.small_button("none").clicked() {
                                     mask = None;
@@ -4546,6 +4547,12 @@ impl eframe::App for RustcutApp {
                                     }
                                     if let Some(index) = remove_point {
                                         value.points.remove(index);
+                                        remapped_mask_keyframes = Some(
+                                            remap_polygon_point_keyframes_after_removal(
+                                                &clip.keyframes,
+                                                index,
+                                            ),
+                                        );
                                     }
                                     if value.points.len() < 12 && ui.small_button("add point").clicked() {
                                         value.points.push([0.5, 0.5]);
@@ -4553,10 +4560,25 @@ impl eframe::App for RustcutApp {
                                 }
                             }
                             if mask != original_mask {
-                                self.execute(Command::SetMask {
-                                    clip_id: selected.clone(),
-                                    mask,
-                                });
+                                if let Some(keyframes) = remapped_mask_keyframes {
+                                    self.execute(Command::Batch {
+                                        commands: vec![
+                                            Command::SetMask {
+                                                clip_id: selected.clone(),
+                                                mask,
+                                            },
+                                            Command::SetKeyframes {
+                                                clip_id: selected.clone(),
+                                                keyframes,
+                                            },
+                                        ],
+                                    });
+                                } else {
+                                    self.execute(Command::SetMask {
+                                        clip_id: selected.clone(),
+                                        mask,
+                                    });
+                                }
                             }
 
                             ui.separator();
@@ -8133,6 +8155,34 @@ fn track_center_motion(
     ])
 }
 
+fn remap_polygon_point_keyframes_after_removal(
+    tracks: &[KeyframeTrack],
+    removed_index: usize,
+) -> Vec<KeyframeTrack> {
+    tracks
+        .iter()
+        .filter_map(|track| {
+            let Some(suffix) = track.property.strip_prefix("mask.point.") else {
+                return Some(track.clone());
+            };
+            let Some((index_text, axis)) = suffix.split_once('.') else {
+                return Some(track.clone());
+            };
+            let Ok(index) = index_text.parse::<usize>() else {
+                return Some(track.clone());
+            };
+            if index == removed_index {
+                return None;
+            }
+            let mut remapped = track.clone();
+            if index > removed_index {
+                remapped.property = format!("mask.point.{}.{}", index - 1, axis);
+            }
+            Some(remapped)
+        })
+        .collect()
+}
+
 fn slice_constant_speed_keyframes(
     tracks: &[KeyframeTrack],
     source_start: f64,
@@ -8604,6 +8654,34 @@ mod tests {
         assert_eq!(tracks.len(), 5);
         assert!(tracks[0].points.len() >= 8);
         assert!(tracks[1].points.len() >= 8);
+    }
+
+    #[test]
+    fn polygon_point_removal_remaps_indexed_keyframes() {
+        let tracks = vec![
+            KeyframeTrack {
+                property: "mask.point.0.x".into(),
+                points: vec![],
+            },
+            KeyframeTrack {
+                property: "mask.point.1.y".into(),
+                points: vec![],
+            },
+            KeyframeTrack {
+                property: "mask.point.2.x".into(),
+                points: vec![],
+            },
+            KeyframeTrack {
+                property: "x".into(),
+                points: vec![],
+            },
+        ];
+        let remapped = remap_polygon_point_keyframes_after_removal(&tracks, 1);
+        let properties = remapped
+            .iter()
+            .map(|track| track.property.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(properties, ["mask.point.0.x", "mask.point.1.x", "x"]);
     }
 
     #[test]
