@@ -1,4 +1,4 @@
-use crate::animation::{clip_volume_expression, master_volume_filter};
+use crate::animation::{clip_volume_expression, master_volume_filter, sample_keyframes};
 use crate::media::probe_media;
 use crate::model::{AssetType, Clip, EffectKind, Project, TrackKind};
 use std::collections::hash_map::DefaultHasher;
@@ -31,6 +31,73 @@ pub fn audio_cache_path(project: &Project, cache_dir: impl AsRef<Path>) -> PathB
         .join(format!("audio-{:016x}.wav", project_revision(project)))
 }
 
+fn audio_effect_instance_name(effect: &crate::model::Effect) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in effect.id.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("afx{hash:x}")
+}
+
+fn keyframed_asendcmd_multi_prefix(
+    clip: &Clip,
+    effect: &crate::model::Effect,
+    effect_name: &str,
+    specs: &[(&str, &str, f64, f64, f64)],
+    filter_name: &str,
+) -> Option<(String, String)> {
+    let animated_specs: Vec<_> = specs
+        .iter()
+        .filter(|(parameter, _, _, _, _)| {
+            let property = format!("effect.{effect_name}.{parameter}");
+            clip.keyframes
+                .iter()
+                .any(|track| track.property == property && track.points.len() > 1)
+        })
+        .collect();
+    if animated_specs.is_empty() {
+        return None;
+    }
+    let instance = audio_effect_instance_name(effect);
+    let target = format!("{filter_name}@{instance}");
+    let duration = clip.duration.max(0.001);
+    let step = (1.0_f64 / 30.0).max(duration / 240.0);
+    let steps = (duration / step).ceil().max(1.0) as usize;
+    let mut commands = String::new();
+    for index in 0..=steps {
+        let start = index as f64 * step;
+        let end = ((index + 1) as f64 * step).min(duration.max(step));
+        let mut interval = Vec::new();
+        for (parameter, command_parameter, default, minimum, maximum) in &animated_specs {
+            let property = format!("effect.{effect_name}.{parameter}");
+            let Some(track) = clip
+                .keyframes
+                .iter()
+                .find(|track| track.property == property)
+            else {
+                continue;
+            };
+            let value = sample_keyframes(&track.points, start.min(duration))
+                .unwrap_or_else(|| number_param(&effect.params, parameter, *default))
+                .clamp(*minimum, *maximum);
+            interval.push(format!(
+                "[enter] {target} {command_parameter} {}",
+                format_number(value)
+            ));
+        }
+        if !interval.is_empty() {
+            commands.push_str(&format!(
+                "{}-{} {};",
+                format_number(start),
+                format_number(end.max(start + 0.000_001)),
+                interval.join(",")
+            ));
+        }
+    }
+    Some((format!("asendcmd='{commands}',"), instance))
+}
+
 pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
     let mut filters = Vec::new();
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
@@ -49,8 +116,21 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                 let ratio = number_param(&effect.params, "ratio", 4.0).clamp(1.0, 20.0);
                 let attack = number_param(&effect.params, "attack", 20.0).clamp(0.01, 2000.0);
                 let release = number_param(&effect.params, "release", 250.0).clamp(0.01, 9000.0);
+                let specs = [
+                    ("threshold", "threshold", 0.3, 0.01, 1.0),
+                    ("ratio", "ratio", 4.0, 1.0, 20.0),
+                ];
+                let (sendcmd, instance) = keyframed_asendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "compressor",
+                    &specs,
+                    "acompressor",
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
                 filters.push(format!(
-                    "acompressor=threshold={}:ratio={}:attack={}:release={}",
+                    "{sendcmd}acompressor{instance}=threshold={}:ratio={}:attack={}:release={}",
                     format_number(threshold),
                     format_number(ratio),
                     format_number(attack),
@@ -59,15 +139,41 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
             }
             EffectKind::Bass => {
                 let gain = number_param(&effect.params, "gain", 0.0).clamp(-24.0, 24.0);
-                filters.push(format!("bass=g={}", format_number(gain)));
+                let specs = [("gain", "g", 0.0, -24.0, 24.0)];
+                let (sendcmd, instance) =
+                    keyframed_asendcmd_multi_prefix(clip, effect, "bass", &specs, "bass")
+                        .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                        .unwrap_or_default();
+                filters.push(format!("{sendcmd}bass{instance}=g={}", format_number(gain)));
             }
             EffectKind::Treble => {
                 let gain = number_param(&effect.params, "gain", 0.0).clamp(-24.0, 24.0);
-                filters.push(format!("treble=g={}", format_number(gain)));
+                let specs = [("gain", "g", 0.0, -24.0, 24.0)];
+                let (sendcmd, instance) =
+                    keyframed_asendcmd_multi_prefix(clip, effect, "treble", &specs, "treble")
+                        .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                        .unwrap_or_default();
+                filters.push(format!(
+                    "{sendcmd}treble{instance}=g={}",
+                    format_number(gain)
+                ));
             }
             EffectKind::NoiseReduction => {
                 let amount = number_param(&effect.params, "amount", 12.0).clamp(1.0, 97.0);
-                filters.push(format!("afftdn=nr={}", format_number(amount)));
+                let specs = [("amount", "nr", 12.0, 1.0, 97.0)];
+                let (sendcmd, instance) = keyframed_asendcmd_multi_prefix(
+                    clip,
+                    effect,
+                    "noise_reduction",
+                    &specs,
+                    "afftdn",
+                )
+                .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                .unwrap_or_default();
+                filters.push(format!(
+                    "{sendcmd}afftdn{instance}=nr={}",
+                    format_number(amount)
+                ));
             }
             EffectKind::PitchShift => {
                 let semitones = number_param(&effect.params, "semitones", 0.0).clamp(-24.0, 24.0);
@@ -100,8 +206,13 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                 let threshold = number_param(&effect.params, "threshold", 0.02).clamp(0.0001, 1.0);
                 let attack = number_param(&effect.params, "attack", 12.0).clamp(0.01, 2000.0);
                 let release = number_param(&effect.params, "release", 120.0).clamp(0.01, 9000.0);
+                let specs = [("threshold", "threshold", 0.02, 0.0001, 1.0)];
+                let (sendcmd, instance) =
+                    keyframed_asendcmd_multi_prefix(clip, effect, "noise_gate", &specs, "agate")
+                        .map(|(prefix, instance)| (prefix, format!("@{instance}")))
+                        .unwrap_or_default();
                 filters.push(format!(
-                    "agate=threshold={}:attack={}:release={}:ratio=8:knee=6",
+                    "{sendcmd}agate{instance}=threshold={}:attack={}:release={}:ratio=8:knee=6",
                     format_number(threshold),
                     format_number(attack),
                     format_number(release)

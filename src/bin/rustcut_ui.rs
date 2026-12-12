@@ -6521,6 +6521,14 @@ impl eframe::App for RustcutApp {
                                     EffectKind::HueRotate => vec![("hue_rotate", "degrees")],
                                     EffectKind::Temperature => vec![("temperature", "kelvin")],
                                     EffectKind::VideoDenoise => vec![("video_denoise", "strength")],
+                                    EffectKind::Bass => vec![("bass", "gain")],
+                                    EffectKind::Treble => vec![("treble", "gain")],
+                                    EffectKind::Compressor => vec![
+                                        ("compressor", "threshold"),
+                                        ("compressor", "ratio"),
+                                    ],
+                                    EffectKind::NoiseReduction => vec![("noise_reduction", "amount")],
+                                    EffectKind::NoiseGate => vec![("noise_gate", "threshold")],
                                     EffectKind::Blur => vec![("blur", "sigma")],
                                     EffectKind::Vignette => vec![("vignette", "angle")],
                                     EffectKind::Pixelate => vec![("pixelate", "size")],
@@ -8054,6 +8062,11 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
                                 | (EffectKind::Vignette, "vignette")
                                 | (EffectKind::Pixelate, "pixelate")
                                 | (EffectKind::VideoDenoise, "video_denoise")
+                                | (EffectKind::Bass, "bass")
+                                | (EffectKind::Treble, "treble")
+                                | (EffectKind::Compressor, "compressor")
+                                | (EffectKind::NoiseReduction, "noise_reduction")
+                                | (EffectKind::NoiseGate, "noise_gate")
                                 | (EffectKind::ChromaticAberration, "chromatic_aberration")
                                 | (EffectKind::ColorBalance, "color_balance")
                         )
