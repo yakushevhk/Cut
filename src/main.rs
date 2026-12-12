@@ -706,6 +706,67 @@ fn parse_edit_operation(
             clip_id: clip_id()?,
             effects: Vec::new(),
         },
+        "keyframe" => {
+            let clip_id = clip_id()?;
+            let property = arg(args, 2, operation)?;
+            let time = number(arg(args, 3, operation)?, operation)?;
+            let value = number(arg(args, 4, operation)?, operation)?;
+            let easing = match args.get(5).map(|name| name.as_str()) {
+                Some("hold") => rustcut::model::Easing::Hold,
+                Some("ease_in") | Some("ease-in") => rustcut::model::Easing::EaseIn,
+                Some("ease_out") | Some("ease-out") => rustcut::model::Easing::EaseOut,
+                Some("ease_in_out") | Some("ease-in-out") => rustcut::model::Easing::EaseInOut,
+                _ => rustcut::model::Easing::Linear,
+            };
+            let existing = project
+                .tracks
+                .iter()
+                .flat_map(|track| track.clips.iter())
+                .find(|clip| clip.id == clip_id)
+                .ok_or_else(|| format!("clip not found: {clip_id}"))?;
+            let mut keyframes = existing.keyframes.clone();
+            if let Some(track) = keyframes
+                .iter_mut()
+                .find(|track| track.property == property)
+            {
+                track.points.retain(|point| (point.time - time).abs() > 0.000_001);
+                track.points.push(rustcut::model::Keyframe {
+                    time,
+                    value,
+                    easing,
+                    bezier: None,
+                });
+                track.points.sort_by(|a, b| a.time.total_cmp(&b.time));
+            } else {
+                keyframes.push(rustcut::model::KeyframeTrack {
+                    property,
+                    points: vec![rustcut::model::Keyframe {
+                        time,
+                        value,
+                        easing,
+                        bezier: None,
+                    }],
+                });
+            }
+            EditCommand::SetKeyframes { clip_id, keyframes }
+        }
+        "keyframe-clear" => {
+            let clip_id = clip_id()?;
+            let property = arg(args, 2, operation)?;
+            let existing = project
+                .tracks
+                .iter()
+                .flat_map(|track| track.clips.iter())
+                .find(|clip| clip.id == clip_id)
+                .ok_or_else(|| format!("clip not found: {clip_id}"))?;
+            let keyframes = existing
+                .keyframes
+                .iter()
+                .filter(|track| track.property != property)
+                .cloned()
+                .collect();
+            EditCommand::SetKeyframes { clip_id, keyframes }
+        }
         "roll-edit" => EditCommand::RollEdit {
             clip_id: clip_id()?,
             delta: number(arg(args, 2, operation)?, operation)?,
