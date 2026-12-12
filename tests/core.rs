@@ -3718,6 +3718,84 @@ fn gpu_export_matches_cpu_timeline_duration() {
 }
 
 #[test]
+fn gpu_export_color_effects_match_cpu_luminance() {
+    let unique = format!("rustcut-gpucolor-{}", std::process::id());
+    // Solid gray media: uniform frames make the CPU/GPU comparison immune to
+    // frame-quantization noise that animated content (testsrc2) introduces
+    // when the two paths decode slightly different frames at the same time.
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=gray:size=64x64:rate=30:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2",
+            "-shortest",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(&media)
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].clips[0].duration = 1.0;
+    project.tracks[0].clips[0].effects = vec![rustcut::model::Effect {
+        id: "fx".into(),
+        kind: rustcut::model::EffectKind::Brightness,
+        enabled: true,
+        params: serde_json::json!({"brightness": -0.3}),
+    }];
+    if rustcut::gpu::render_project_gpu_preview(&project, 0.5, 1.0).is_err() {
+        return;
+    }
+    let cpu_output = std::env::temp_dir()
+        .join(format!("{unique}-cpu"))
+        .with_extension("mp4");
+    let gpu_output = std::env::temp_dir()
+        .join(format!("{unique}-gpu"))
+        .with_extension("mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &cpu_output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    rustcut::render::export_project_gpu_with_config(
+        &project,
+        &gpu_output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let mean_luma = |path: &std::path::Path| -> f64 {
+        let frame = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner", "-loglevel", "error",
+                "-ss", "0.5", "-i", path.to_str().unwrap(),
+                "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(frame.status.success());
+        frame.stdout.iter().map(|v| *v as f64).sum::<f64>() / frame.stdout.len() as f64
+    };
+    let cpu = mean_luma(&cpu_output);
+    let gpu = mean_luma(&gpu_output);
+    assert!(
+        (cpu - gpu).abs() < 4.0,
+        "gpu/cpu brightness effect mismatch: cpu {cpu}, gpu {gpu}"
+    );
+}
+
+#[test]
 fn split_clip_moves_outgoing_transition_to_right_half() {
     let unique = format!("rustcut-splittr-{}", std::process::id());
     let media = tiny_media(&unique);
