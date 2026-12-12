@@ -131,6 +131,7 @@ struct RustcutApp {
     motion_pick_enabled: bool,
     motion_center: Option<(f64, f64)>,
     motion_track_mask: bool,
+    motion_position_only: bool,
     silence_threshold_db: f64,
     silence_min_duration: f64,
     media_info_cache: HashMap<String, MediaInfo>,
@@ -219,6 +220,7 @@ impl Default for RustcutApp {
             motion_pick_enabled: false,
             motion_center: None,
             motion_track_mask: false,
+            motion_position_only: false,
             silence_threshold_db: -35.0,
             silence_min_duration: 0.45,
             media_info_cache: HashMap::new(),
@@ -3167,6 +3169,16 @@ impl eframe::App for RustcutApp {
             self.motion_track_tasks.remove(&clip_id);
             match result {
                 Ok((tracked_clip, tracked_keyframes, track_mask, confidence)) => {
+                    let tracked_keyframes = if self.motion_position_only {
+                        tracked_keyframes
+                            .into_iter()
+                            .filter(|track| {
+                                matches!(track.property.as_str(), "transform.x" | "transform.y")
+                            })
+                            .collect::<Vec<_>>()
+                    } else {
+                        tracked_keyframes
+                    };
                     if let Some(clip) = self
                         .project()
                         .and_then(|project| project.find_clip(&tracked_clip))
@@ -3243,24 +3255,38 @@ impl eframe::App for RustcutApp {
                             );
                         } else {
                             keyframes.retain(|track_keyframes| {
-                                !matches!(
-                                    track_keyframes.property.as_str(),
-                                    "transform.x"
-                                        | "transform.y"
-                                        | "transform.scale_x"
-                                        | "transform.scale_y"
-                                        | "transform.rotation_degrees"
-                                )
+                                if self.motion_position_only {
+                                    !matches!(
+                                        track_keyframes.property.as_str(),
+                                        "transform.x" | "transform.y"
+                                    )
+                                } else {
+                                    !matches!(
+                                        track_keyframes.property.as_str(),
+                                        "transform.x"
+                                            | "transform.y"
+                                            | "transform.scale_x"
+                                            | "transform.scale_y"
+                                            | "transform.rotation_degrees"
+                                    )
+                                }
                             });
                             keyframes.extend(tracked_keyframes);
                             self.execute(Command::SetKeyframes {
                                 clip_id: tracked_clip,
                                 keyframes,
                             });
-                            self.status = format!(
-                                "motion tracking applied to transform keyframes (confidence {:.0}%)",
-                                confidence * 100.0
-                            );
+                            self.status = if self.motion_position_only {
+                                format!(
+                                    "auto-reframe position keyframes applied (confidence {:.0}%)",
+                                    confidence * 100.0
+                                )
+                            } else {
+                                format!(
+                                    "motion tracking applied to transform keyframes (confidence {:.0}%)",
+                                    confidence * 100.0
+                                )
+                            };
                         }
                     }
                 }
@@ -4535,6 +4561,7 @@ impl eframe::App for RustcutApp {
                                         self.start_motion_tracking();
                                     }
                                     ui.checkbox(&mut self.motion_track_mask, "mask");
+                                    ui.checkbox(&mut self.motion_position_only, "reframe x/y");
                                     if ui.small_button("cut silence").clicked() {
                                         self.cut_selected_silences();
                                     }
