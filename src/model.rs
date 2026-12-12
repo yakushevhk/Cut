@@ -59,6 +59,10 @@ pub struct Project {
     pub master_keyframes: Vec<KeyframeTrack>,
     #[serde(default)]
     pub markers: Vec<Marker>,
+    /// Timeline position of the project cover/poster frame, like CapCut's
+    /// draft cover. `None` uses the first frame.
+    #[serde(default)]
+    pub cover_time: Option<f64>,
     pub tracks: Vec<Track>,
 }
 
@@ -714,6 +718,7 @@ impl Project {
             master_volume: 1.0,
             master_keyframes: Vec::new(),
             markers: Vec::new(),
+            cover_time: None,
             tracks: Vec::new(),
         }
     }

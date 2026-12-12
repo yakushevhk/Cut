@@ -197,6 +197,34 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             write_rgba_png(&frame.rgba, frame.width, frame.height, Path::new(&output))?;
             println!("gpu snapshot exported: {output}");
         }
+        Some("cover-set") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut cover-set PROJECT.json TIME")?;
+            let time = args
+                .next()
+                .ok_or("usage: rustcut cover-set PROJECT.json TIME")?
+                .parse::<f64>()?;
+            let mut project = Project::load_json(&project_path)?;
+            if !time.is_finite() || time < 0.0 {
+                return Err("cover time must be finite and non-negative".into());
+            }
+            project.cover_time = (time > 0.0).then_some(time);
+            project.save_json(&project_path)?;
+            println!("cover set to {time:.3}s: {project_path}");
+        }
+        Some("cover-export") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut cover-export PROJECT.json OUTPUT.png")?;
+            let output = args
+                .next()
+                .ok_or("usage: rustcut cover-export PROJECT.json OUTPUT.png")?;
+            let project = Project::load_json(&project_path)?;
+            let time = project.cover_time.unwrap_or(0.0);
+            write_snapshot(&project, time, std::path::Path::new(&output))?;
+            println!("cover exported: {output}");
+        }
         Some("fcpxml-import") => {
             let input = args
                 .next()
