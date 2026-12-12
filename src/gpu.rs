@@ -10,7 +10,7 @@ use crate::model::{AssetType, Clip, FitMode, Project};
 use crate::render::{adjustment_effect_filters, clip_visual_prefilters};
 use std::collections::HashMap;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Mutex, OnceLock};
 use wgpu::util::DeviceExt;
 
@@ -481,6 +481,54 @@ fn render_project_gpu_preview_depth(
     })
 }
 
+fn prefetch_gpu_overlay_frames(
+    project: &Project,
+    time: f64,
+    canvas_width: u32,
+    canvas_height: u32,
+    scale_factor: f64,
+) {
+    static ACTIVE_PREFETCHES: AtomicUsize = AtomicUsize::new(0);
+    if ACTIVE_PREFETCHES.load(AtomicOrdering::Relaxed) >= 2 {
+        return;
+    }
+    let project = project.clone();
+    let next_time = time + 1.0 / project.frame_rate.clamp(1.0, 120.0);
+    ACTIVE_PREFETCHES.fetch_add(1, AtomicOrdering::Relaxed);
+    std::thread::spawn(move || {
+        struct PrefetchGuard;
+        impl Drop for PrefetchGuard {
+            fn drop(&mut self) {
+                ACTIVE_PREFETCHES.fetch_sub(1, AtomicOrdering::Relaxed);
+            }
+        }
+        let _guard = PrefetchGuard;
+        let Some(primary_track) = project.primary_video_track() else {
+            return;
+        };
+        for track in &project.tracks {
+            if track.id == primary_track.id || track.muted {
+                continue;
+            }
+            for clip in &track.clips {
+                if !clip.enabled
+                    || !(clip.timeline_start <= next_time && next_time < clip.end())
+                    || !matches!(clip.asset.media_type, AssetType::Video | AssetType::Image)
+                {
+                    continue;
+                }
+                let _ = decode_overlay_layer(
+                    clip,
+                    next_time,
+                    canvas_width,
+                    canvas_height,
+                    scale_factor,
+                );
+            }
+        }
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 fn composite_project_gpu_over_base_depth(
     project: &Project,
@@ -529,6 +577,7 @@ fn composite_project_gpu_over_base_depth(
         false,
     )?);
     let rgba = composite_gpu_items(compositor, canvas_width, canvas_height, items)?;
+    prefetch_gpu_overlay_frames(project, time, canvas_width, canvas_height, scale_factor);
     Ok(GpuPreviewFrame {
         width: canvas_width,
         height: canvas_height,
