@@ -89,6 +89,7 @@ struct Studio {
     waveforms: std::collections::HashMap<String, Option<ImageSource>>,
     text_input: Entity<InputState>,
     text_input_clip: Option<String>,
+    export_progress: Option<Arc<rustcut::render::ffmpeg::ExportProgress>>,
     _text_sub: Subscription,
     playback_anchor: Option<(std::time::Instant, f64)>,
     render_in_flight: bool,
@@ -159,6 +160,7 @@ impl Studio {
             waveforms: std::collections::HashMap::new(),
             text_input,
             text_input_clip: None,
+            export_progress: None,
             _text_sub: text_sub,
             playback_anchor: None,
             render_in_flight: false,
@@ -191,6 +193,15 @@ impl Studio {
             loop {
                 cx.background_executor().timer(Duration::from_millis(33)).await;
                 let alive = this.update(cx, |this, cx| {
+                    if let Some(progress) = &this.export_progress {
+                        this.status = format!(
+                            "exporting {} {:.0}%",
+                            progress.stage(),
+                            progress.fraction() * 100.0
+                        )
+                        .into();
+                        cx.notify();
+                    }
                     while let Ok(command_line) = this.control_rx.try_recv() {
                         this.handle_control_command(&command_line, cx);
                     }
@@ -776,16 +787,22 @@ impl Studio {
         // with the export panel milestone.
         let project = self.project().clone();
         let out = output.clone();
+        let progress = Arc::new(rustcut::render::ffmpeg::ExportProgress::default());
+        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.export_progress = Some(progress.clone());
         cx.spawn(async move |this, cx| {
             let result = smol::unblock(move || {
-                rustcut::render::export_project_with_config(
+                rustcut::render::ffmpeg::export_project_with_config_cancelled(
                     &project,
                     &out,
                     &ExportConfig::default(),
+                    cancelled,
+                    progress,
                 )
             })
             .await;
             this.update(cx, |this, cx| {
+                this.export_progress = None;
                 this.status = match result {
                     Ok(report) => format!("exported {:.2}s", report.duration_seconds).into(),
                     Err(error) => format!("export failed: {error}").into(),
@@ -1593,7 +1610,7 @@ impl Studio {
                     .relative()
                     .flex_1()
                     .w_full()
-                    .overflow_hidden()
+                    .overflow_y_scroll()
                     .on_prepaint(move |bounds, _window, cx| {
                         rows_entity.update(cx, |state, _| {
                             state.timeline_bounds = Some(bounds);
