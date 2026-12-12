@@ -3606,6 +3606,7 @@ fn keyframed_sendcmd_prefix(
     effect: &crate::model::Effect,
     effect_name: &str,
     parameter: &str,
+    command_parameter: &str,
     default: f64,
     filter_name: &str,
     frame_rate: f64,
@@ -3630,7 +3631,7 @@ fn keyframed_sendcmd_prefix(
             .unwrap_or_else(|| number_param(&effect.params, parameter, default))
             .clamp(minimum, maximum);
         commands.push_str(&format!(
-            "{}-{} [enter] {target} {parameter} {};",
+            "{}-{} [enter] {target} {command_parameter} {};",
             format_number(start),
             format_number(end.max(start + 0.000_001)),
             format_number(value)
@@ -3641,7 +3642,7 @@ fn keyframed_sendcmd_prefix(
         .clamp(minimum, maximum);
     Some((
         format!(
-            "sendcmd='{commands}',{target}={parameter}={}",
+            "sendcmd='{commands}',{target}={command_parameter}={}",
             format_number(initial)
         ),
         instance,
@@ -3758,13 +3759,30 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64)
                 ));
             }
             EffectKind::Temperature => {
-                let kelvin = number_param(&effect.params, "kelvin", 6500.0).clamp(1000.0, 40000.0);
                 let mix = number_param(&effect.params, "mix", 1.0).clamp(0.0, 1.0);
-                filters.push(format!(
-                    "colortemperature=temperature={}:mix={}",
-                    format_number(kelvin),
-                    format_number(mix)
-                ));
+                if let Some((filter, instance)) = keyframed_sendcmd_prefix(
+                    clip,
+                    effect,
+                    "temperature",
+                    "kelvin",
+                    "temperature",
+                    6500.0,
+                    "colortemperature",
+                    frame_rate,
+                    1000.0,
+                    40000.0,
+                ) {
+                    filters.push(format!("{filter}:mix={}", format_number(mix)));
+                    let _ = instance;
+                } else {
+                    let kelvin =
+                        number_param(&effect.params, "kelvin", 6500.0).clamp(1000.0, 40000.0);
+                    filters.push(format!(
+                        "colortemperature=temperature={}:mix={}",
+                        format_number(kelvin),
+                        format_number(mix)
+                    ));
+                }
             }
             EffectKind::Tint => {
                 let color = effect
@@ -3822,7 +3840,7 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64)
             }
             EffectKind::Blur => {
                 if let Some((filter, _)) = keyframed_sendcmd_prefix(
-                    clip, effect, "blur", "sigma", 2.0, "gblur", frame_rate, 0.1, 100.0,
+                    clip, effect, "blur", "sigma", "sigma", 2.0, "gblur", frame_rate, 0.1, 100.0,
                 ) {
                     filters.push(filter);
                 } else {
@@ -4013,13 +4031,30 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                 ));
             }
             EffectKind::Temperature => {
-                let kelvin = number_param(&effect.params, "kelvin", 6500.0).clamp(1000.0, 40000.0);
                 let mix = number_param(&effect.params, "mix", 1.0).clamp(0.0, 1.0);
-                filters.push(format!(
-                    "colortemperature=temperature={}:mix={}",
-                    format_number(kelvin),
-                    format_number(mix)
-                ));
+                if let Some((filter, instance)) = keyframed_sendcmd_prefix(
+                    clip,
+                    effect,
+                    "temperature",
+                    "kelvin",
+                    "temperature",
+                    6500.0,
+                    "colortemperature",
+                    frame_rate,
+                    1000.0,
+                    40000.0,
+                ) {
+                    filters.push(format!("{filter}:mix={}", format_number(mix)));
+                    let _ = instance;
+                } else {
+                    let kelvin =
+                        number_param(&effect.params, "kelvin", 6500.0).clamp(1000.0, 40000.0);
+                    filters.push(format!(
+                        "colortemperature=temperature={}:mix={}",
+                        format_number(kelvin),
+                        format_number(mix)
+                    ));
+                }
             }
             EffectKind::Tint => {
                 let color = effect
@@ -4108,7 +4143,7 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
             }
             EffectKind::Blur => {
                 if let Some((filter, _)) = keyframed_sendcmd_prefix(
-                    clip, effect, "blur", "sigma", 2.0, "gblur", frame_rate, 0.1, 100.0,
+                    clip, effect, "blur", "sigma", "sigma", 2.0, "gblur", frame_rate, 0.1, 100.0,
                 ) {
                     filters.push(filter);
                 } else {

@@ -6519,6 +6519,7 @@ impl eframe::App for RustcutApp {
                                     EffectKind::Saturation => Some("saturation"),
                                     EffectKind::Gamma => Some("gamma"),
                                     EffectKind::HueRotate => Some("hue_rotate"),
+                                    EffectKind::Temperature => Some("temperature"),
                                     EffectKind::Blur => Some("blur"),
                                     EffectKind::Vignette => Some("vignette"),
                                     EffectKind::Pixelate => Some("pixelate"),
@@ -6527,6 +6528,7 @@ impl eframe::App for RustcutApp {
                                 if let Some(effect_name) = effect_name {
                                     let parameter = match effect_name {
                                         "hue_rotate" => "degrees",
+                                        "temperature" => "kelvin",
                                         "blur" => "sigma",
                                         "vignette" => "angle",
                                         "pixelate" => "size",
@@ -8045,6 +8047,7 @@ fn clip_property_value(clip: &Clip, property: &str) -> f64 {
                                 | (EffectKind::Saturation, "saturation")
                                 | (EffectKind::Gamma, "gamma")
                                 | (EffectKind::HueRotate, "hue_rotate")
+                                | (EffectKind::Temperature, "temperature")
                                 | (EffectKind::Blur, "blur")
                                 | (EffectKind::Vignette, "vignette")
                                 | (EffectKind::Pixelate, "pixelate")
