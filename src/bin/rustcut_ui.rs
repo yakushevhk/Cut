@@ -52,6 +52,7 @@ fn main() -> eframe::Result {
 type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>, bool, f64), String>>;
 type BeatTrackReceiver = Receiver<Result<(String, Vec<f64>), String>>;
 type SilenceTrackReceiver = Receiver<Result<(String, Vec<(f64, f64)>), String>>;
+type AudioSyncReceiver = Receiver<Result<(String, f64), String>>;
 
 struct RustcutApp {
     engine: Option<CommandEngine>,
@@ -122,6 +123,7 @@ struct RustcutApp {
     caption_task: Option<Receiver<Result<Vec<Caption>, String>>>,
     beat_task: Option<BeatTrackReceiver>,
     silence_task: Option<SilenceTrackReceiver>,
+    audio_sync_task: Option<AudioSyncReceiver>,
     loudness_task: Option<Receiver<Result<f64, String>>>,
     project_loudness: Option<f64>,
     tts_task: Option<Receiver<Result<String, String>>>,
@@ -208,6 +210,7 @@ impl Default for RustcutApp {
             caption_task: None,
             beat_task: None,
             silence_task: None,
+            audio_sync_task: None,
             loudness_task: None,
             project_loudness: None,
             tts_task: None,
@@ -1487,6 +1490,69 @@ impl RustcutApp {
         } else {
             "tracking primary video motion for selected overlay...".into()
         };
+    }
+
+    fn synchronize_audio_selected(&mut self) {
+        let Some(target_id) = self.selected_clip.clone() else {
+            return;
+        };
+        if self.audio_sync_task.is_some() {
+            self.status = "audio synchronization is already running".into();
+            return;
+        }
+        let Some(project) = self.project().cloned() else {
+            return;
+        };
+        let Some((_, target)) = project.find_clip(&target_id) else {
+            return;
+        };
+        let Some(reference_id) = self
+            .selected_clips
+            .iter()
+            .find(|candidate| candidate.as_str() != target_id)
+            .cloned()
+        else {
+            self.status = "select the target clip plus one reference clip for audio sync".into();
+            return;
+        };
+        let Some((_, reference)) = project.find_clip(&reference_id) else {
+            return;
+        };
+        if !matches!(target.asset.media_type, AssetType::Video | AssetType::Audio)
+            || !matches!(
+                reference.asset.media_type,
+                AssetType::Video | AssetType::Audio
+            )
+        {
+            self.status = "audio sync requires audio-bearing video/audio clips".into();
+            return;
+        }
+        if target.reverse || reference.reverse {
+            self.status = "audio sync requires forward playback clips".into();
+            return;
+        }
+        let target_path = target.asset.path.clone();
+        let reference_path = reference.asset.path.clone();
+        let target_start = target.source_in;
+        let reference_start = reference.source_in;
+        let duration = target
+            .source_duration()
+            .min(reference.source_duration())
+            .clamp(1.0, 30.0);
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = estimate_audio_delay(
+                &reference_path,
+                reference_start,
+                &target_path,
+                target_start,
+                duration,
+            )
+            .map(|delay| (target_id, delay));
+            let _ = sender.send(result);
+        });
+        self.audio_sync_task = Some(receiver);
+        self.status = "synchronizing audio waveforms in background...".into();
     }
 
     fn cut_silence_selected(&mut self) {
@@ -3277,6 +3343,43 @@ impl eframe::App for RustcutApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(150));
         }
 
+        let mut sync_finished = None;
+        let mut sync_disconnected = false;
+        if let Some(receiver) = &self.audio_sync_task {
+            match receiver.try_recv() {
+                Ok(result) => sync_finished = Some(result),
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => sync_disconnected = true,
+            }
+        }
+        if sync_finished.is_some() || sync_disconnected {
+            self.audio_sync_task = None;
+        }
+        if let Some(result) = sync_finished {
+            match result {
+                Ok((clip_id, delay)) => {
+                    if let Some((track, clip)) = self
+                        .project()
+                        .and_then(|project| project.find_clip(&clip_id))
+                        .map(|(track, clip)| (track.clone(), clip.clone()))
+                    {
+                        let new_start =
+                            (clip.timeline_start - delay / clip.speed.max(0.000_001)).max(0.0);
+                        self.execute(Command::MoveClip {
+                            clip_id,
+                            target_track_id: track.id,
+                            new_start,
+                        });
+                        self.status = format!("audio synchronized by {delay:.3}s");
+                    }
+                }
+                Err(error) => self.status = format!("audio synchronization failed: {error}"),
+            }
+        }
+        if self.audio_sync_task.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(150));
+        }
+
         let mut caption_finished = None;
         let mut caption_disconnected = false;
         if let Some(receiver) = &self.caption_task {
@@ -4410,6 +4513,9 @@ impl eframe::App for RustcutApp {
                                     }
                                     if ui.small_button("cut silence").clicked() {
                                         self.cut_silence_selected();
+                                    }
+                                    if ui.small_button("sync audio").clicked() {
+                                        self.synchronize_audio_selected();
                                     }
                                     ui.add(
                                         egui::DragValue::new(&mut self.silence_threshold_db)
@@ -8518,6 +8624,103 @@ fn remap_polygon_point_keyframes_after_removal(
         .collect()
 }
 
+fn decode_mono_samples(
+    path: &str,
+    start: f64,
+    duration: f64,
+    sample_rate: u32,
+) -> Result<Vec<i16>, String> {
+    let output = ProcessCommand::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{start:.6}"),
+            "-t",
+            &format!("{duration:.6}"),
+            "-i",
+            path,
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            &sample_rate.to_string(),
+            "-f",
+            "s16le",
+            "pipe:1",
+        ])
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    Ok(output
+        .stdout
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|bytes| i16::from_le_bytes(*bytes))
+        .collect())
+}
+
+fn estimate_audio_delay(
+    reference_path: &str,
+    reference_start: f64,
+    target_path: &str,
+    target_start: f64,
+    duration: f64,
+) -> Result<f64, String> {
+    let sample_rate = 1000usize;
+    let reference = decode_mono_samples(
+        reference_path,
+        reference_start,
+        duration,
+        sample_rate as u32,
+    )?;
+    let target = decode_mono_samples(target_path, target_start, duration, sample_rate as u32)?;
+    if reference.len() < sample_rate || target.len() < sample_rate {
+        return Err("not enough audio samples for synchronization".into());
+    }
+    let maximum_lag = (5 * sample_rate)
+        .min(reference.len() / 2)
+        .min(target.len() / 2);
+    let mut best_lag = 0isize;
+    let mut best_correlation = 0.0f64;
+    for lag in -(maximum_lag as isize)..=(maximum_lag as isize) {
+        let (reference_offset, target_offset) = if lag >= 0 {
+            (0usize, lag as usize)
+        } else {
+            ((-lag) as usize, 0usize)
+        };
+        let length = (reference.len() - reference_offset).min(target.len() - target_offset);
+        if length < sample_rate / 2 {
+            continue;
+        }
+        let mut dot = 0.0f64;
+        let mut reference_energy = 0.0f64;
+        let mut target_energy = 0.0f64;
+        for index in 0..length {
+            let left = f64::from(reference[reference_offset + index]);
+            let right = f64::from(target[target_offset + index]);
+            dot += left * right;
+            reference_energy += left * left;
+            target_energy += right * right;
+        }
+        let correlation = dot / (reference_energy * target_energy).sqrt().max(1.0);
+        if correlation > best_correlation {
+            best_correlation = correlation;
+            best_lag = lag;
+        }
+    }
+    if best_correlation < 0.12 {
+        return Err(format!(
+            "audio waveforms do not correlate strongly (best correlation {best_correlation:.2})"
+        ));
+    }
+    Ok(best_lag as f64 / sample_rate as f64)
+}
+
 fn slice_constant_speed_keyframes(
     tracks: &[KeyframeTrack],
     source_start: f64,
@@ -9020,6 +9223,54 @@ mod tests {
             .map(|track| track.property.as_str())
             .collect::<Vec<_>>();
         assert_eq!(properties, ["mask.point.0.x", "mask.point.1.x", "x"]);
+    }
+
+    #[test]
+    fn audio_sync_estimates_positive_target_delay() {
+        let unique = std::process::id();
+        let reference = std::env::temp_dir().join(format!("rustcut-sync-ref-{unique}.wav"));
+        let target = std::env::temp_dir().join(format!("rustcut-sync-target-{unique}.wav"));
+        let reference_status = ProcessCommand::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "anoisesrc=duration=3:seed=42:amplitude=0.8",
+            ])
+            .arg(&reference)
+            .status()
+            .unwrap();
+        assert!(reference_status.success());
+        let target_status = ProcessCommand::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "anoisesrc=duration=2:seed=42:amplitude=0.8,adelay=1000",
+            ])
+            .arg(&target)
+            .status()
+            .unwrap();
+        assert!(target_status.success());
+        let delay = estimate_audio_delay(
+            &reference.to_string_lossy(),
+            0.0,
+            &target.to_string_lossy(),
+            0.0,
+            3.0,
+        )
+        .unwrap();
+        assert!((delay - 1.0).abs() < 0.03, "delay {delay}");
+        let _ = std::fs::remove_file(reference);
+        let _ = std::fs::remove_file(target);
     }
 
     #[test]
