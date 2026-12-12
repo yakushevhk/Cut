@@ -6579,6 +6579,20 @@ impl eframe::App for RustcutApp {
                                     });
                                     self.selected_clip = None;
                                 }
+                                if ui.button("Ripple all").clicked() {
+                                    self.execute(Command::Batch {
+                                        commands: vec![
+                                            Command::RemoveClip {
+                                                clip_id: selected.clone(),
+                                            },
+                                            Command::RippleShiftAfter {
+                                                at: clip.end(),
+                                                delta: -clip.duration,
+                                            },
+                                        ],
+                                    });
+                                    self.selected_clip = None;
+                                }
                             });
                         } else {
                             ui.label("selected clip no longer exists");
