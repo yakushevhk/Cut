@@ -675,6 +675,38 @@ fn color_metadata_args(config: &ExportConfig) -> Vec<String> {
     }
 }
 
+fn video_quality_args(config: &ExportConfig) -> Vec<String> {
+    let codec = config.video_codec.as_str();
+    if codec.contains("nvenc") {
+        vec![
+            "-preset".into(),
+            config.preset.clone(),
+            "-cq".into(),
+            config.crf.to_string(),
+        ]
+    } else if codec.contains("prores") {
+        vec!["-profile:v".into(), "3".into()]
+    } else if codec.contains("vpx") {
+        vec![
+            "-deadline".into(),
+            "good".into(),
+            "-cpu-used".into(),
+            "4".into(),
+            "-crf".into(),
+            config.crf.to_string(),
+            "-b:v".into(),
+            "0".into(),
+        ]
+    } else {
+        vec![
+            "-preset".into(),
+            config.preset.clone(),
+            "-crf".into(),
+            config.crf.to_string(),
+        ]
+    }
+}
+
 fn push_color_metadata(args: &mut Vec<String>, config: &ExportConfig) {
     args.extend(color_metadata_args(config));
 }
@@ -703,10 +735,6 @@ fn trim_export_range(output: &Path, work: &Path, config: &ExportConfig) -> Resul
         "0".into(),
         "-c:v".into(),
         config.video_codec.clone(),
-        "-preset".into(),
-        config.preset.clone(),
-        "-crf".into(),
-        config.crf.to_string(),
         "-pix_fmt".into(),
         config.pixel_format.clone(),
         "-c:a".into(),
@@ -716,6 +744,7 @@ fn trim_export_range(output: &Path, work: &Path, config: &ExportConfig) -> Resul
         "-movflags".into(),
         "+faststart".into(),
     ]);
+    args.extend(video_quality_args(config));
     push_color_metadata(&mut args, config);
     args.push(output.to_string_lossy().into_owned());
     run_ffmpeg(&args, "export range trim")
@@ -815,10 +844,6 @@ fn render_primary_concat(
         concat_path.to_string_lossy().into_owned(),
         "-c:v".into(),
         config.video_codec.clone(),
-        "-preset".into(),
-        config.preset.clone(),
-        "-crf".into(),
-        config.crf.to_string(),
         "-pix_fmt".into(),
         config.pixel_format.clone(),
         "-c:a".into(),
@@ -828,6 +853,7 @@ fn render_primary_concat(
         "-movflags".into(),
         "+faststart".into(),
     ];
+    args.extend(video_quality_args(config));
     push_color_metadata(&mut args, config);
     args.push(output.to_string_lossy().into_owned());
     run_ffmpeg(&args, "primary timeline concatenation")
@@ -902,10 +928,6 @@ fn render_primary_filter(
         "[afinal]".into(),
         "-c:v".into(),
         config.video_codec.clone(),
-        "-preset".into(),
-        config.preset.clone(),
-        "-crf".into(),
-        config.crf.to_string(),
         "-c:a".into(),
         config.audio_codec.clone(),
         "-b:a".into(),
@@ -913,6 +935,7 @@ fn render_primary_filter(
         "-movflags".into(),
         "+faststart".into(),
     ]);
+    args.extend(video_quality_args(config));
     push_color_metadata(&mut args, config);
     args.push(output.to_string_lossy().into_owned());
     run_ffmpeg(&args, "primary timeline transition composition")
@@ -2205,10 +2228,6 @@ fn apply_composite_pass(
         audio_map,
         "-c:v".into(),
         config.video_codec.clone(),
-        "-preset".into(),
-        config.preset.clone(),
-        "-crf".into(),
-        config.crf.to_string(),
         "-c:a".into(),
         if audible_inputs.is_empty() {
             "copy".into()
@@ -2218,6 +2237,7 @@ fn apply_composite_pass(
         "-movflags".into(),
         "+faststart".into(),
     ]);
+    args.extend(video_quality_args(config));
     push_color_metadata(&mut args, config);
     args.push(output.to_string_lossy().into_owned());
     run_ffmpeg(&args, "video/text compositing")

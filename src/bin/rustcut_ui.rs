@@ -3245,6 +3245,24 @@ impl eframe::App for RustcutApp {
                             self.export_audio_bitrate = "128k".into();
                             self.export_color_space = "bt709".into();
                         }
+                        if ui.selectable_label(false, "cuda h264").clicked() {
+                            self.export_video_codec = "h264_nvenc".into();
+                            self.export_pixel_format = "yuv420p".into();
+                            self.export_preset = "p4".into();
+                            self.export_crf = 20;
+                            self.export_audio_codec = "aac".into();
+                            self.export_audio_bitrate = "192k".into();
+                            self.export_color_space = "bt709".into();
+                        }
+                        if ui.selectable_label(false, "cuda hevc").clicked() {
+                            self.export_video_codec = "hevc_nvenc".into();
+                            self.export_pixel_format = "yuv420p".into();
+                            self.export_preset = "p5".into();
+                            self.export_crf = 22;
+                            self.export_audio_codec = "aac".into();
+                            self.export_audio_bitrate = "192k".into();
+                            self.export_color_space = "bt709".into();
+                        }
                         if ui.selectable_label(false, "hdr hevc").clicked() {
                             self.export_video_codec = "libx265".into();
                             self.export_pixel_format = "yuv420p10le".into();
