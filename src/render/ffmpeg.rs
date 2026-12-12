@@ -573,7 +573,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 2;
+const CACHE_SCHEMA_VERSION: u32 = 4;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -1701,11 +1701,13 @@ fn padded_video_filter(
     config: &ExportConfig,
     missing_pre_seconds: f64,
     missing_post_seconds: f64,
+    pre_extension: f64,
+    post_extension: f64,
 ) -> String {
     format!(
         "{}{}",
         temporal_video_prefix(project, clip, missing_pre_seconds, missing_post_seconds),
-        video_filter_chain(project, clip, config)
+        video_filter_chain(project, clip, config, pre_extension, post_extension)
     )
 }
 
@@ -1715,6 +1717,8 @@ fn blur_fill_video_graph(
     config: &ExportConfig,
     missing_pre_seconds: f64,
     missing_post_seconds: f64,
+    pre_extension: f64,
+    post_extension: f64,
 ) -> String {
     let temporal = temporal_video_prefix(project, clip, missing_pre_seconds, missing_post_seconds);
     let mut foreground_pre = Vec::new();
@@ -1729,7 +1733,7 @@ fn blur_fill_video_graph(
     } else {
         format!("{},", foreground_pre.join(","))
     };
-    let regular = video_filter_chain(project, clip, config);
+    let regular = video_filter_chain(project, clip, config, pre_extension, post_extension);
     let fit_start = match clip.fit_mode {
         crate::model::FitMode::BlurFill => {
             let fit_prefix = format!(
@@ -1963,6 +1967,8 @@ pub fn start_primary_preview_stream(
                         config,
                         timing.missing_pre_seconds,
                         timing.missing_post_seconds,
+                        *pre_extension,
+                        *post_extension,
                     ),
                     label
                 ));
@@ -2227,7 +2233,7 @@ pub fn render_preview_ppm(
     {
         let input_index = index + 1;
         let clip = &media_inputs[index].0;
-        let chain = video_filter_chain(project, clip, config);
+        let chain = video_filter_chain(project, clip, config, 0.0, 0.0);
         let chain = if clip.reverse {
             chain.replacen("reverse,", "", 1)
         } else {
@@ -3484,6 +3490,8 @@ fn render_clip(
         config,
         missing_pre_seconds,
         missing_post_seconds,
+        pre_extension,
+        post_extension,
     );
     let mut audio_filter = audio_filter_chain(clip);
     if missing_pre_seconds > 0.000_001 {
@@ -3514,6 +3522,8 @@ fn render_clip(
                 config,
                 missing_pre_seconds,
                 missing_post_seconds,
+                pre_extension,
+                post_extension,
             ),
         ]);
     } else {
@@ -5141,7 +5151,13 @@ fn primary_transform_filters(project: &Project, clip: &Clip) -> Vec<String> {
     )]
 }
 
-fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> String {
+fn video_filter_chain(
+    project: &Project,
+    clip: &Clip,
+    config: &ExportConfig,
+    pre_extension: f64,
+    post_extension: f64,
+) -> String {
     let mut filters = Vec::new();
     if let Some(color) = input_color_normalize_filter(clip, config) {
         filters.push(color);
@@ -5207,7 +5223,8 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
     }
     filters.push(format!("fps={}", format_number(project.frame_rate)));
     if optical_flow_retime {
-        filters.push(format!("trim=end={}", format_number(clip.duration)));
+        let padded_duration = clip.duration + pre_extension + post_extension + 0.05;
+        filters.push(format!("trim=end={}", format_number(padded_duration)));
         filters.push("setpts=PTS-STARTPTS".into());
     }
     filters.extend(primary_transform_filters(project, clip));

@@ -133,6 +133,7 @@ pub enum TextAlign {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct TextStyle {
     pub font_file: Option<String>,
     pub font_size: f64,
