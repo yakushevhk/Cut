@@ -112,8 +112,8 @@ Realtime preview uses the same composited filtergraph architecture as export thr
 
 Known approximation areas:
 
-- vector mask point deformation is keyframeable by point index, but adding/removing points does not yet remap older deformation tracks
-- template motion tracking is local, grayscale and translation/scale/rotation-based, not a production planar/object tracker
+- vector mask point deformation is keyframeable by point index, with indexed tracks remapped when points are inserted or removed
+- template motion tracking is local, grayscale, adaptively updated and translation/scale/rotation-based, not a production planar/object tracker
 - audio playback/export are filtergraph based and not yet sample-accurate incremental graph evaluation
 - speed ramps use short constant-speed chunks, although chunk boundaries are chosen from exact piecewise source-time integration
 - HDR output preserves/signals metadata but is not a complete color-managed tone-mapping pipeline

@@ -8546,7 +8546,13 @@ fn track_center_motion(
         return Err("center template has too little texture".into());
     }
 
-    let template_sample_mean = {
+    let mut template_values = Vec::new();
+    for ty in (0..template_size).step_by(2) {
+        for tx in (0..template_size).step_by(2) {
+            template_values.push(frames[(start_y + ty) * width + start_x + tx] as f64);
+        }
+    }
+    let mut template_sample_mean = {
         let mut sum = 0.0;
         let mut count = 0usize;
         for ty in (0..template_size).step_by(2) {
@@ -8557,7 +8563,7 @@ fn track_center_motion(
         }
         sum / count.max(1) as f64
     };
-    let template_sample_energy = {
+    let mut template_sample_energy = {
         let mut sum = 0.0;
         for ty in (0..template_size).step_by(2) {
             for tx in (0..template_size).step_by(2) {
@@ -8632,11 +8638,12 @@ fn track_center_motion(
                         let candidate_mean = candidate_sum / sample_count.max(1) as f64;
                         let mut dot = 0.0;
                         let mut candidate_energy = 0.0;
+                        let mut sample_index = 0usize;
                         for ty in (0..template_size).step_by(2) {
                             for tx in (0..template_size).step_by(2) {
-                                let template_value = frames[(start_y + ty) * width + start_x + tx]
-                                    as f64
-                                    - template_sample_mean;
+                                let template_value =
+                                    template_values[sample_index] - template_sample_mean;
+                                sample_index += 1;
                                 let candidate_value = sample_at(tx, ty) - candidate_mean;
                                 dot += template_value * candidate_value;
                                 candidate_energy += candidate_value * candidate_value;
@@ -8680,10 +8687,11 @@ fn track_center_motion(
                 let candidate_mean = candidate_sum / sample_count.max(1) as f64;
                 let mut dot = 0.0;
                 let mut candidate_energy = 0.0;
+                let mut sample_index = 0usize;
                 for ty in (0..template_size).step_by(2) {
                     for tx in (0..template_size).step_by(2) {
-                        let template_value = frames[(start_y + ty) * width + start_x + tx] as f64
-                            - template_sample_mean;
+                        let template_value = template_values[sample_index] - template_sample_mean;
+                        sample_index += 1;
                         let candidate_value = sample_at(tx, ty) - candidate_mean;
                         dot += template_value * candidate_value;
                         candidate_energy += candidate_value * candidate_value;
@@ -8698,6 +8706,40 @@ fn track_center_motion(
                 }
             }
             let confidence = 1.0 - best_error;
+            if confidence >= 0.65 {
+                let rotation = best_rotation.to_radians();
+                let cos = rotation.cos();
+                let sin = rotation.sin();
+                let mut observed = Vec::with_capacity(template_values.len());
+                for ty in (0..template_size).step_by(2) {
+                    for tx in (0..template_size).step_by(2) {
+                        let local_x = (tx as f64 - half) * best_scale;
+                        let local_y = (ty as f64 - half) * best_scale;
+                        let sample_x = (best_x as f64 + local_x * cos - local_y * sin)
+                            .round()
+                            .clamp(0.0, width as f64 - 1.0)
+                            as usize;
+                        let sample_y = (best_y as f64 + local_x * sin + local_y * cos)
+                            .round()
+                            .clamp(0.0, height as f64 - 1.0)
+                            as usize;
+                        observed.push(frames[frame_offset + sample_y * width + sample_x] as f64);
+                    }
+                }
+                for (template, observed) in template_values.iter_mut().zip(observed) {
+                    *template = *template * 0.88 + observed * 0.12;
+                }
+                template_sample_mean =
+                    template_values.iter().sum::<f64>() / template_values.len().max(1) as f64;
+                template_sample_energy = template_values
+                    .iter()
+                    .map(|value| {
+                        let centered = value - template_sample_mean;
+                        centered * centered
+                    })
+                    .sum::<f64>()
+                    .max(0.000_001);
+            }
             confidence_total += confidence.clamp(0.0, 1.0);
             confidence_count += 1;
             frame_confidences.push(confidence.clamp(0.0, 1.0));
