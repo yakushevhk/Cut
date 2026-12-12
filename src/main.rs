@@ -1,7 +1,7 @@
 use rustcut::audio::{export_audio_mix, render_audio_mix};
 use rustcut::commands::{Command as EditCommand, CommandEngine};
 use rustcut::edl::write_edl;
-use rustcut::fcpxml::write_fcpxml;
+use rustcut::fcpxml::{read_fcpxml, write_fcpxml};
 use rustcut::gpu::render_project_gpu_preview;
 use rustcut::media::{extract_waveform, probe_media};
 use rustcut::model::{
@@ -162,6 +162,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let frame = render_project_gpu_preview(&project, time, 1.0)?;
             write_rgba_png(&frame.rgba, frame.width, frame.height, Path::new(&output))?;
             println!("gpu snapshot exported: {output}");
+        }
+        Some("fcpxml-import") => {
+            let input = args
+                .next()
+                .ok_or("usage: rustcut fcpxml-import INPUT.fcpxml PROJECT.json")?;
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut fcpxml-import INPUT.fcpxml PROJECT.json")?;
+            let xml = std::fs::read_to_string(input)?;
+            let project = read_fcpxml(&xml)?;
+            project.save_json(&project_path)?;
+            println!("fcpxml imported: {project_path}");
         }
         Some("fcpxml-export") => {
             let project_path = args

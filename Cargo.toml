@@ -16,3 +16,4 @@ rfd = "0.15"
 
 wgpu = "25"
 pollster = "0.4"
+roxmltree = "0.20"
