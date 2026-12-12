@@ -3821,6 +3821,30 @@ impl eframe::App for RustcutApp {
                     });
                 }
             }
+            if ctx.input(|input| input.key_pressed(egui::Key::OpenBracket)) {
+                if let Some(project) = self.project()
+                    && let Some(marker) = project
+                        .markers
+                        .iter()
+                        .filter(|marker| marker.time < self.playhead - 0.000_001)
+                        .max_by(|a, b| a.time.total_cmp(&b.time))
+                {
+                    self.playhead = marker.time;
+                    self.restart_audio_at_playhead();
+                }
+            }
+            if ctx.input(|input| input.key_pressed(egui::Key::CloseBracket)) {
+                if let Some(project) = self.project()
+                    && let Some(marker) = project
+                        .markers
+                        .iter()
+                        .filter(|marker| marker.time > self.playhead + 0.000_001)
+                        .min_by(|a, b| a.time.total_cmp(&b.time))
+                {
+                    self.playhead = marker.time;
+                    self.restart_audio_at_playhead();
+                }
+            }
             if ctx.input(|input| input.key_pressed(egui::Key::Equals)) {
                 self.timeline_zoom = (self.timeline_zoom * 1.25).clamp(1.0, 24.0);
             }
@@ -6610,7 +6634,7 @@ impl eframe::App for RustcutApp {
                     ui.label("Ctrl+C / Ctrl+V — copy/paste selected clips");
                     ui.label("Ctrl+B — split selected; Ctrl+Shift+B — split all");
                     ui.label("Delete/Backspace — delete selection");
-                    ui.label("Left/Right — frame step; Shift for ten frames");
+                    ui.label("Left/Right — frame step; Shift for ten frames; [ / ] — previous/next marker");
                     ui.label("Ctrl+S — save; Ctrl+E — export");
                     ui.label("Ctrl+A — select all clips; Esc — deselect; Alt+arrows — nudge clip");
                     ui.label("Ctrl+click clips — multi-select; drag selected clip — group move; drag preview — move layer; Ctrl+drag — move mask; wheel — scale; Shift+wheel — rotate");
