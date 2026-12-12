@@ -278,6 +278,61 @@ impl TransitionKind {
     pub fn from_name(name: &str) -> Option<Self> {
         serde_json::from_value(serde_json::Value::String(name.to_string())).ok()
     }
+
+    pub fn all() -> Vec<TransitionKind> {
+        vec![
+            TransitionKind::Dissolve,
+            TransitionKind::FadeBlack,
+            TransitionKind::FadeWhite,
+            TransitionKind::WipeLeft,
+            TransitionKind::WipeRight,
+            TransitionKind::WipeUp,
+            TransitionKind::WipeDown,
+            TransitionKind::SlideLeft,
+            TransitionKind::SlideRight,
+            TransitionKind::SlideUp,
+            TransitionKind::SlideDown,
+            TransitionKind::CircleOpen,
+            TransitionKind::CircleClose,
+            TransitionKind::CircleCrop,
+            TransitionKind::RectCrop,
+            TransitionKind::Distance,
+            TransitionKind::Radial,
+            TransitionKind::SmoothLeft,
+            TransitionKind::SmoothRight,
+            TransitionKind::SmoothUp,
+            TransitionKind::SmoothDown,
+            TransitionKind::VertOpen,
+            TransitionKind::VertClose,
+            TransitionKind::HorzOpen,
+            TransitionKind::HorzClose,
+            TransitionKind::Pixelize,
+            TransitionKind::DiagTl,
+            TransitionKind::DiagTr,
+            TransitionKind::DiagBl,
+            TransitionKind::DiagBr,
+            TransitionKind::HlSlice,
+            TransitionKind::HrSlice,
+            TransitionKind::VuSlice,
+            TransitionKind::VdSlice,
+            TransitionKind::FadeGrays,
+            TransitionKind::WipeTl,
+            TransitionKind::WipeTr,
+            TransitionKind::WipeBl,
+            TransitionKind::WipeBr,
+            TransitionKind::SqueezeH,
+            TransitionKind::SqueezeV,
+            TransitionKind::HBlur,
+        ]
+    }
+
+    pub fn name(&self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_else(|| format!("{self:?}"))
+            .replace('_', " ")
+    }
 }
 
 impl Transition {

@@ -436,7 +436,7 @@ impl Studio {
             "select" => {
                 if let Some(time) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
                     let mut found = None;
-                    for track in &self.project().tracks {
+                    for track in self.project().tracks.iter().rev() {
                         for clip in &track.clips {
                             if time >= clip.timeline_start
                                 && time < clip.timeline_start + clip.duration
@@ -460,6 +460,27 @@ impl Studio {
                             clip_id,
                             new_timeline_start: start,
                             new_end: end,
+                        },
+                        cx,
+                    );
+                }
+            }
+            "transition" => {
+                let kind_name = parts.next().unwrap_or("dissolve");
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    let kind = rustcut::model::TransitionKind::from_name(
+                        &kind_name.replace(' ', "_"),
+                    )
+                    .unwrap_or(rustcut::model::TransitionKind::Dissolve);
+                    self.execute(
+                        Command::SetTransitionOut {
+                            clip_id,
+                            transition: Some(rustcut::model::Transition {
+                                id: format!("tr-{}", uuid_like()),
+                                kind,
+                                duration: 1.0,
+                                alignment: rustcut::model::TransitionAlignment::Center,
+                            }),
                         },
                         cx,
                     );
@@ -845,6 +866,73 @@ impl Studio {
                     );
                 }
                 column = column.child(speed_row);
+                // transitions
+                let clip_id_tr = clip_id.clone();
+                let current_transition = clip.transition_out.clone();
+                if let Some(tr) = &current_transition {
+                    let clip_id_rm = clip_id_tr.clone();
+                    column = column.child(
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_xs()
+                                    .text_color(theme.foreground)
+                                    .child(format!("transition: {} {:.1}s", tr.kind.name(), tr.duration)),
+                            )
+                            .child(
+                                Button::new("rm-transition")
+                                    .icon(IconName::Minus)
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.execute(
+                                            Command::SetTransitionOut {
+                                                clip_id: clip_id_rm.clone(),
+                                                transition: None,
+                                            },
+                                            cx,
+                                        );
+                                    })),
+                            ),
+                    );
+                }
+                column = column.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("add transition"),
+                );
+                let mut tr_list = v_flex()
+                    .gap_1()
+                    .id("tr-add-list")
+                    .max_h(px(140.0))
+                    .overflow_y_scroll();
+                for kind in rustcut::model::TransitionKind::all() {
+                    let clip_id_add = clip_id_tr.clone();
+                    tr_list = tr_list.child(
+                        Button::new(format!("addtr-{}", kind.name()))
+                            .label(kind.name())
+                            .xsmall()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.execute(
+                                    Command::SetTransitionOut {
+                                        clip_id: clip_id_add.clone(),
+                                        transition: Some(rustcut::model::Transition {
+                                            id: format!("tr-{}", uuid_like()),
+                                            kind,
+                                            duration: 1.0,
+                                            alignment: rustcut::model::TransitionAlignment::Center,
+                                        }),
+                                    },
+                                    cx,
+                                );
+                            })),
+                    );
+                }
+                column = column.child(tr_list);
                 column = column.child(
                     div()
                         .text_xs()
@@ -1071,6 +1159,18 @@ impl Studio {
                         .text_color(gpui::white())
                         .overflow_hidden()
                         .child(clip.name.clone())
+                        .when(clip.transition_out.is_some(), |el| {
+                            el.child(
+                                div()
+                                    .absolute()
+                                    .right(px(2.0))
+                                    .top(px(2.0))
+                                    .w(px(6.0))
+                                    .h(px(6.0))
+                                    .rounded(px(1.0))
+                                    .bg(gpui::white()),
+                            )
+                        })
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
