@@ -473,7 +473,13 @@ fn render_project_gpu_preview_depth(
         true,
         true,
     )?;
-    let rgba = composite_gpu_items(compositor, canvas_width, canvas_height, items)?;
+    let rgba = composite_gpu_items(
+        compositor,
+        canvas_width,
+        canvas_height,
+        items,
+        project.frame_rate,
+    )?;
     Ok(GpuPreviewFrame {
         width: canvas_width,
         height: canvas_height,
@@ -523,6 +529,7 @@ fn prefetch_gpu_overlay_frames(
                     canvas_width,
                     canvas_height,
                     scale_factor,
+                    project.frame_rate,
                 );
             }
         }
@@ -576,7 +583,13 @@ fn composite_project_gpu_over_base_depth(
         false,
         false,
     )?);
-    let rgba = composite_gpu_items(compositor, canvas_width, canvas_height, items)?;
+    let rgba = composite_gpu_items(
+        compositor,
+        canvas_width,
+        canvas_height,
+        items,
+        project.frame_rate,
+    )?;
     prefetch_gpu_overlay_frames(project, time, canvas_width, canvas_height, scale_factor);
     Ok(GpuPreviewFrame {
         width: canvas_width,
@@ -692,6 +705,7 @@ fn collect_gpu_items(
                         canvas_width,
                         canvas_height,
                         scale_factor,
+                        project.frame_rate,
                     )?));
                 }
                 AssetType::Text => items.push(GpuPreviewItem::Layer(decode_text_layer(
@@ -700,6 +714,7 @@ fn collect_gpu_items(
                     canvas_width,
                     canvas_height,
                     scale_factor,
+                    project.frame_rate,
                 )?)),
                 AssetType::Generated => {
                     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
@@ -819,6 +834,7 @@ fn composite_gpu_items(
     width: u32,
     height: u32,
     items: Vec<GpuPreviewItem>,
+    frame_rate: f64,
 ) -> Result<Vec<u8>, String> {
     let mut base_layer: Option<GpuLayer> = None;
     let mut pending = Vec::new();
@@ -827,7 +843,8 @@ fn composite_gpu_items(
             GpuPreviewItem::Layer(layer) => pending.push(layer),
             GpuPreviewItem::Adjustment(clip, time_origin) => {
                 let rgba = composite_current(compositor, width, height, base_layer, &mut pending)?;
-                let filtered = apply_adjustment_frame(rgba, width, height, &clip, time_origin)?;
+                let filtered =
+                    apply_adjustment_frame(rgba, width, height, &clip, time_origin, frame_rate)?;
                 base_layer = Some(GpuLayer {
                     width,
                     height,
@@ -872,8 +889,9 @@ fn apply_adjustment_frame(
     height: u32,
     clip: &Clip,
     time_origin: f64,
+    frame_rate: f64,
 ) -> Result<Vec<u8>, String> {
-    let filters = adjustment_effect_filters(clip, time_origin);
+    let filters = adjustment_effect_filters(clip, time_origin, frame_rate);
     if filters.is_empty() {
         return Ok(rgba);
     }
@@ -963,8 +981,13 @@ fn gpu_input_path(clip: &Clip) -> &str {
         .unwrap_or(&clip.asset.path)
 }
 
-fn static_gpu_visual_filters(clip: &Clip, time_origin: f64, time: f64) -> (Vec<String>, f64) {
-    let filters = clip_visual_prefilters(clip, time_origin);
+fn static_gpu_visual_filters(
+    clip: &Clip,
+    time_origin: f64,
+    time: f64,
+    frame_rate: f64,
+) -> (Vec<String>, f64) {
+    let filters = clip_visual_prefilters(clip, time_origin, frame_rate);
     let mut temporal_filters = Vec::new();
     let mut opacity = 1.0;
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
@@ -1028,7 +1051,8 @@ fn decode_primary_layer(
         ),
     };
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
-    let (mut prefilters, temporal_opacity) = static_gpu_visual_filters(clip, -local_time, time);
+    let (mut prefilters, temporal_opacity) =
+        static_gpu_visual_filters(clip, -local_time, time, project.frame_rate);
     prefilters.push(fit_filter);
     let pixels = decode_rgba_frame(
         gpu_input_path(clip),
@@ -1102,6 +1126,7 @@ fn decode_text_layer(
     canvas_width: u32,
     canvas_height: u32,
     scale_factor: f64,
+    frame_rate: f64,
 ) -> Result<GpuLayer, String> {
     let style = clip.text_style.clone().unwrap_or_default();
     let content = clip
@@ -1132,7 +1157,8 @@ fn decode_text_layer(
         style.line_spacing
     );
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
-    let (visual_filters, temporal_opacity) = static_gpu_visual_filters(clip, -local_time, time);
+    let (visual_filters, temporal_opacity) =
+        static_gpu_visual_filters(clip, -local_time, time, frame_rate);
     let filter = if visual_filters.is_empty() {
         filter
     } else {
@@ -1207,6 +1233,7 @@ fn decode_overlay_layer(
     canvas_width: u32,
     canvas_height: u32,
     preview_scale: f64,
+    frame_rate: f64,
 ) -> Result<GpuLayer, String> {
     let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
     let source_width = info.width.ok_or("overlay width unavailable")? as f64
@@ -1219,7 +1246,8 @@ fn decode_overlay_layer(
     let decode_width = (source_width * decode_scale).round().max(2.0) as u32;
     let decode_height = (source_height * decode_scale).round().max(2.0) as u32;
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
-    let (mut prefilters, temporal_opacity) = static_gpu_visual_filters(clip, -local_time, time);
+    let (mut prefilters, temporal_opacity) =
+        static_gpu_visual_filters(clip, -local_time, time, frame_rate);
     prefilters.push(format!("scale={decode_width}x{decode_height}"));
     let pixels = decode_rgba_frame(
         gpu_input_path(clip),

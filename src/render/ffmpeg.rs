@@ -2022,7 +2022,13 @@ pub fn render_preview_ppm(
                 push_preview_text_layer(time, &mut parts, &mut current, visual_index, clip);
             }
             VisualLayerKind::Adjustment => {
-                push_preview_adjustment_layer(&mut parts, &mut current, visual_index, clip);
+                push_preview_adjustment_layer(
+                    &mut parts,
+                    &mut current,
+                    visual_index,
+                    clip,
+                    project,
+                );
             }
         }
     }
@@ -2114,7 +2120,11 @@ fn push_preview_media_layer(
     if let Some(mask) = mask_filter(clip, false, time - clip.timeline_start) {
         overlay_prefilters.push(mask);
     }
-    overlay_prefilters.extend(effect_filters(clip, time - clip.timeline_start));
+    overlay_prefilters.extend(effect_filters(
+        clip,
+        time - clip.timeline_start,
+        project.frame_rate,
+    ));
     if clip.transform.flip_horizontal {
         overlay_prefilters.push("hflip".into());
     }
@@ -2261,8 +2271,9 @@ fn push_preview_adjustment_layer(
     current: &mut String,
     index: usize,
     clip: &Clip,
+    project: &Project,
 ) {
-    let filters = adjustment_effect_filters(clip, clip.timeline_start);
+    let filters = adjustment_effect_filters(clip, clip.timeline_start, project.frame_rate);
     if filters.is_empty() {
         return;
     }
@@ -2398,7 +2409,7 @@ fn append_visual_composite_filters(
         let clip = layer.clip;
         if layer.kind == VisualLayerKind::Adjustment {
             let output_label = format!("vadj{}", current);
-            let filters = adjustment_effect_filters(clip, clip.timeline_start);
+            let filters = adjustment_effect_filters(clip, clip.timeline_start, project.frame_rate);
             if !filters.is_empty() {
                 let base_label = format!("adjbase{}", current);
                 let input_label = format!("adjin{}", current);
@@ -2524,7 +2535,7 @@ fn append_visual_composite_filters(
                 "min(max({},0),1)",
                 keyframed_time_expression_with_var(clip, "opacity", clip.opacity, 0.0, "T")
             );
-            let mut effect_prefix = effect_filters(clip, clip.timeline_start);
+            let mut effect_prefix = effect_filters(clip, clip.timeline_start, project.frame_rate);
             if let Some(crop) = crop_filter(clip) {
                 effect_prefix.insert(0, crop);
             }
@@ -3547,7 +3558,7 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<Stri
     Some(format!("format=rgba,geq={rgb}:a='alpha(X,Y)*({coverage})'"))
 }
 
-pub fn clip_visual_prefilters(clip: &Clip, time_origin: f64) -> Vec<String> {
+pub fn clip_visual_prefilters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String> {
     let mut filters = Vec::new();
     if let Some(crop) = crop_filter(clip) {
         filters.push(crop);
@@ -3555,7 +3566,7 @@ pub fn clip_visual_prefilters(clip: &Clip, time_origin: f64) -> Vec<String> {
     if let Some(mask) = mask_filter(clip, false, time_origin) {
         filters.push(mask);
     }
-    filters.extend(effect_filters(clip, time_origin));
+    filters.extend(effect_filters(clip, time_origin, frame_rate));
     if clip.transform.flip_horizontal {
         filters.push("hflip".into());
     }
@@ -3632,7 +3643,7 @@ fn selective_color_filter(effect: &crate::model::Effect) -> String {
     format!("selectivecolor=correction_method=relative:{range}='{correction}'")
 }
 
-pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
+pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, _frame_rate: f64) -> Vec<String> {
     let mut filters = Vec::new();
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
         match effect.kind {
@@ -3801,7 +3812,12 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
     filters
 }
 
-fn corner_pin_filter(clip: &Clip, effect: &crate::model::Effect, time_origin: f64) -> String {
+fn corner_pin_filter(
+    clip: &Clip,
+    effect: &crate::model::Effect,
+    time_origin: f64,
+    frame_rate: f64,
+) -> String {
     let defaults = [
         ("x0", 0.0),
         ("y0", 0.0),
@@ -3819,7 +3835,13 @@ fn corner_pin_filter(clip: &Clip, effect: &crate::model::Effect, time_origin: f6
         let property = format!("effect.corner_pin.{parameter}");
         perspective_values.insert(
             parameter,
-            keyframed_time_expression_with_var(clip, &property, base, time_origin, "t"),
+            keyframed_time_expression_with_var(
+                clip,
+                &property,
+                base,
+                time_origin,
+                &format!("((on-1)/{})", format_number(frame_rate)),
+            ),
         );
         geometry_values.insert(
             parameter,
@@ -3869,7 +3891,7 @@ fn corner_pin_filter(clip: &Clip, effect: &crate::model::Effect, time_origin: f6
     )
 }
 
-fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
+fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String> {
     let mut filters = Vec::new();
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
         match effect.kind {
@@ -4005,7 +4027,7 @@ fn effect_filters(clip: &Clip, time_origin: f64) -> Vec<String> {
                 filters.push(format!("elbg=l={}:n=1", format_number(colors)));
             }
             EffectKind::CornerPin => {
-                filters.push(corner_pin_filter(clip, effect, time_origin));
+                filters.push(corner_pin_filter(clip, effect, time_origin, frame_rate));
             }
             EffectKind::Blur => {
                 let sigma = number_param(&effect.params, "sigma", 2.0).clamp(0.1, 100.0);
@@ -4272,7 +4294,7 @@ fn video_filter_chain(project: &Project, clip: &Clip, config: &ExportConfig) -> 
     }
     filters.push(format!("fps={}", format_number(project.frame_rate)));
     filters.extend(primary_transform_filters(project, clip));
-    filters.extend(effect_filters(clip, 0.0));
+    filters.extend(effect_filters(clip, 0.0, project.frame_rate));
     filters.push(format!("format={}", config.pixel_format));
     filters.join(",")
 }
