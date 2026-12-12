@@ -2882,3 +2882,187 @@ fn export_supports_simultaneous_keyframed_effects() {
         assert!(gpu_output.exists());
     }
 }
+
+fn matrix_project_with_media(media: &std::path::Path) -> Project {
+    let mut project = Project::new("overlay-matrix", "matrix", 64, 64, 10.0);
+    let mut base = clip("base", 0.0, 1.0);
+    base.asset.path = media.to_string_lossy().into_owned();
+    project.tracks.push(Track {
+        id: "base-track".into(),
+        name: "base".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![base],
+    });
+    project
+}
+
+fn tiny_media(unique: &str) -> std::path::PathBuf {
+    let media = std::env::temp_dir().join(unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=64x64:rate=10:duration=1",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    media
+}
+
+#[test]
+fn export_supports_full_blend_mode_catalog() {
+    let unique = format!("rustcut-blend-matrix-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    let modes = [
+        rustcut::model::BlendMode::Add,
+        rustcut::model::BlendMode::Multiply,
+        rustcut::model::BlendMode::Screen,
+        rustcut::model::BlendMode::Overlay,
+        rustcut::model::BlendMode::Darken,
+        rustcut::model::BlendMode::Lighten,
+        rustcut::model::BlendMode::Difference,
+        rustcut::model::BlendMode::Exclusion,
+        rustcut::model::BlendMode::HardLight,
+        rustcut::model::BlendMode::SoftLight,
+        rustcut::model::BlendMode::Burn,
+        rustcut::model::BlendMode::Dodge,
+        rustcut::model::BlendMode::Subtract,
+    ];
+    for (index, mode) in modes.iter().enumerate() {
+        let mut overlay = clip(&format!("blend{index}"), 0.0, 1.0);
+        overlay.asset.path = media.to_string_lossy().into_owned();
+        overlay.blend_mode = *mode;
+        overlay.transform.scale_x = 0.5;
+        overlay.transform.scale_y = 0.5;
+        overlay.transform.x = (index as f64 - 6.0) * 3.0;
+        project.tracks.push(Track {
+            id: format!("blend-track{index}"),
+            name: "overlay".into(),
+            kind: TrackKind::Video,
+            muted: false,
+            solo: false,
+            locked: false,
+            volume: 1.0,
+            volume_keyframes: Vec::new(),
+            ducking: 0.0,
+            height: 42.0,
+            clips: vec![overlay],
+        });
+    }
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    assert!(output.exists());
+}
+
+#[test]
+fn export_supports_full_mask_catalog() {
+    let unique = format!("rustcut-mask-matrix-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    let kinds = [
+        MaskKind::Rectangle,
+        MaskKind::Ellipse,
+        MaskKind::Linear,
+        MaskKind::Mirror,
+        MaskKind::Rounded,
+    ];
+    for (index, kind) in kinds.iter().enumerate() {
+        let mut overlay = clip(&format!("mask{index}"), 0.0, 1.0);
+        overlay.asset.path = media.to_string_lossy().into_owned();
+        overlay.transform.scale_x = 0.4;
+        overlay.transform.scale_y = 0.4;
+        overlay.transform.x = (index as f64 - 2.0) * 8.0;
+        overlay.mask = Some(Mask {
+            kind: *kind,
+            x: 0.5,
+            y: 0.5,
+            width: 0.5,
+            height: 0.5,
+            feather: 0.05,
+            rotation_degrees: 15.0,
+            points: Vec::new(),
+            invert: index % 2 == 0,
+        });
+        project.tracks.push(Track {
+            id: format!("mask-track{index}"),
+            name: "overlay".into(),
+            kind: TrackKind::Video,
+            muted: false,
+            solo: false,
+            locked: false,
+            volume: 1.0,
+            volume_keyframes: Vec::new(),
+            ducking: 0.0,
+            height: 42.0,
+            clips: vec![overlay],
+        });
+    }
+    let mut polygon_overlay = clip("mask-polygon", 0.0, 1.0);
+    polygon_overlay.asset.path = media.to_string_lossy().into_owned();
+    polygon_overlay.transform.scale_x = 0.4;
+    polygon_overlay.transform.scale_y = 0.4;
+    polygon_overlay.mask = Some(Mask {
+        kind: MaskKind::Polygon,
+        x: 0.5,
+        y: 0.5,
+        width: 0.5,
+        height: 0.5,
+        feather: 0.02,
+        rotation_degrees: 0.0,
+        points: vec![[0.2, 0.2], [0.8, 0.3], [0.6, 0.8], [0.3, 0.7]],
+        invert: false,
+    });
+    project.tracks.push(Track {
+        id: "mask-track-polygon".into(),
+        name: "overlay".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![polygon_overlay],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    assert!(output.exists());
+    let gpu_output = std::env::temp_dir().join(&unique).with_extension("gpu.mp4");
+    if rustcut::gpu::render_project_gpu_preview(&project, 0.5, 1.0).is_ok() {
+        rustcut::render::export_project_gpu_with_config(
+            &project,
+            &gpu_output,
+            &rustcut::render::ExportConfig::default(),
+        )
+        .unwrap();
+        assert!(gpu_output.exists());
+    }
+}
