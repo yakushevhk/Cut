@@ -78,6 +78,8 @@ struct Studio {
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
     trimming_clip: Option<(String, TrimSide)>,
+    timeline_scroll: f32,
+    window_width: f32,
     playback_anchor: Option<(std::time::Instant, f64)>,
     render_in_flight: bool,
     control_rx: std::sync::mpsc::Receiver<String>,
@@ -130,6 +132,8 @@ impl Studio {
             ruler_bounds: None,
             dragging_clip: None,
             trimming_clip: None,
+            timeline_scroll: 0.0,
+            window_width: 1500.0,
             playback_anchor: None,
             render_in_flight: false,
             control_rx: spawn_control_listener(),
@@ -172,6 +176,11 @@ impl Studio {
                                     (anchor + instant.elapsed().as_secs_f64()) % duration;
                             }
                             this.render_preview_frame(cx);
+                            let width_px = 800.0_f32;
+                            let playhead_px = (this.playhead as f32) * this.px_per_second;
+                            if playhead_px - this.timeline_scroll > width_px * 0.8 {
+                                this.timeline_scroll = (playhead_px - width_px * 0.2).max(0.0);
+                            }
                             cx.notify();
                         } else {
                             this.playback_anchor =
@@ -418,6 +427,11 @@ impl Studio {
             "save" => self.save_project(cx),
             "export" => self.export_project(cx),
             "zoomin" => self.px_per_second = (self.px_per_second * 1.25).min(400.0),
+            "scroll" => {
+                if let Some(delta) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
+                    self.timeline_scroll = (self.timeline_scroll + delta).max(0.0);
+                }
+            }
             "zoomout" => self.px_per_second = (self.px_per_second / 1.25).max(10.0),
             "select" => {
                 if let Some(time) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
@@ -695,7 +709,42 @@ impl Studio {
                                 format_timecode(duration, frame_rate),
                             )),
                     )
+                    .child(
+                        Button::new("transport-split")
+                            .label("split")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.split_at_playhead(cx);
+                            })),
+                    )
                     .child(div().flex_1())
+                    .child(
+                        Button::new("zoom-out")
+                            .icon(IconName::Minus)
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.px_per_second = (this.px_per_second / 1.25).max(10.0);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(format!("{:.0}px/s", self.px_per_second)),
+                    )
+                    .child(
+                        Button::new("zoom-in")
+                            .icon(IconName::Plus)
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.px_per_second = (this.px_per_second * 1.25).min(400.0);
+                                cx.notify();
+                            })),
+                    )
                     .child(
                         div()
                             .text_xs()
@@ -713,8 +762,10 @@ impl Studio {
     fn inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let mut column = v_flex()
+            .id("inspector")
             .w(px(280.0))
             .h_full()
+            .overflow_y_scroll()
             .bg(theme.sidebar)
             .border_l_1()
             .border_color(theme.border)
@@ -768,14 +819,124 @@ impl Studio {
                         .text_color(theme.muted_foreground)
                         .child(clip_info),
                 );
-                if effects_count > 0 {
-                    column = column.child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(format!("{effects_count} effects")),
+                let clip_id_speed = clip_id.clone();
+                let mut speed_row = h_flex().gap_1().items_center().child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("speed"),
+                );
+                for preset in [0.5_f64, 1.0, 2.0, 4.0] {
+                    let clip_id_sp = clip_id_speed.clone();
+                    speed_row = speed_row.child(
+                        Button::new(format!("speed-{}", preset))
+                            .label(format!("{}x", preset))
+                            .xsmall()
+                            .when((clip.speed - preset).abs() < 0.001, |b| b.primary())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.execute(
+                                    Command::SetSpeed {
+                                        clip_id: clip_id_sp.clone(),
+                                        speed: preset,
+                                    },
+                                    cx,
+                                );
+                            })),
                     );
                 }
+                column = column.child(speed_row);
+                column = column.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(format!("{effects_count} effects")),
+                );
+                let current_effects = clip.effects.clone();
+                let clip_id_fx = clip_id.clone();
+                let mut fx_list = v_flex().gap_1();
+                for effect in &current_effects {
+                    let effect_id = effect.id.clone();
+                    let clip_id_rm = clip_id_fx.clone();
+                    let all = current_effects.clone();
+                    fx_list = fx_list.child(
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_xs()
+                                    .text_color(theme.foreground)
+                                    .child(format!("{:?}", effect.kind)),
+                            )
+                            .child(
+                                Button::new(format!("rmfx-{}", effect_id))
+                                    .icon(IconName::Minus)
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let _ = &all;
+                                        if let Some((_, clip)) = this
+                                            .project()
+                                            .find_clip(&clip_id_rm)
+                                            .map(|(t, c)| (t, c.clone()))
+                                        {
+                                            let effects: Vec<_> = clip
+                                                .effects
+                                                .iter()
+                                                .filter(|e| e.id != effect_id)
+                                                .cloned()
+                                                .collect();
+                                            this.execute(
+                                                Command::SetEffects {
+                                                    clip_id: clip_id_rm.clone(),
+                                                    effects,
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                            ),
+                    );
+                }
+                column = column.child(fx_list);
+                column = column.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("add effect"),
+                );
+                let mut add_grid = v_flex().gap_1().id("fx-add-list").max_h(px(180.0)).overflow_y_scroll();
+                for kind in rustcut::model::EffectKind::all_video() {
+                    let kind = kind.clone();
+                    let clip_id_add = clip_id_fx.clone();
+                    add_grid = add_grid.child(
+                        Button::new(format!("addfx-{}", kind.name()))
+                            .label(kind.name())
+                            .xsmall()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some((_, clip)) =
+                                    this.project().find_clip(&clip_id_add).map(|(t, c)| (t, c.clone()))
+                                {
+                                    let mut effects = clip.effects.clone();
+                                    effects.push(rustcut::model::Effect {
+                                        id: format!("fx-{}", uuid_like()),
+                                        kind: kind.clone(),
+                                        enabled: true,
+                                        params: serde_json::json!({}),
+                                    });
+                                    this.execute(
+                                        Command::SetEffects {
+                                            clip_id: clip_id_add.clone(),
+                                            effects,
+                                        },
+                                        cx,
+                                    );
+                                }
+                            })),
+                    );
+                }
+                column = column.child(add_grid);
             }
         } else {
             column = column.child(
@@ -791,6 +952,9 @@ impl Studio {
     fn timeline(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let px_per_second = self.px_per_second;
+        let scroll = self.timeline_scroll;
+        let viewport = (self.window_width - MEDIA_BIN_WIDTH - 280.0 - TRACK_HEADER_WIDTH - 60.0)
+            .max(200.0);
         let track_height = 44.0_f32;
         let duration = self.duration();
 
@@ -804,9 +968,12 @@ impl Studio {
         } else {
             5.0
         };
-        let mut mark_time = 0.0_f64;
+        let mut mark_time = (scroll / px_per_second).floor().max(0.0) as f64;
         while mark_time <= duration + 0.5 {
-            let x = (mark_time as f32) * px_per_second;
+            let x = (mark_time as f32) * px_per_second - scroll;
+            if x > viewport {
+                break;
+            }
             ruler_marks = ruler_marks
                 .child(
                     div()
@@ -847,7 +1014,7 @@ impl Studio {
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     if let Some(bounds) = this.ruler_bounds {
                         let local_x: f32 = (event.position.x - bounds.origin.x).into();
-                        this.scrub_to((local_x / px_per_second) as f64, cx);
+                        this.scrub_to(((local_x + this.timeline_scroll) / px_per_second) as f64, cx);
                     }
                 }),
             );
@@ -868,8 +1035,11 @@ impl Studio {
                 .border_color(theme.border)
                 .bg(theme.background);
             for clip in &track.clips {
-                let left = (clip.timeline_start as f32) * px_per_second;
+                let left = (clip.timeline_start as f32) * px_per_second - scroll;
                 let width = ((clip.duration as f32) * px_per_second).max(4.0);
+                if left + width < 0.0 || left > viewport {
+                    continue;
+                }
                 let color = match clip.asset.media_type {
                     AssetType::Video => hsla(0.55, 0.55, 0.45, 1.0),
                     AssetType::Audio => hsla(0.33, 0.55, 0.40, 1.0),
@@ -930,7 +1100,7 @@ impl Studio {
                                             Some((clip_id.clone(), TrimSide::End));
                                     } else {
                                         this.dragging_clip =
-                                            Some((clip_id.clone(), (local_x / px_per_second) as f64));
+                                            Some((clip_id.clone(), ((local_x + this.timeline_scroll) / px_per_second) as f64));
                                     }
                                 }
                                 cx.notify();
@@ -942,7 +1112,7 @@ impl Studio {
         }
 
         // Playhead line across the whole timeline area.
-        let playhead_x = (self.playhead as f32) * px_per_second;
+        let playhead_x = (self.playhead as f32) * px_per_second - scroll;
         let duration_width = (duration as f32) * px_per_second + 200.0;
 
         v_flex()
@@ -1035,6 +1205,7 @@ impl Studio {
                     .relative()
                     .flex_1()
                     .w_full()
+                    .overflow_hidden()
                     .on_prepaint(move |bounds, _window, cx| {
                         rows_entity.update(cx, |state, _| {
                             state.timeline_bounds = Some(bounds);
@@ -1054,7 +1225,8 @@ impl Studio {
                                 return;
                             };
                             let local_x: f32 = (event.position.x - bounds.origin.x).into();
-                            let cursor_time = (local_x / px_per_second) as f64;
+                            let cursor_time =
+                                ((local_x + this.timeline_scroll) / px_per_second) as f64;
                             let (new_start, new_end) = match side {
                                 TrimSide::Start => (
                                     cursor_time
@@ -1088,7 +1260,8 @@ impl Studio {
                             return;
                         };
                         let local_x: f32 = (event.position.x - bounds.origin.x).into();
-                        let cursor_time = (local_x / px_per_second) as f64;
+                        let cursor_time =
+                            ((local_x + this.timeline_scroll) / px_per_second) as f64;
                         let grab_offset = grab_time - clip.timeline_start;
                         let new_start = (cursor_time - grab_offset).max(0.0);
                         if (new_start - clip.timeline_start).abs() > 0.001 {
@@ -1129,7 +1302,7 @@ impl Studio {
             })
             .child(
                 div()
-                    .w(px(duration_width))
+                    .w(px(duration_width.min(viewport)))
                     .h(px(1.0))
                     .invisible(),
             )
@@ -1155,8 +1328,10 @@ impl Studio {
 }
 
 impl Render for Studio {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let width: f32 = window.bounds().size.width.into();
+        self.window_width = width;
         v_flex()
             .id("studio-root")
             .track_focus(&self.focus_handle)

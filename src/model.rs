@@ -587,6 +587,59 @@ pub enum EffectKind {
     Custom(String),
 }
 
+impl EffectKind {
+    pub fn all_video() -> Vec<EffectKind> {
+        vec![
+            EffectKind::Brightness,
+            EffectKind::Contrast,
+            EffectKind::Saturation,
+            EffectKind::Gamma,
+            EffectKind::Temperature,
+            EffectKind::Tint,
+            EffectKind::Blur,
+            EffectKind::Sharpen,
+            EffectKind::Grayscale,
+            EffectKind::Sepia,
+            EffectKind::Invert,
+            EffectKind::HueRotate,
+            EffectKind::Vignette,
+            EffectKind::Noise,
+            EffectKind::Pixelate,
+            EffectKind::Stabilize,
+            EffectKind::MotionBlur,
+            EffectKind::VideoDenoise,
+            EffectKind::Curves,
+            EffectKind::ColorBalance,
+            EffectKind::SelectiveColor,
+            EffectKind::CornerPin,
+            EffectKind::ChromaticAberration,
+            EffectKind::Mirror,
+            EffectKind::Lut,
+            EffectKind::Dehaze,
+            EffectKind::DropShadow,
+            EffectKind::CornerRadius,
+        ]
+    }
+
+    pub fn name(&self) -> String {
+        format!("{self:?}")
+            .chars()
+            .enumerate()
+            .map(|(i, ch)| {
+                if i > 0 && ch.is_uppercase() {
+                    format!(" {ch}")
+                } else {
+                    ch.to_string()
+                }
+            })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct KeyframeTrack {
     pub property: String,
