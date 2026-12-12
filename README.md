@@ -2,6 +2,23 @@
 
 Clean-room Rust video-editor engine inspired by the architecture reverse-engineered from CapCut. It does not contain or copy ByteDance proprietary code, assets, telemetry, ads, account enforcement, signing keys, or server logic.
 
+## Rustcut Studio (gpui-kit UI)
+
+The new native gpui-kit interface — live composited preview, media bin,
+inspector with property sliders, transport, and multi-track timeline:
+
+![Rustcut Studio](docs/screenshots/studio-main.png)
+
+Timeline zoomed in with the playhead mid-project:
+
+![Timeline zoom](docs/screenshots/studio-zoomed.png)
+
+Run it with:
+
+```bash
+cargo run --bin studio -- examples/showcase/showcase.project.json
+```
+
 ## Screenshots
 
 All screenshots show the bundled example project (`examples/showcase/showcase.project.json`, self-contained with generated media) — open it in the UI and scrub the playhead to reproduce them.

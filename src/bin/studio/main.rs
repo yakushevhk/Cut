@@ -407,6 +407,7 @@ impl Studio {
                 }
             }
             "save" => self.save_project(cx),
+            "export" => self.export_project(cx),
             "zoomin" => self.px_per_second = (self.px_per_second * 1.25).min(400.0),
             "zoomout" => self.px_per_second = (self.px_per_second / 1.25).max(10.0),
             "select" => {
