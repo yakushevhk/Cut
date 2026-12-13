@@ -3671,14 +3671,111 @@ impl Studio {
                                 }
                             }),
                         );
+                    // easing of the keyframe nearest the playhead cycles with
+                    // the small button — CapCut/OpenCut expose the same set
+                    // (linear/ease-in/out/in-out/bezier/hold) per keyframe
+                    let easing_now = {
+                        let local = (self.playhead - clip.timeline_start)
+                            .clamp(0.0, clip.duration);
+                        track
+                            .points
+                            .iter()
+                            .min_by(|a, b| {
+                                (a.time - local)
+                                    .abs()
+                                    .partial_cmp(&(b.time - local).abs())
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            })
+                            .filter(|p| (p.time - local).abs() <= 0.5)
+                            .map(|p| format!("{:?}", p.easing).to_lowercase())
+                            .unwrap_or_else(|| "—".into())
+                    };
+                    let clip_id_ease = clip_id.clone();
+                    let property_ease = property.clone();
                     column = column.child(
                         v_flex()
                             .gap_1()
                             .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(format!("{} curve", property)),
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child(format!("{} curve", property)),
+                                    )
+                                    .child(
+                                        Button::new(format!("ease-{}", property))
+                                            .label(format!("ease: {}", easing_now))
+                                            .xsmall()
+                                            .ghost()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let Some((_, clip)) = this
+                                                    .project()
+                                                    .find_clip(&clip_id_ease)
+                                                    .map(|(t, c)| (t, c.clone()))
+                                                else {
+                                                    return;
+                                                };
+                                                let local = (this.playhead - clip.timeline_start)
+                                                    .clamp(0.0, clip.duration);
+                                                let mut keyframes = clip.keyframes.clone();
+                                                let prop = canonical_keyframe_property(&property_ease);
+                                                // effect.* properties are stored verbatim
+                                                let prop = if property_ease.starts_with("effect.") {
+                                                    property_ease.as_str()
+                                                } else {
+                                                    prop
+                                                };
+                                                let Some(track) = keyframes
+                                                    .iter_mut()
+                                                    .find(|t| t.property == prop)
+                                                else {
+                                                    return;
+                                                };
+                                                let Some(index) = track
+                                                    .points
+                                                    .iter()
+                                                    .enumerate()
+                                                    .min_by(|(_, a), (_, b)| {
+                                                        (a.time - local)
+                                                            .abs()
+                                                            .partial_cmp(&(b.time - local).abs())
+                                                            .unwrap_or(std::cmp::Ordering::Equal)
+                                                    })
+                                                    .map(|(i, _)| i)
+                                                    .filter(|&i| {
+                                                        (track.points[i].time - local).abs() <= 0.5
+                                                    })
+                                                else {
+                                                    this.status = "no keyframe near playhead".into();
+                                                    cx.notify();
+                                                    return;
+                                                };
+                                                use rustcut::model::Easing;
+                                                track.points[index].easing =
+                                                    match track.points[index].easing {
+                                                        Easing::Linear => Easing::EaseIn,
+                                                        Easing::EaseIn => Easing::EaseOut,
+                                                        Easing::EaseOut => Easing::EaseInOut,
+                                                        Easing::EaseInOut => Easing::Bezier,
+                                                        Easing::Bezier => Easing::Hold,
+                                                        Easing::Hold => Easing::Linear,
+                                                    };
+                                                let next =
+                                                    format!("{:?}", track.points[index].easing);
+                                                this.execute(
+                                                    Command::SetKeyframes {
+                                                        clip_id: clip_id_ease.clone(),
+                                                        keyframes,
+                                                    },
+                                                    cx,
+                                                );
+                                                this.status =
+                                                    format!("easing: {}", next.to_lowercase()).into();
+                                            })),
+                                    ),
                             )
                             .child(graph),
                     );
