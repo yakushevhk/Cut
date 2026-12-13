@@ -2020,6 +2020,13 @@ impl Studio {
             return;
         };
         let local_time = (self.playhead - clip.timeline_start).max(0.0);
+        if self.playhead < clip.timeline_start || self.playhead >= clip.end() {
+            // without this the validation layer silently dropped the write
+            // and the diamond appeared dead to the user
+            self.status = "playhead is outside the clip — keyframes land inside it".into();
+            cx.notify();
+            return;
+        }
         let mut keyframes = clip.keyframes.clone();
         let track_index = keyframes
             .iter()
