@@ -3008,8 +3008,10 @@ fn push_preview_media_layer(
     );
     let rotation_anchor_pad = rotation_anchor_prefilter(clip);
     let rotation = if rotation_degrees.abs() > 0.000_001 {
+        // alpha must exist before rotate/pad or the transparent corners
+        // decode back as opaque black
         format!(
-            "{}rotate={}:c=none,",
+            "format=rgba,{}rotate={}:c=none,",
             rotation_anchor_pad
                 .as_ref()
                 .map(|filter| format!("{filter},"))
@@ -3360,6 +3362,14 @@ fn collect_audio_clips(project: &Project) -> Vec<(Clip, f64)> {
     clips
 }
 
+fn text_layer_needs_input(clip: &Clip) -> bool {
+    let rotated = clip.transform.rotation_degrees.abs() > 0.000_001
+        || clip.keyframes.iter().any(|track| {
+            track.property == "transform.rotation_degrees" && !track.points.is_empty()
+        });
+    rotated
+}
+
 fn append_visual_composite_filters(
     project: &Project,
     parts: &mut Vec<String>,
@@ -3395,7 +3405,106 @@ fn append_visual_composite_filters(
             }
             continue;
         }
-        if layer.kind == VisualLayerKind::Text {
+        if layer.kind == VisualLayerKind::Text && text_layer_needs_input(clip) {
+            let index = media_index;
+            media_index += 1;
+            let input_index = first_input_index + index;
+            let overlay_label = format!("ov{index}");
+            let output_label = format!("vout{index}");
+            let mut start = clip.timeline_start;
+            let mut end = clip.end();
+            if let Some((window_start, window_end, outgoing)) = layer.transition_envelope {
+                if outgoing {
+                    end = end.max(window_end);
+                } else {
+                    start = start.min(window_start);
+                }
+            }
+            let style = clip.text_style.clone().unwrap_or_default();
+            let content = clip
+                .text_content
+                .as_deref()
+                .unwrap_or(clip.asset.path.as_str());
+            let font_file = style
+                .font_file
+                .as_deref()
+                .unwrap_or("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+            let scale_x_expression = format!(
+                "max({},0.001)",
+                keyframed_time_expression(clip, "transform.scale_x", clip.transform.scale_x, start,)
+            );
+            let scale_y_expression = format!(
+                "max({},0.001)",
+                keyframed_time_expression(clip, "transform.scale_y", clip.transform.scale_y, start,)
+            );
+            let rotation_expression = format!(
+                "({})*3.141592653589793/180",
+                keyframed_time_expression(
+                    clip,
+                    "transform.rotation_degrees",
+                    clip.transform.rotation_degrees,
+                    start,
+                )
+            );
+            let envelope = transition_envelope_expression(layer.transition_envelope, "T");
+            let opacity_expression = format!(
+                "min(max(({})*({}),0),1)",
+                keyframed_time_expression_with_var(clip, "opacity", clip.opacity, start, "T"),
+                envelope
+            );
+            // the drawtext renders centered into the transparent layer; the
+            // geometric chain (scale/rotate/position/alpha) then treats it
+            // exactly like any other overlay input
+            let drawtext_prefix = format!(
+                "format=rgba,drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:x={}:y=(h-text_h)/2,",
+                escape_drawtext(font_file),
+                escape_drawtext(content),
+                format_number(style.font_size.clamp(8.0, 400.0)),
+                sanitize_color(&style.color, "white"),
+                format_number(style.border_width),
+                sanitize_color(&style.border_color, "black@0.75"),
+                format_number(style.shadow_x),
+                format_number(style.shadow_y),
+                sanitize_color(&style.shadow_color, "black@0.6"),
+                if style.box_padding > 0.0 { 1 } else { 0 },
+                sanitize_color(&style.background_color, "black@0"),
+                format_number(style.box_padding),
+                format_number(style.line_spacing),
+                text_align_x_base(style.align),
+            );
+            parts.push(format!(
+            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'[{}]",
+            drawtext_prefix,
+            format_number(project.frame_rate),
+            format_number(start),
+            scale_x_expression,
+            scale_y_expression,
+            rotation_expression,
+            opacity_expression,
+            overlay_label
+        ));
+            let x_expression = format!(
+                "{}+(0.5-{})*w",
+                keyframed_time_expression(clip, "transform.x", clip.transform.x, start),
+                format_number(clip.transform.anchor_x)
+            );
+            let y_expression = format!(
+                "{}+(0.5-{})*h",
+                keyframed_time_expression(clip, "transform.y", clip.transform.y, start),
+                format_number(clip.transform.anchor_y)
+            );
+            parts.push(format!(
+                "[{}][{}]overlay=x='(W-w)/2+{}':y='(H-h)/2+{}':enable='between(t,{},{})'[{}]",
+                current,
+                overlay_label,
+                x_expression,
+                y_expression,
+                format_number(start),
+                format_number(end),
+                output_label
+            ));
+            current = output_label;
+        } else if layer.kind == VisualLayerKind::Text {
             let output_label = format!("vtext{}", current);
             let style = clip.text_style.clone().unwrap_or_default();
             let base_font_size =
@@ -3562,7 +3671,7 @@ fn append_visual_composite_filters(
                 0.5
             };
             parts.push(format!(
-            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,{}rotate='{}':c=none,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'[{}]",
+            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,format=rgba,{}rotate='{}':c=none,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'[{}]",
             crop_prefix,
             format_number(project.frame_rate),
             format_number(start),
@@ -3713,14 +3822,31 @@ fn apply_composite_pass(
     ];
     let overlay_clips: Vec<&Clip> = visual_layers
         .iter()
-        .filter(|layer| layer.kind == VisualLayerKind::Media)
+        .filter(|layer| {
+            layer.kind == VisualLayerKind::Media || text_layer_needs_input(layer.clip)
+        })
         .map(|layer| layer.clip)
         .collect();
-    for layer in visual_layers
-        .iter()
-        .filter(|layer| layer.kind == VisualLayerKind::Media)
-    {
+    for layer in visual_layers.iter().filter(|layer| {
+        layer.kind == VisualLayerKind::Media || text_layer_needs_input(layer.clip)
+    }) {
         let clip = layer.clip;
+        if layer.kind == VisualLayerKind::Text {
+            // rotated overlay text composites through the standard layer chain:
+            // a transparent canvas-sized source the drawtext is rendered onto
+            args.extend([
+                "-f".into(),
+                "lavfi".into(),
+                "-i".into(),
+                format!(
+                    "color=c=black@0:size={}x{}:rate={},format=rgba",
+                    project.canvas.width,
+                    project.canvas.height,
+                    format_number(project.frame_rate)
+                ),
+            ]);
+            continue;
+        }
         // Outgoing overlay clips keep compositing through the transition's
         // incoming handle, so the input must cover that extra tail.
         let tail_extension = match layer.transition_envelope {
