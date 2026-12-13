@@ -6267,6 +6267,13 @@ impl Studio {
                     swatch_row
                 })
                 .child(
+                    div()
+                        .text_xs()
+                        .pt_2()
+                        .text_color(theme.muted_foreground)
+                        .child("ai tools"),
+                )
+                .child(
                     h_flex()
                         .flex_wrap()
                         .gap_1()
@@ -6460,6 +6467,7 @@ impl Studio {
                 column = column.child(
                     div()
                         .text_xs()
+                        .pt_2()
                         .text_color(theme.muted_foreground)
                         .child("add transition"),
                 );
@@ -6495,6 +6503,7 @@ impl Studio {
                 column = column.child(
                     div()
                         .text_xs()
+                        .pt_2()
                         .text_color(theme.muted_foreground)
                         .child("animate"),
                 );
@@ -6570,6 +6579,7 @@ impl Studio {
                 column = column.child(
                     div()
                         .text_xs()
+                        .pt_2()
                         .text_color(theme.muted_foreground)
                         .child("keyframes at playhead"),
                 );
