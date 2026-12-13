@@ -30,6 +30,28 @@ Any change to the export segment pipeline must bump `CACHE_SCHEMA_VERSION`
 in `src/render/ffmpeg.rs` — the segment cache keys on it, and a stale cache
 silently masks pipeline fixes.
 
+## Studio libraries and captioning
+
+- **Bundled libraries in the media bin** — license-free procedural assets:
+  ten synthesized SFX (`scripts/generate-sounds.sh`) and eight PIL-rendered
+  sticker shapes (`scripts/generate-stickers.py`), one click drops them at
+  the playhead through the standard probe-aware import path
+- **Auto-captions from speech** — the inspector transcribe button extracts
+  the clip's used audio range, runs faster-whisper in the background
+  (`scripts/transcribe.py`, tiny model on CPU), and lands word-chunked
+  caption clips (2-4 words, split on pauses/punctuation) on a fresh text
+  track exactly at the clip's timeline position; captions carry a scale
+  pop-in as ordinary editable keyframes
+- **Caption formats** — srt/vtt/ass import and export, ASS with Format-
+  directed field parsing, override-tag stripping and \N normalization
+- **Composition guides** — cycling preview overlays: thirds grid, center
+  crosshair, vertical-platform safe zones (right rail ~15%, bottom ~22%)
+- **Social canvas presets** — one-click 16:9 / 9:16 / 1:1 / 4:5 cycling
+- **Per-keyframe easing UI** — the curve editor header cycles linear,
+  ease-in/out/in-out, bezier and hold on the keyframe nearest the playhead
+- **Tape pitch** — per-clip maintain_pitch toggle: off repitches audio
+  tape-style with rubberband in all three speed paths
+
 ## Implemented now
 
 The implementation is a broad working native editor rather than only a plan:
