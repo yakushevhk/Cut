@@ -24,7 +24,7 @@ use std::time::Duration;
 const TRACK_HEADER_WIDTH: f32 = 165.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
-actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, SlipLeft, SlipRight, ToggleLoop, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, EscapeBack,
+actions!(studio, [McCut1, McCut2, McCut3, McCut4, McCut5, McCut6, McCut7, McCut8, McCut9, TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, SlipLeft, SlipRight, ToggleLoop, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, EscapeBack,
     SetExportIn,
     SetExportOut,
     ClearExportRange,
@@ -78,6 +78,15 @@ fn main() {
                 KeyBinding::new("end", JumpEnd, None),
                 KeyBinding::new("delete", DeleteClip, None),
                 KeyBinding::new("ctrl-a", SelectAllClips, None),
+                KeyBinding::new("1", McCut1, None),
+                KeyBinding::new("2", McCut2, None),
+                KeyBinding::new("3", McCut3, None),
+                KeyBinding::new("4", McCut4, None),
+                KeyBinding::new("5", McCut5, None),
+                KeyBinding::new("6", McCut6, None),
+                KeyBinding::new("7", McCut7, None),
+                KeyBinding::new("8", McCut8, None),
+                KeyBinding::new("9", McCut9, None),
                 KeyBinding::new("escape", EscapeBack, None),
             ]);
             gpui::open_window(options, cx, move |window, cx| {
@@ -1289,6 +1298,171 @@ impl Studio {
         }
     }
 
+    fn multicam_group_selected(&mut self, cx: &mut Context<Self>) {
+        // group the selected angle clips into a multicam bundle: only one
+        // angle is enabled at a time, number keys cut between them
+        let ids: Vec<String> = if self.multi_selection.len() > 1 {
+            self.multi_selection.clone()
+        } else {
+            self.selected_clip.clone().into_iter().collect()
+        };
+        if ids.len() < 2 {
+            self.status = "select at least two angle clips".into();
+            cx.notify();
+            return;
+        }
+        let group_id = format!("multicam-{}", uuid_like());
+        let project = self.project().clone();
+        let track_order: std::collections::HashMap<_, _> = project
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(index, track)| (track.id.clone(), index))
+            .collect();
+        let mut members: Vec<_> = ids
+            .iter()
+            .filter_map(|id| {
+                project.find_clip(id).map(|(track, clip)| {
+                    (
+                        track_order.get(&track.id).copied().unwrap_or(usize::MAX),
+                        clip.timeline_start,
+                        id.clone(),
+                        clip.enabled,
+                    )
+                })
+            })
+            .collect();
+        members.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then(left.1.total_cmp(&right.1))
+                .then(left.2.cmp(&right.2))
+        });
+        let active_index = members
+            .iter()
+            .position(|(_, _, _, enabled)| *enabled)
+            .unwrap_or(0);
+        let mut commands = vec![Command::SetClipGroup {
+            clip_ids: ids,
+            group_id: Some(group_id),
+        }];
+        for (index, (_, _, clip_id, _)) in members.into_iter().enumerate() {
+            commands.push(Command::SetClipEnabled {
+                clip_id,
+                enabled: index == active_index,
+            });
+        }
+        self.execute(Command::Batch { commands }, cx);
+        self.status = format!(
+            "multicam angles grouped; angle {} active, press 1-9 to cut",
+            active_index + 1
+        )
+        .into();
+        cx.notify();
+    }
+
+    fn multicam_cut(&mut self, angle: usize, cx: &mut Context<Self>) {
+        let project = self.project().clone();
+        let at = self.playhead;
+        let selected_group = self
+            .selected_clip
+            .as_deref()
+            .and_then(|selected| project.find_clip(selected))
+            .and_then(|(_, clip)| clip.group_id.clone())
+            .filter(|group| group.starts_with("multicam-"));
+        let group_id = selected_group.or_else(|| {
+            project
+                .tracks
+                .iter()
+                .flat_map(|track| track.clips.iter())
+                .filter(|clip| {
+                    clip.timeline_start <= at
+                        && at < clip.end()
+                        && clip
+                            .group_id
+                            .as_deref()
+                            .is_some_and(|group| group.starts_with("multicam-"))
+                })
+                .filter_map(|clip| clip.group_id.clone())
+                .next()
+        });
+        let Some(group_id) = group_id else {
+            self.status = "no multicam group at playhead".into();
+            cx.notify();
+            return;
+        };
+        let track_order: std::collections::HashMap<_, _> = project
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(index, track)| (track.id.clone(), index + 1))
+            .collect();
+        let mut members = Vec::new();
+        for track in &project.tracks {
+            for clip in &track.clips {
+                if clip.group_id.as_deref() == Some(group_id.as_str())
+                    && clip.timeline_start <= at + 0.000_001
+                    && at < clip.end() + 0.000_001
+                {
+                    members.push((track.id.clone(), clip.clone()));
+                }
+            }
+        }
+        if members.is_empty() {
+            self.status = "no multicam angle covers the playhead".into();
+            cx.notify();
+            return;
+        }
+        members.sort_by_key(|(track_id, clip)| {
+            (
+                track_order.get(track_id).copied().unwrap_or(usize::MAX),
+                clip.timeline_start as i64,
+                clip.id.clone(),
+            )
+        });
+        let mut commands = Vec::new();
+        for (index, (_, clip)) in members.iter().enumerate() {
+            let ordinal = index + 1;
+            let enabled = ordinal == angle;
+            if at > clip.timeline_start + 0.000_001 && at < clip.end() - 0.000_001 {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_nanos())
+                    .unwrap_or(0);
+                let safe: String = clip
+                    .id
+                    .chars()
+                    .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+                    .collect();
+                let left_id = format!("mc-{safe}-l-{nanos}");
+                let right_id = format!("mc-{safe}-r-{nanos}");
+                commands.push(Command::SplitClip {
+                    clip_id: clip.id.clone(),
+                    at,
+                    left_id,
+                    right_id: right_id.clone(),
+                });
+                commands.push(Command::SetClipEnabled {
+                    clip_id: right_id,
+                    enabled,
+                });
+            } else if at >= clip.timeline_start - 0.000_001 && at < clip.end() {
+                commands.push(Command::SetClipEnabled {
+                    clip_id: clip.id.clone(),
+                    enabled,
+                });
+            }
+        }
+        if commands.is_empty() {
+            self.status = "multicam cut is outside angle ranges".into();
+            cx.notify();
+            return;
+        }
+        self.execute(Command::Batch { commands }, cx);
+        self.status = format!("multicam angle {angle} active").into();
+        cx.notify();
+    }
+
     fn start_motion_tracking(&mut self, cx: &mut Context<Self>) {
         // template-track the primary video's motion and apply it to the
         // selected clip: inverted (stabilize) when the selection IS the
@@ -1858,6 +2032,13 @@ impl Studio {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     self.transcribe_clip_mode(&clip_id, true, cx);
                 }
+            }
+            "mcgroup" => {
+                self.multicam_group_selected(cx);
+            }
+            "mccut" => {
+                let angle = parts.next().and_then(|a| a.parse::<usize>().ok()).unwrap_or(1);
+                self.multicam_cut(angle, cx);
             }
             "track" => {
                 self.start_motion_tracking(cx);
@@ -6634,6 +6815,33 @@ impl Render for Studio {
                     .map(|c| c.timeline_start + c.duration)
                     .fold(0.0_f64, f64::max);
                 this.scrub_to(end, cx);
+            }))
+            .on_action(cx.listener(|this, _: &McCut1, _, cx| {
+                this.multicam_cut(1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &McCut2, _, cx| {
+                this.multicam_cut(2, cx);
+            }))
+            .on_action(cx.listener(|this, _: &McCut3, _, cx| {
+                this.multicam_cut(3, cx);
+            }))
+            .on_action(cx.listener(|this, _: &McCut4, _, cx| {
+                this.multicam_cut(4, cx);
+            }))
+            .on_action(cx.listener(|this, _: &McCut5, _, cx| {
+                this.multicam_cut(5, cx);
+            }))
+            .on_action(cx.listener(|this, _: &McCut6, _, cx| {
+                this.multicam_cut(6, cx);
+            }))
+            .on_action(cx.listener(|this, _: &McCut7, _, cx| {
+                this.multicam_cut(7, cx);
+            }))
+            .on_action(cx.listener(|this, _: &McCut8, _, cx| {
+                this.multicam_cut(8, cx);
+            }))
+            .on_action(cx.listener(|this, _: &McCut9, _, cx| {
+                this.multicam_cut(9, cx);
             }))
             .on_action(cx.listener(|this, _: &SelectAllClips, _, cx| {
                 this.multi_selection = this
