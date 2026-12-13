@@ -1084,6 +1084,26 @@ impl Studio {
         );
     }
 
+    fn cycle_aspect(&mut self, cx: &mut Context<Self>) {
+        let (w, h) = (self.project().canvas.width, self.project().canvas.height);
+        let (nw, nh) = match (w, h) {
+            (1280, 720) => (720, 1280),
+            (720, 1280) => (1080, 1080),
+            (1080, 1080) => (1080, 1350),
+            _ => (1280, 720),
+        };
+        let bg = self.project().canvas.background.clone();
+        self.execute(
+            Command::SetCanvas {
+                width: nw,
+                height: nh,
+                background: bg,
+            },
+            cx,
+        );
+        self.status = format!("canvas {}x{}", nw, nh).into();
+    }
+
     fn handle_control_command(&mut self, line: &str, cx: &mut Context<Self>) {
         let mut parts = line.split_whitespace();
         let Some(command) = parts.next() else {
@@ -1093,6 +1113,9 @@ impl Studio {
             "play" => self.playing = true,
             "pause" => self.playing = false,
             "toggle" => self.playing = !self.playing,
+            "aspect" => {
+                self.cycle_aspect(cx);
+            }
             "guide" => {
                 self.guide_mode = (self.guide_mode + 1) % 4;
                 self.status = format!(
@@ -2919,15 +2942,26 @@ impl Studio {
                             })),
                     )
                     .child(
+                        Button::new("aspect-preset")
+                            .label(format!(
+                                "{}x{}",
+                                self.project().canvas.width,
+                                self.project().canvas.height,
+                            ))
+                            .ghost()
+                            .xsmall()
+                            // social-format presets like OpenCut/CapCut:
+                            // landscape 16:9, vertical 9:16, square 1:1,
+                            // portrait 4:5 — matched to 720p-class sizes
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cycle_aspect(cx);
+                            })),
+                    )
+                    .child(
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(format!(
-                                "{}x{} · {:.0}fps",
-                                self.project().canvas.width,
-                                self.project().canvas.height,
-                                frame_rate
-                            )),
+                            .child(format!("{:.0}fps", frame_rate)),
                     ),
             )
     }
