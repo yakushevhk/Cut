@@ -5856,6 +5856,10 @@ impl Studio {
         }
         if let Some(clip_id) = &self.selected_clip {
             if let Some((_, clip)) = self.project().find_clip(clip_id) {
+                // type gating: audio clips have no pixels, so video-only
+                // controls (opacity, fit/flip, tracking, visual transitions)
+                // are hidden instead of silently doing nothing
+                let is_audio_clip = clip.asset.media_type == rustcut::model::AssetType::Audio;
                 // offline media relink is the single most important action
                 // for a missing clip — it goes at the very top, before
                 // everything else, or nobody ever finds it
@@ -6031,17 +6035,19 @@ impl Studio {
                         column = column.child(style_row);
                     }
                 }
-                column = column.child(
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child("opacity"),
-                        )
-                        .child(Slider::new(&self.opacity_slider)),
-                );
+                if !is_audio_clip {
+                    column = column.child(
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child("opacity"),
+                            )
+                            .child(Slider::new(&self.opacity_slider)),
+                    );
+                }
                 column = column.child(
                     v_flex()
                         .gap_1()
@@ -6207,7 +6213,8 @@ impl Studio {
                         })
 
                 )
-                .child(
+                .when(!is_audio_clip, |el| {
+                    el.child(
                     h_flex()
                         .gap_1()
                         .items_center()
@@ -6288,7 +6295,8 @@ impl Studio {
                                 }))
                         })
 
-                )
+                    )
+                })
                 .child({
                     let swatches = ["#ff6666", "#ffaa33", "#ffee55", "#66dd77", "#55bbee", "#cc88ff"];
                     let mut swatch_row = h_flex().gap_1().items_center().child(
@@ -6377,6 +6385,15 @@ impl Studio {
                                     this.tts_clip(&clip_id_tts, cx);
                                 }))
                         })
+                        .child({
+                            let clip_id_cs = clip_id.clone();
+                            Button::new("cut-silence")
+                                .label("cut silence")
+                                .xsmall()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.cut_silence_selected(cx);
+                                }))
+                        })
 
                 );
                 // motion tracking: template-follow the primary video and
@@ -6384,6 +6401,8 @@ impl Studio {
                 // attach an overlay to the background motion
                 {
                     let _clip_id_mt = clip_id.clone();
+                    // video-only analysis tools — hidden for audio clips
+                    if !is_audio_clip {
                     column = column.child(
                         h_flex()
                             .flex_wrap()
@@ -6429,14 +6448,7 @@ impl Studio {
                                         this.detach_selected_audio(cx);
                                     })),
                             )
-                            .child(
-                                Button::new("cut-silence")
-                                    .label("cut silence")
-                                    .xsmall()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.cut_silence_selected(cx);
-                                    })),
-                            )
+
                             .child(
                                 Button::new("scene-split")
                                     .label("scene split")
@@ -6452,6 +6464,7 @@ impl Studio {
                                     .child("track motion — stabilize or pin overlays"),
                             ),
                     );
+                    }
                 }
                 // transitions
                 let clip_id_tr = clip_id.clone();
@@ -6529,6 +6542,8 @@ impl Studio {
                             ),
                     );
                 }
+                // visual transitions are meaningless on audio-only clips
+                if !is_audio_clip {
                 column = column.child(
                     div()
                         .text_xs()
@@ -6564,7 +6579,10 @@ impl Studio {
                     );
                 }
                 column = column.child(tr_list);
-                // animation presets — one-click synthesized keyframe moves
+                }
+                // animation presets — one-click synthesized keyframe moves;
+                // visual motion only, pointless on audio clips
+                if !is_audio_clip {
                 column = column.child(
                     div()
                         .text_xs()
@@ -6608,6 +6626,7 @@ impl Studio {
                     );
                 }
                 column = column.child(anim_row);
+                }
                 // iMovie-style fade handles: one-click volume envelope
                 let mut fade_row = h_flex().gap_1().items_center();
                 fade_row = fade_row.child(
@@ -6649,7 +6668,13 @@ impl Studio {
                         .child("keyframes at playhead"),
                 );
                 let clip_id_kf = clip_id.clone();
-                let keyframe_props = ["opacity", "scale", "position_x", "position_y", "rotation", "volume", "pan", "speed"];
+                // audio clips automate sound properties only — visual
+                // keyframes would write values nothing ever reads
+                let keyframe_props: &[&str] = if is_audio_clip {
+                    &["volume", "pan", "speed"]
+                } else {
+                    &["opacity", "scale", "position_x", "position_y", "rotation", "volume", "pan", "speed"]
+                };
                 let mut kf_column = v_flex().gap_1();
                 for property in keyframe_props {
                     let clip_id_p = clip_id_kf.clone();
@@ -6935,6 +6960,9 @@ impl Studio {
                     );
                 }
                 // transform steppers: position / scale / rotation
+                // spatial transform / blend / crop are pixel operations —
+                // hidden for audio-only clips
+                if !is_audio_clip {
                 column = column.child(
                     div()
                         .text_xs()
@@ -7090,7 +7118,9 @@ impl Studio {
                     );
                 }
                 column = column.child(cr_row);
-                // mask quick add/remove
+                }
+                // mask quick add/remove — visual-only
+                if !is_audio_clip {
                 let clip_id_mk = clip_id.clone();
                 let has_mask = clip.mask.is_some();
                 let mut mask_row = h_flex().gap_1().items_center().child(
@@ -7151,6 +7181,7 @@ impl Studio {
                     }
                 }
                 column = column.child(mask_row);
+                }
                 column = column.child(
                     div()
                         .text_xs()
