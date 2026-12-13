@@ -212,8 +212,8 @@ The generated `out/demo.project.json` is the current schema example.
 ## Architecture documents
 
 - `docs/architecture.md` — implementation architecture and phase plan
-- `docs/capcut-editor-map.md` — reverse-engineered CapCut object/transaction/export model mapped into Rustcut implementation tickets
+- `docs/capcut-editor-map.md` — reverse-engineered CapCut object/transaction/export model mapped into Cut implementation tickets
 
 ## Clean-room boundary
 
-Reverse-engineering is used only to understand architecture and feature decomposition. Rustcut must remain an original implementation. Do not copy proprietary assets, binaries, source, API credentials, telemetry behavior, ads, paywall enforcement, or server interoperability logic into this project.
+Reverse-engineering is used only to understand architecture and feature decomposition. Cut must remain an original implementation. Do not copy proprietary assets, binaries, source, API credentials, telemetry behavior, ads, paywall enforcement, or server interoperability logic into this project.

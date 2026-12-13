@@ -5258,11 +5258,24 @@ impl Studio {
         // responsive: the bin yields width to keep the inspector visible
         // when the window narrows; below 820px it collapses to a rail
         if self.window_width < 820.0 {
-            120.0
+            96.0
         } else if self.window_width < 1100.0 {
             170.0
         } else {
             MEDIA_BIN_WIDTH
+        }
+    }
+
+    fn inspector_width(&self) -> f32 {
+        // responsive: the inspector yields width below 1100px so the
+        // preview/timeline center column keeps a usable minimum; both
+        // side panels shrink before the center does
+        if self.window_width < 820.0 {
+            210.0
+        } else if self.window_width < 1100.0 {
+            250.0
+        } else {
+            280.0
         }
     }
 
@@ -5874,7 +5887,7 @@ impl Studio {
         let theme = cx.theme();
         let mut column = v_flex()
             .id("inspector")
-            .w(px(280.0))
+            .w(px(self.inspector_width()))
             .h_full()
             .overflow_y_scroll()
             .bg(theme.sidebar)

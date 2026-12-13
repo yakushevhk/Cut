@@ -148,7 +148,7 @@ The reverse-engineered CapCut implementation separates orchestration from render
 - Native engine: actual timeline evaluation, composition, effects, frames, muxing/encoding.
 - Export layer: entitlement/watermark gates, parameter construction, progress UI, native render/mux execution, provenance metadata.
 
-Rustcut should preserve that separation while replacing implementation details with safe Rust boundaries:
+Cut should preserve that separation while replacing implementation details with safe Rust boundaries:
 
 ```text
 rustcut-core
@@ -225,7 +225,7 @@ rustcut-app (future)
 ## Explicit non-goals for clean-room implementation
 
 - No copying of ByteDance proprietary code, assets, signing keys, private API client behavior, telemetry, ads, paywalls, or account enforcement.
-- Reverse-engineered protocol data may inform interoperability research, but Rustcut itself must remain an original implementation.
+- Reverse-engineered protocol data may inform interoperability research, but Cut itself must remain an original implementation.
 - Cloud sync/collaboration should use open protocols or explicitly user-configured backends.
 
 ## Current correctness boundary
