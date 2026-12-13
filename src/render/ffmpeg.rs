@@ -2809,6 +2809,11 @@ pub fn start_primary_preview_stream(
             }
             Segment::Gap(_) => true,
         };
+        // transition-bearing projects stream from zero: skipping segments
+        // shifts the composited pts base, and the xfade/overlay framesync
+        // interaction mis-paces frames in that configuration (verified
+        // numerically against export ground truth 2025-12). transition-free
+        // projects skip cleanly.
         let any_transitions = segments.iter().any(
             |segment| matches!(segment, Segment::Clip { clip, .. } if clip.transition_out.is_some()),
         );
@@ -2819,7 +2824,14 @@ pub fn start_primary_preview_stream(
             // the segment's incoming handle frames still lead the emission,
             // so the stream honestly starts before the segment boundary
             skip_within_first = 0.0;
-            cut_edit_time = starts[first_kept];
+            // the first kept segment still emits its incoming-handle frames
+            // at the head — positions in the chain are anchored there, not
+            // at the segment boundary
+            let leading_handle = match &segments[first_kept] {
+                Segment::Clip { pre_extension, .. } => *pre_extension,
+                Segment::Gap(_) => 0.0,
+            };
+            cut_edit_time = (starts[first_kept] - leading_handle).max(0.0);
             segments.drain(..first_kept);
         }
     }
@@ -2869,22 +2881,15 @@ pub fn start_primary_preview_stream(
             } => {
                 let timing = clip_handle_timing(clip, *pre_extension, *post_extension);
                 let skip = if index == 0 { skip_within_first } else { 0.0 };
-                // for the first (partially skipped) segment the transition
-                // handles and padding belong to the dropped blend region:
-                // the needed content starts at source_in + skip exactly and
-                // ends where the uncut input would have
-                let (input_start, input_duration, missing_pre, pre_ext) = if index == 0 && cut_edit_time > 0.0 {
-                    let end = timing.actual_source_start + timing.source_duration;
-                    let start = clip.source_in + skip;
-                    (start, (end - start).max(0.05), 0.0, 0.0)
-                } else {
-                    (
-                        timing.actual_source_start,
-                        timing.source_duration,
-                        timing.missing_pre_seconds,
-                        *pre_extension,
-                    )
-                };
+                // handles stay intact even on the first kept segment: the
+                // filter chain derives its keyframe time origin from the
+                // pre-extension, so stripping it shifts every animation phase
+                let (input_start, input_duration, missing_pre, pre_ext) = (
+                    timing.actual_source_start + skip,
+                    (timing.source_duration - skip).max(0.05),
+                    timing.missing_pre_seconds,
+                    *pre_extension,
+                );
                 match clip.asset.media_type {
                     crate::model::AssetType::Image => {
                         args.extend([
@@ -2961,7 +2966,11 @@ pub fn start_primary_preview_stream(
     if has_transitions {
         let mut current = "ps0".to_string();
         let mut current_duration = match segments.first() {
-            Some(Segment::Clip { clip, .. }) => (clip.duration - skip_within_first).max(0.05),
+            Some(Segment::Clip { clip, pre_extension, .. }) => {
+                // positions in the chain are anchored at the first segment's
+                // leading handle, so the outgoing stream length includes it
+                (clip.duration + pre_extension - skip_within_first).max(0.05)
+            }
             Some(Segment::Gap(duration)) => *duration,
             None => 0.0,
         };
@@ -3041,6 +3050,9 @@ pub fn start_primary_preview_stream(
         "pipe:1".into(),
     ]);
 
+    if std::env::var_os("STREAM_TRACE").is_some() {
+        eprintln!("streamcmd: {}", args.join(" "));
+    }
     let mut child = Command::new("ffmpeg")
         .args(&args)
         .stdout(Stdio::piped())
