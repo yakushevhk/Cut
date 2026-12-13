@@ -1289,6 +1289,128 @@ impl Studio {
         }
     }
 
+    fn start_motion_tracking(&mut self, cx: &mut Context<Self>) {
+        // template-track the primary video's motion and apply it to the
+        // selected clip: inverted (stabilize) when the selection IS the
+        // primary clip, or attached (follow the background) for overlays
+        let Some(selected) = self.selected_clip.clone() else {
+            self.status = "select a clip to motion track".into();
+            cx.notify();
+            return;
+        };
+        let project = self.project().clone();
+        let Some((target_track, target_clip)) = project
+            .find_clip(&selected)
+            .map(|(track, clip)| (track.clone(), clip.clone()))
+        else {
+            return;
+        };
+        let Some(primary_track) = project.primary_video_track() else {
+            self.status = "motion tracking requires a primary video track".into();
+            cx.notify();
+            return;
+        };
+        let target_is_primary = target_track.id == primary_track.id;
+        let source_clip = if target_is_primary {
+            target_clip.clone()
+        } else {
+            let Some(source) = primary_track.ordered_clips().into_iter().find(|clip| {
+                clip.enabled
+                    && clip.timeline_start <= self.playhead
+                    && self.playhead < clip.end()
+            }) else {
+                self.status = "no primary video clip at playhead for tracking".into();
+                cx.notify();
+                return;
+            };
+            let mut analysis = source.clone();
+            analysis.source_in +=
+                (target_clip.timeline_start - source.timeline_start).max(0.0) * source.speed;
+            analysis.duration = target_clip.duration;
+            analysis
+        };
+        if source_clip.asset.media_type != AssetType::Video {
+            self.status = "motion tracking source must be video".into();
+            cx.notify();
+            return;
+        }
+        let frame_rate = project.frame_rate;
+        let canvas_width = project.canvas.width;
+        let canvas_height = project.canvas.height;
+        let base_x = target_clip.transform.x;
+        let base_y = target_clip.transform.y;
+        let base_scale = target_clip.transform.scale_x;
+        let base_rotation = target_clip.transform.rotation_degrees;
+        let invert = target_is_primary;
+        self.status = if invert {
+            "stabilizing selected clip...".into()
+        } else {
+            "tracking background motion for overlay...".into()
+        };
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    rustcut::tracking::track_center_motion(
+                        &source_clip,
+                        frame_rate,
+                        canvas_width,
+                        canvas_height,
+                        None,
+                        base_x,
+                        base_y,
+                        base_scale,
+                        base_rotation,
+                        invert,
+                    )
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok((tracked, confidence)) => {
+                        if let Some((_, clip)) = this
+                            .project()
+                            .find_clip(&selected)
+                            .map(|(t, c)| (t.clone(), c.clone()))
+                        {
+                            let mut keyframes = clip.keyframes.clone();
+                            keyframes.retain(|track| {
+                                !matches!(
+                                    track.property.as_str(),
+                                    "transform.x"
+                                        | "transform.y"
+                                        | "transform.scale_x"
+                                        | "transform.scale_y"
+                                        | "transform.rotation_degrees"
+                                )
+                            });
+                            keyframes.extend(tracked);
+                            this.execute(
+                                Command::SetKeyframes {
+                                    clip_id: selected.clone(),
+                                    keyframes,
+                                },
+                                cx,
+                            );
+                            this.status = format!(
+                                "motion tracking applied (confidence {:.0}%)",
+                                confidence * 100.0
+                            )
+                            .into();
+                        }
+                    }
+                    Err(error) => {
+                        this.status = format!("motion tracking failed: {error}").into();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn open_project_path(&mut self, path: &str, cx: &mut Context<Self>) {
         match load_project_recovering(std::path::Path::new(path)) {
             Ok((project, recovered)) => {
@@ -1736,6 +1858,9 @@ impl Studio {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     self.transcribe_clip_mode(&clip_id, true, cx);
                 }
+            }
+            "track" => {
+                self.start_motion_tracking(cx);
             }
             "compound" => {
                 // headless variant: writes next to the project with a fixed
@@ -4204,6 +4329,31 @@ impl Studio {
                                 .child("auto-captions from speech"),
                         ),
                 );
+                // motion tracking: template-follow the primary video and
+                // either stabilize this clip (when it is the primary) or
+                // attach an overlay to the background motion
+                {
+                    let clip_id_mt = clip_id.clone();
+                    column = column.child(
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(
+                                Button::new("motion-track")
+                                    .label("track motion")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.start_motion_tracking(cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child("stabilize or attach to background"),
+                            ),
+                    );
+                }
                 // transitions
                 let clip_id_tr = clip_id.clone();
                 let current_transition = clip.transition_out.clone();
