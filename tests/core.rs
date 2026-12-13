@@ -1812,7 +1812,6 @@ fn reverse_split_keeps_correct_source_window() {
     engine
         .execute(Command::SetReverse {
             clip_id: "a".into(),
-            maintain_pitch: true,
             reverse: true,
         })
         .unwrap();
