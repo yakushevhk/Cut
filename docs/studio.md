@@ -310,6 +310,15 @@ seeks to the nearest keyframe before the cut point); anything beyond a plain
 trim silently falls back to the full re-encode pipeline. Export ranges
 disable passthrough.
 
+## Filler-word cutting
+
+Talking-head cleanup: the inspector's **cut fillers** transcribes the clip
+with faster-whisper word timestamps, finds the filler words (um/uh/erm/hmm
+plus эм/эээ/мм), cuts them and ripples the timeline closed in one undoable
+step — the same segmenting machinery as cut silence with a transcription
+detector. Accuracy depends on the whisper tiny model hearing fillers as
+fillers; clean close-mic speech works best. Control channel: `cutfillers`.
+
 ## Platform export presets
 
 The settings bar's **custom/youtube/tiktok/x/archive** cycle tunes the

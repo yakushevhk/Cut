@@ -2737,6 +2737,177 @@ impl Studio {
         .detach();
     }
 
+    fn cut_fillers_selected(&mut self, cx: &mut Context<Self>) {
+        // talking-head cleanup: transcribe with word timestamps, cut the
+        // filler words (um/uh/эм/эээ...) and ripple the timeline closed —
+        // same segmenting machinery as silence cutting, different detector
+        let Some(selected) = self.selected_clip.clone() else {
+            self.status = "select a clip to cut fillers".into();
+            cx.notify();
+            return;
+        };
+        let project = self.project().clone();
+        let Some((_track, clip)) = project.find_clip(&selected).map(|(t, c)| (t.clone(), c.clone()))
+        else {
+            return;
+        };
+        if !matches!(clip.asset.media_type, AssetType::Video | AssetType::Audio) {
+            self.status = "select a video or audio clip to cut fillers".into();
+            cx.notify();
+            return;
+        }
+        if clip.reverse || (clip.speed - 1.0).abs() > 0.001 {
+            self.status = "filler cutting needs forward 1x media".into();
+            cx.notify();
+            return;
+        }
+        let path = clip.asset.path.clone();
+        let range_start = clip.source_in;
+        let range_end = clip.source_out();
+        let script = std::path::PathBuf::from("scripts/fillers.py");
+        let script = if script.exists() {
+            script
+        } else if let Some(root) = self.project_path.as_ref().and_then(|p| p.parent().and_then(|p| p.parent())) {
+            root.join("scripts/fillers.py")
+        } else {
+            script
+        };
+        self.status = "transcribing for filler detection...".into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let output = std::process::Command::new("python3")
+                        .arg(&script)
+                        .arg(&path)
+                        .arg(format!("{range_start:.3}"))
+                        .arg(format!("{range_end:.3}"))
+                        .output()
+                        .map_err(|error| error.to_string())?;
+                    if !output.status.success() {
+                        return Err(String::from_utf8_lossy(&output.stderr)
+                            .lines()
+                            .last()
+                            .unwrap_or("filler detection failed")
+                            .to_string());
+                    }
+                    let mut intervals = Vec::new();
+                    for line in String::from_utf8_lossy(&output.stdout).lines() {
+                        let mut parts = line.split_whitespace();
+                        if let (Some(start), Some(end)) = (
+                            parts.next().and_then(|v| v.parse::<f64>().ok()),
+                            parts.next().and_then(|v| v.parse::<f64>().ok()),
+                        ) {
+                            // word timestamps are source-media time; shift
+                            // into the clip's used range
+                            intervals.push((start, end));
+                        }
+                    }
+                    Ok::<Vec<(f64, f64)>, String>(intervals)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(fillers) => {
+                        if fillers.is_empty() {
+                            this.status = "no filler words detected".into();
+                            cx.notify();
+                            return;
+                        }
+                        let Some((track, clip)) = this
+                            .project()
+                            .find_clip(&selected)
+                            .map(|(t, c)| (t.clone(), c.clone()))
+                        else {
+                            return;
+                        };
+                        let source_duration = clip.source_out() - clip.source_in;
+                        // clamp into the used source range, relative to source_in
+                        let mut removals: Vec<(f64, f64)> = fillers
+                            .iter()
+                            .map(|(start, end)| (start - clip.source_in, end - clip.source_in))
+                            .filter(|(start, end)| *end > 0.0 && *start < source_duration)
+                            .map(|(start, end)| (start.max(0.0), end.min(source_duration)))
+                            .collect();
+                        removals.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                        removals.dedup_by(|next, previous| {
+                            if next.0 < previous.1 {
+                                previous.1 = previous.1.max(next.1);
+                                true
+                            } else {
+                                false
+                            }
+                        });
+                        let mut kept = Vec::new();
+                        let mut cursor = 0.0f64;
+                        for (start, end) in removals {
+                            if start > cursor + 0.05 {
+                                kept.push((cursor, start));
+                            }
+                            cursor = cursor.max(end);
+                        }
+                        if cursor < source_duration - 0.05 {
+                            kept.push((cursor, source_duration));
+                        }
+                        if kept.is_empty() {
+                            this.status = "the whole clip is fillers — nothing kept".into();
+                            cx.notify();
+                            return;
+                        }
+                        let speed = clip.speed.max(0.000_001);
+                        let mut commands = vec![Command::RemoveClip {
+                            clip_id: selected.clone(),
+                        }];
+                        let mut timeline_cursor = clip.timeline_start;
+                        for (index, (start, end)) in kept.iter().enumerate() {
+                            let mut segment = clip.clone();
+                            segment.id = format!("filler-cut-{index}-{}", uuid_like());
+                            segment.name = format!("{} · {}", clip.name, index + 1);
+                            segment.timeline_start = timeline_cursor;
+                            segment.duration = (end - start) / speed;
+                            segment.source_in = clip.source_in + start;
+                            segment.keyframes = rustcut::editing::slice_constant_speed_keyframes(
+                                &clip.keyframes, *start, *end, speed,
+                            );
+                            segment.transition_out = None;
+                            timeline_cursor += segment.duration;
+                            commands.push(Command::AddClip {
+                                track_id: track.id.clone(),
+                                clip: segment,
+                            });
+                        }
+                        let removed_duration = (clip.duration
+                            - kept.iter().map(|(start, end)| (end - start) / speed).sum::<f64>())
+                        .max(0.0);
+                        if removed_duration > 0.000_001 {
+                            commands.push(Command::RippleShiftAfter {
+                                at: clip.end(),
+                                delta: -removed_duration,
+                            });
+                        }
+                        let filler_count = fillers.len();
+                        this.execute(Command::Batch { commands }, cx);
+                        this.selected_clip = None;
+                        this.multi_selection.clear();
+                        this.status = format!(
+                            "{filler_count} fillers removed into {} segments, rippled {:.2}s",
+                            kept.len(),
+                            removed_duration
+                        )
+                        .into();
+                    }
+                    Err(error) => {
+                        this.status = format!("filler detection failed: {error}").into();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn start_face_blur(&mut self, cx: &mut Context<Self>) {
         // privacy workflow: duplicate the primary clip onto an overlay with
         // an ellipse mask + pixelate, then face-track the mask position so
@@ -3944,6 +4115,7 @@ impl Studio {
             }
             "zoomout" => self.px_per_second = (self.px_per_second / 1.25).max(10.0),
             "zoomfit" => self.zoom_timeline_to_fit(),
+            "cutfillers" => self.cut_fillers_selected(cx),
             "reframe" => self.auto_reframe_selected(cx),
             "compare" => {
                 self.compare_view = !self.compare_view;
@@ -6838,6 +7010,16 @@ impl Studio {
                                     .xsmall()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.cut_silence_selected(cx);
+                                    }))
+                            })
+                        })
+                        .when(has_sound, |row| {
+                            row.child({
+                                Button::new("cut-fillers")
+                                    .label("cut fillers")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.cut_fillers_selected(cx);
                                     }))
                             })
                         })
