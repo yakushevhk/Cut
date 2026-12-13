@@ -268,13 +268,15 @@ impl Studio {
                         if let Some((instant, anchor)) = this.playback_anchor {
                             let duration = this.duration();
                             if duration > 0.0 {
-                                let previous = this.playhead;
-                                this.playhead =
-                                    (anchor + instant.elapsed().as_secs_f64() * this.playback_rate)
-                                        % duration;
-                                if this.playhead < previous - 0.05 {
-                                    // looped back to the start — resync audio
+                                let raw = anchor + instant.elapsed().as_secs_f64() * this.playback_rate;
+                                if raw >= duration {
+                                    // CapCut stops at the end of the timeline instead of looping
+                                    this.playhead = duration;
+                                    this.playing = false;
+                                    this.playback_anchor = None;
                                     this.stop_audio();
+                                } else {
+                                    this.playhead = raw;
                                 }
                             }
                             this.render_preview_frame(cx);
