@@ -109,6 +109,7 @@ struct Studio {
     multi_selection: Vec<String>,
     waveforms: std::collections::HashMap<String, Option<ImageSource>>,
     filmstrips: std::collections::HashMap<String, Option<Vec<ImageSource>>>,
+    offline_media: std::collections::HashSet<String>,
     text_input: Entity<InputState>,
     text_input_clip: Option<String>,
     export_progress: Option<Arc<rustcut::render::ffmpeg::ExportProgress>>,
@@ -201,6 +202,7 @@ impl Studio {
             multi_selection: Vec::new(),
             waveforms: std::collections::HashMap::new(),
             filmstrips: std::collections::HashMap::new(),
+            offline_media: std::collections::HashSet::new(),
             text_input,
             text_input_clip: None,
             export_progress: None,
@@ -3331,13 +3333,20 @@ impl Studio {
                 if left + width < 0.0 || left > viewport {
                     continue;
                 }
-                let color = match clip.asset.media_type {
-                    AssetType::Video => hsla(0.55, 0.55, 0.45, 1.0),
-                    AssetType::Audio => hsla(0.33, 0.55, 0.40, 1.0),
-                    AssetType::Image => hsla(0.08, 0.60, 0.50, 1.0),
-                    AssetType::Text => hsla(0.75, 0.45, 0.50, 1.0),
-                    AssetType::Generated => hsla(0.62, 0.50, 0.48, 1.0),
-                    AssetType::Compound => hsla(0.90, 0.40, 0.48, 1.0),
+                let offline = self.offline_media.contains(&clip.asset.path);
+                let color = if offline {
+                    // missing source media renders in warning red, like
+                    // CapCut/iMovie offline placeholders
+                    hsla(0.0, 0.65, 0.42, 1.0)
+                } else {
+                    match clip.asset.media_type {
+                        AssetType::Video => hsla(0.55, 0.55, 0.45, 1.0),
+                        AssetType::Audio => hsla(0.33, 0.55, 0.40, 1.0),
+                        AssetType::Image => hsla(0.08, 0.60, 0.50, 1.0),
+                        AssetType::Text => hsla(0.75, 0.45, 0.50, 1.0),
+                        AssetType::Generated => hsla(0.62, 0.50, 0.48, 1.0),
+                        AssetType::Compound => hsla(0.90, 0.40, 0.48, 1.0),
+                    }
                 };
                 let selected = self.multi_selection.iter().any(|id| id == &clip.id)
                     || self.selected_clip.as_deref() == Some(clip.id.as_str());
@@ -3354,7 +3363,9 @@ impl Studio {
                         .rounded(px(4.0))
                         .bg(color)
                         .border_1()
-                        .border_color(if selected {
+                        .border_color(if offline {
+                            hsla(0.0, 0.9, 0.55, 1.0)
+                        } else if selected {
                             gpui::white()
                         } else {
                             color.alpha(0.0)
@@ -3431,7 +3442,11 @@ impl Studio {
                                 .px_1()
                                 .rounded(px(3.0))
                                 .bg(hsla(0.0, 0.0, 0.0, 0.55))
-                                .child(clip.name.clone()),
+                                .child(if offline {
+                                    format!("{} (offline)", clip.name)
+                                } else {
+                                    clip.name.clone()
+                                }),
                         )
                         .when(!clip.keyframes.is_empty(), |el| {
                             let mut marks = div().absolute().left(px(0.0)).bottom(px(1.0)).w_full().h(px(5.0));
@@ -3941,6 +3956,25 @@ impl Render for Studio {
             {
                 missing_video.push(asset.path.clone());
             }
+        }
+        let mut offline_paths = std::collections::HashSet::new();
+        for track in &self.project().tracks {
+            for clip in &track.clips {
+                if matches!(clip.asset.media_type, AssetType::Video | AssetType::Audio)
+                    && !std::path::Path::new(&clip.asset.path).exists()
+                {
+                    offline_paths.insert(clip.asset.path.clone());
+                }
+            }
+        }
+        let offline_count = offline_paths.len();
+        self.offline_media = offline_paths;
+        if offline_count > 0 && !self.status.starts_with("offline media") {
+            self.status = format!(
+                "offline media: {} clip(s) reference missing files",
+                offline_count
+            )
+            .into();
         }
         missing_video.sort();
         missing_video.dedup();
