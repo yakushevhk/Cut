@@ -3777,6 +3777,29 @@ impl Studio {
                         })
                     })
                     .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                        // iMovie-style skimming: hovering the timeline while paused
+                        // moves the playhead to the hovered time
+                        if !this.playing
+                            && !this.scrubbing
+                            && this.dragging_clip.is_none()
+                            && this.trimming_clip.is_none()
+                        {
+                            if let Some(bounds) = this.timeline_bounds {
+                                let within_x = event.position.x >= bounds.origin.x
+                                    && event.position.x <= bounds.origin.x + bounds.size.width;
+                                let within_y = event.position.y >= bounds.origin.y
+                                    && event.position.y <= bounds.origin.y + bounds.size.height;
+                                if within_x && within_y {
+                                    let local_x: f32 =
+                                        (event.position.x - bounds.origin.x).into();
+                                    let time =
+                                        ((local_x + this.timeline_scroll) / px_per_second) as f64;
+                                    if (time - this.playhead).abs() > 0.001 {
+                                        this.scrub_to(time, cx);
+                                    }
+                                }
+                            }
+                        }
                         if this.scrubbing && this.dragging_clip.is_none() && this.trimming_clip.is_none() {
                             if let Some(bounds) = this.timeline_bounds {
                                 let local_x: f32 = (event.position.x - bounds.origin.x).into();
