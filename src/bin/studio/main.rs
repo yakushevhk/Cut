@@ -4116,6 +4116,40 @@ impl Studio {
                     .text_color(theme.muted_foreground)
                     .child("INSPECTOR"),
             );
+        if self.multi_selection.len() > 1 {
+            // multi-clip operations: nest into a compound, or treat the
+            // selection as multicam angles — group them or align their
+            // audio automatically
+            column = column.child(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .child(
+                        Button::new("multi-compound")
+                            .label("compound")
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.compound_selected_clips(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("multi-mcgroup")
+                            .label("multicam")
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.multicam_group_selected(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("multi-mcsync")
+                            .label("sync audio")
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.multicam_sync_selected(cx);
+                            })),
+                    ),
+            );
+        }
         if let Some(clip_id) = &self.selected_clip {
             if let Some((_, clip)) = self.project().find_clip(clip_id) {
                 // offline media relink is the single most important action
