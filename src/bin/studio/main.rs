@@ -9647,8 +9647,11 @@ fn parse_ppm_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     }
     let mut rgba = Vec::with_capacity(pixels * 4);
     for px in rgb[..pixels * 3].as_chunks::<3>().0 {
-        // RenderImage expects BGRA byte order.
-        rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
+        // the bytes feed a PNG encoder (image::RgbaImage), which expects
+        // RGBA — a BGRA swap here silently inverted red and blue in every
+        // preview frame while white/gray text and symmetric content looked
+        // fine, hiding the bug
+        rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
     }
     Some((width, height, rgba))
 }
