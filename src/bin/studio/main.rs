@@ -1547,6 +1547,22 @@ impl Studio {
                     }
                 }
             }
+            "freeze" => {
+                // freeze at the playhead position inside the selected clip;
+                // toggling: a second freeze clears it
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    if let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t, c.clone())) {
+                        let local = (self.playhead - clip.timeline_start).clamp(0.0, clip.duration);
+                        let freeze = if clip.freeze_frame.is_some() { None } else { Some(local) };
+                        self.execute(Command::SetFreezeFrame { clip_id, freeze_frame: freeze }, cx);
+                        self.status = if freeze.is_some() {
+                            format!("freeze frame at {:.2}s", local).into()
+                        } else {
+                            "freeze cleared".into()
+                        };
+                    }
+                }
+            }
             "delete" => {
                 let targets: Vec<String> = if self.multi_selection.len() > 1 {
                     self.multi_selection.clone()
@@ -3047,7 +3063,35 @@ impl Studio {
                                         );
                                     }
                                 })),
-                        ),
+                        )
+                        .child({
+                            let frozen = clip.freeze_frame.is_some();
+                            let clip_id_fz = clip_id.clone();
+                            Button::new("clip-freeze")
+                                .label(if frozen { "frozen" } else { "freeze" })
+                                .xsmall()
+                                .when(frozen, |b| b.primary())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some((_, clip)) =
+                                        this.project().find_clip(&clip_id_fz).map(|(t, c)| (t, c.clone()))
+                                    {
+                                        let local = (this.playhead - clip.timeline_start)
+                                            .clamp(0.0, clip.duration);
+                                        let freeze = if clip.freeze_frame.is_some() {
+                                            None
+                                        } else {
+                                            Some(local)
+                                        };
+                                        this.execute(
+                                            Command::SetFreezeFrame {
+                                                clip_id: clip_id_fz.clone(),
+                                                freeze_frame: freeze,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                }))
+                        }),
                 );
                 // transitions
                 let clip_id_tr = clip_id.clone();

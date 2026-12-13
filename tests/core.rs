@@ -23,6 +23,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
         speed: 1.0,
         reverse: false,
         loop_source: false,
+        freeze_frame: None,
         optical_flow: false,
         fit_mode: rustcut::model::FitMode::Fit,
         crop: Crop::default(),

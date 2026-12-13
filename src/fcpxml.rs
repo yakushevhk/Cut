@@ -200,6 +200,7 @@ fn empty_clip(id: String, name: String, path: String, media_type: AssetType) -> 
         speed: 1.0,
         reverse: false,
         loop_source: false,
+            freeze_frame: None,
         optical_flow: false,
         fit_mode: crate::model::FitMode::Fit,
         crop: Crop::default(),

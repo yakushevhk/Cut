@@ -513,6 +513,11 @@ pub struct Clip {
     /// more source time than the media has, instead of freezing or failing.
     #[serde(default, deserialize_with = "null_default")]
     pub loop_source: bool,
+    /// When set, the clip renders as a still frame captured this many
+    /// seconds into the clip (source_time = source_in + freeze_frame*speed)
+    /// instead of playing — CapCut's freeze frame. Frozen clips are silent.
+    #[serde(default)]
+    pub freeze_frame: Option<Seconds>,
     #[serde(default, deserialize_with = "null_default")]
     pub optical_flow: bool,
     #[serde(default, deserialize_with = "null_default")]
@@ -812,6 +817,7 @@ impl Clip {
             speed: 1.0,
             reverse: false,
             loop_source: false,
+            freeze_frame: None,
             optical_flow: false,
             fit_mode: FitMode::Fit,
             crop: Crop::default(),

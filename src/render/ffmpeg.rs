@@ -145,6 +145,66 @@ impl Default for ExportConfig {
     }
 }
 
+
+/// Freeze-frame expansion: a clip with freeze_frame set renders as a still
+/// image captured at that clip-local time, so we rewrite it into an image
+/// clip up front and let every downstream path (primary, overlay, composite,
+/// preview) treat it with the machinery images already have. Frozen clips
+/// are silent, matching CapCut where freeze produces a mute still segment.
+fn expand_freeze_frames(project: &Project) -> Project {
+    let needs_expansion = project
+        .tracks
+        .iter()
+        .flat_map(|track| track.clips.iter())
+        .any(|clip| clip.freeze_frame.is_some() && matches!(clip.asset.media_type, crate::model::AssetType::Video));
+    if !needs_expansion {
+        return project.clone();
+    }
+    let mut project = project.clone();
+    let cache = std::env::temp_dir().join("rustcut-freeze-cache");
+    let _ = fs::create_dir_all(&cache);
+    for track in project.tracks.iter_mut() {
+        for clip in track.clips.iter_mut() {
+            let Some(freeze) = clip.freeze_frame else {
+                continue;
+            };
+            if !matches!(clip.asset.media_type, crate::model::AssetType::Video) {
+                continue;
+            }
+            let source_time = clip.source_in + freeze * clip.speed;
+            let frame_path = cache.join(format!(
+                "freeze-{:016x}.png",
+                stable_hash_bytes(
+                    format!("{}|{source_time}", clip.asset.path).as_bytes(),
+                    0xbeef_1234_5678_9abc
+                )
+            ));
+            if !frame_path.exists() {
+                let extracted = Command::new("ffmpeg")
+                    .args(["-hide_banner", "-loglevel", "error", "-y", "-ss"])
+                    .arg(format_number(source_time))
+                    .arg("-i")
+                    .arg(&clip.asset.path)
+                    .args(["-frames:v", "1"])
+                    .arg(&frame_path)
+                    .output();
+                match extracted {
+                    Ok(output) if output.status.success() && frame_path.exists() => {}
+                    _ => continue,
+                }
+            }
+            clip.asset.media_type = crate::model::AssetType::Image;
+            clip.asset.path = frame_path.to_string_lossy().into_owned();
+            clip.source_in = 0.0;
+            clip.speed = 1.0;
+            clip.reverse = false;
+            clip.freeze_frame = None;
+            clip.volume = 0.0;
+        }
+    }
+    project
+}
+
 pub fn export_project(
     project: &Project,
     output: impl AsRef<Path>,
@@ -157,6 +217,18 @@ pub fn export_project_with_config(
     output: impl AsRef<Path>,
     config: &ExportConfig,
 ) -> Result<ExportReport, ExportError> {
+    let expanded;
+    let project = if project
+        .tracks
+        .iter()
+        .flat_map(|track| track.clips.iter())
+        .any(|clip| clip.freeze_frame.is_some())
+    {
+        expanded = expand_freeze_frames(project);
+        &expanded
+    } else {
+        project
+    };
     if is_audio_only_output(output.as_ref()) {
         return export_audio_only(project, output.as_ref(), config);
     }
@@ -645,6 +717,18 @@ fn export_project_with_depth(
     if export_cancelled(cancelled.as_ref()) {
         return Err(ExportError::Cancelled);
     }
+    let expanded;
+    let project = if project
+        .tracks
+        .iter()
+        .flat_map(|track| track.clips.iter())
+        .any(|clip| clip.freeze_frame.is_some())
+    {
+        expanded = expand_freeze_frames(project);
+        &expanded
+    } else {
+        project
+    };
     project.validate()?;
     preflight_hardware_encoder(config)?;
     preflight_media_bounds(project)?;
@@ -2697,6 +2781,18 @@ pub fn render_preview_ppm(
     time: f64,
     config: &ExportConfig,
 ) -> Result<Vec<u8>, ExportError> {
+    let expanded;
+    let project = if project
+        .tracks
+        .iter()
+        .flat_map(|track| track.clips.iter())
+        .any(|clip| clip.freeze_frame.is_some())
+    {
+        expanded = expand_freeze_frames(project);
+        &expanded
+    } else {
+        project
+    };
     project.validate()?;
     if !time.is_finite() || time < 0.0 {
         return Err(ExportError::InvalidInput(

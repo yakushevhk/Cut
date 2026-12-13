@@ -232,6 +232,12 @@ pub enum Command {
         clip_id: String,
         loop_source: bool,
     },
+    /// CapCut-style freeze frame: clip-local seconds at which the frame is
+    /// captured; the whole clip then renders as that still, silent.
+    SetFreezeFrame {
+        clip_id: String,
+        freeze_frame: Option<f64>,
+    },
     ApplyClipAnimation {
         clip_id: String,
         preset: ClipAnimationPreset,
@@ -1231,6 +1237,7 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 speed: 1.0,
                 reverse: false,
                 loop_source: false,
+                freeze_frame: None,
                 optical_flow: false,
                 fit_mode: crate::model::FitMode::Fit,
                 crop: crate::model::Crop::default(),
@@ -1281,6 +1288,12 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             loop_source,
         } => {
             mutate_clip(project, &clip_id, |clip| clip.loop_source = loop_source)?;
+        }
+        Command::SetFreezeFrame {
+            clip_id,
+            freeze_frame,
+        } => {
+            mutate_clip(project, &clip_id, |clip| clip.freeze_frame = freeze_frame)?;
         }
         Command::ApplyClipAnimation { clip_id, preset } => {
             mutate_clip(project, &clip_id, |clip| apply_clip_animation(clip, preset))?;
