@@ -1196,8 +1196,23 @@ impl Studio {
                 } else {
                     self.selected_clip.clone().into_iter().collect()
                 };
-                for clip_id in targets {
-                    self.execute(Command::RemoveClip { clip_id }, cx);
+                if targets.len() == 1 {
+                    self.execute(
+                        Command::RemoveClip {
+                            clip_id: targets[0].clone(),
+                        },
+                        cx,
+                    );
+                } else if !targets.is_empty() {
+                    self.execute(
+                        Command::Batch {
+                            commands: targets
+                                .into_iter()
+                                .map(|clip_id| Command::RemoveClip { clip_id })
+                                .collect(),
+                        },
+                        cx,
+                    );
                 }
                 self.selected_clip = None;
                 self.multi_selection.clear();
@@ -3908,13 +3923,29 @@ impl Render for Studio {
                 }
             }))
             .on_action(cx.listener(|this, _: &DeleteClip, _, cx| {
-                let targets = if this.multi_selection.len() > 1 {
+                let targets: Vec<String> = if this.multi_selection.len() > 1 {
                     this.multi_selection.clone()
                 } else {
                     this.selected_clip.clone().into_iter().collect()
                 };
-                for clip_id in targets {
-                    this.execute(Command::RemoveClip { clip_id }, cx);
+                // a group delete is a single undo step, like in CapCut
+                if targets.len() == 1 {
+                    this.execute(
+                        Command::RemoveClip {
+                            clip_id: targets[0].clone(),
+                        },
+                        cx,
+                    );
+                } else if !targets.is_empty() {
+                    this.execute(
+                        Command::Batch {
+                            commands: targets
+                                .into_iter()
+                                .map(|clip_id| Command::RemoveClip { clip_id })
+                                .collect(),
+                        },
+                        cx,
+                    );
                 }
                 this.selected_clip = None;
                 this.multi_selection.clear();
