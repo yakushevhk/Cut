@@ -106,6 +106,16 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
 | ctrl+- / ctrl+= | timeline zoom |
 | ctrl+s / ctrl+o | save / open project |
 | m | add marker at playhead |
+| i / o / shift+x | export range in/out/clear |
+| j / k / l | shuttle reverse/pause/forward |
+| q / w | ripple trim clip start/end to playhead |
+| up / down | jump to previous/next edit point |
+| n | toggle snapping |
+| - / = | timeline zoom |
+| ? | keyboard shortcut cheat sheet overlay |
+| 1-9 | multicam: cut to angle n at playhead |
+| ctrl+l | toggle playback loop |
+| alt+left/right | slip edit selected clip |
 
 The transport bar also exposes: add video/audio track, close gap at
 playhead, split — mirroring the keyboard-driven workflow for mouse
@@ -120,7 +130,8 @@ environment, so the studio exposes a debug control channel on
 zoomin zoomout scroll PX select T ctrlselect T trim START END copy paste
 rippledelete delete transition KIND keyframe PROP marker state addtrack
 reverse closegap addtext captions PATH effect KIND duplicate nudge F
-nextmarker`
+nextmarker rippletrimstart rippletrimend prevedit nextedit snaptoggle
+help settings animate grid social loudness`
 
 Every editing interaction above was verified end-to-end through this
 channel against the same code paths the input handlers use.
