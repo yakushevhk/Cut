@@ -5878,6 +5878,14 @@ impl Studio {
                 // controls (opacity, fit/flip, tracking, visual transitions)
                 // are hidden instead of silently doing nothing
                 let is_audio_clip = clip.asset.media_type == rustcut::model::AssetType::Audio;
+                // speech/silence tools need an audio stream — images, text
+                // and generated clips have none
+                let has_sound = matches!(
+                    clip.asset.media_type,
+                    rustcut::model::AssetType::Video
+                        | rustcut::model::AssetType::Audio
+                        | rustcut::model::AssetType::Compound
+                );
                 // offline media relink is the single most important action
                 // for a missing clip — it goes at the very top, before
                 // everything else, or nobody ever finds it
@@ -6066,17 +6074,19 @@ impl Studio {
                             .child(Slider::new(&self.opacity_slider)),
                     );
                 }
-                column = column.child(
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child("volume"),
-                        )
-                        .child(Slider::new(&self.volume_slider)),
-                );
+                if has_sound {
+                    column = column.child(
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child("volume"),
+                            )
+                            .child(Slider::new(&self.volume_slider)),
+                    );
+                }
                 column = column.child(
                     div()
                         .text_xs()
@@ -6180,7 +6190,8 @@ impl Studio {
                                     }
                                 })),
                         )
-                        .child({
+                        .when(!is_audio_clip, |row| {
+                            row.child({
                             let frozen = clip.freeze_frame.is_some();
                             let clip_id_fz = clip_id.clone();
                             Button::new("clip-freeze")
@@ -6207,8 +6218,10 @@ impl Studio {
                                         );
                                     }
                                 }))
+                            })
                         })
-                        .child({
+                        .when(has_sound, |row| {
+                            row.child({
                             let pitched = !clip.maintain_pitch;
                             let clip_id_mp = clip_id.clone();
                             Button::new("clip-pitch")
@@ -6228,6 +6241,7 @@ impl Studio {
                                         );
                                     }
                                 }))
+                            })
                         })
 
                 )
@@ -6369,28 +6383,27 @@ impl Studio {
                         .flex_wrap()
                         .gap_1()
                         .items_center()
-                        .child({
-                            let clip_id_tr = clip_id.clone();
-                            Button::new("clip-transcribe")
-                                .label("transcribe")
-                                .xsmall()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.transcribe_clip(&clip_id_tr, cx);
-                                }))
+                        .when(has_sound, |row| {
+                            row.child({
+                                let clip_id_tr = clip_id.clone();
+                                Button::new("clip-transcribe")
+                                    .label("transcribe")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.transcribe_clip(&clip_id_tr, cx);
+                                    }))
+                            })
                         })
-                        .child({
-                            let is_media = matches!(
-                                clip.asset.media_type,
-                                rustcut::model::AssetType::Video | rustcut::model::AssetType::Audio
-                            );
-                            let clip_id_tw = clip_id.clone();
-                            Button::new("clip-transcribe-words")
-                                .label("words")
-                                .xsmall()
-                                .when(!is_media, |b| b.ghost())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.transcribe_clip_mode(&clip_id_tw, true, cx);
-                                }))
+                        .when(has_sound, |row| {
+                            row.child({
+                                let clip_id_tw = clip_id.clone();
+                                Button::new("clip-transcribe-words")
+                                    .label("words")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.transcribe_clip_mode(&clip_id_tw, true, cx);
+                                    }))
+                            })
                         })
                         .child({
                             let is_text = clip.asset.media_type == rustcut::model::AssetType::Text;
@@ -6403,14 +6416,16 @@ impl Studio {
                                     this.tts_clip(&clip_id_tts, cx);
                                 }))
                         })
-                        .child({
-                            let clip_id_cs = clip_id.clone();
-                            Button::new("cut-silence")
-                                .label("cut silence")
-                                .xsmall()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.cut_silence_selected(cx);
-                                }))
+                        .when(has_sound, |row| {
+                            row.child({
+                                let clip_id_cs = clip_id.clone();
+                                Button::new("cut-silence")
+                                    .label("cut silence")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.cut_silence_selected(cx);
+                                    }))
+                            })
                         })
 
                 );
@@ -6458,15 +6473,18 @@ impl Studio {
                                         this.start_face_blur(cx);
                                     })),
                             )
-                            .child(
-                                Button::new("detach-audio")
-                                    .label("detach audio")
-                                    .xsmall()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.detach_selected_audio(cx);
-                                    })),
-                            )
 
+
+                            .when(has_sound, |row| {
+                                row.child(
+                                    Button::new("detach-audio")
+                                        .label("detach audio")
+                                        .xsmall()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.detach_selected_audio(cx);
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new("scene-split")
                                     .label("scene split")
@@ -6645,7 +6663,9 @@ impl Studio {
                 }
                 column = column.child(anim_row);
                 }
-                // iMovie-style fade handles: one-click volume envelope
+                // iMovie-style fade handles: one-click volume envelope —
+                // volume automation needs an audio stream
+                if has_sound {
                 let mut fade_row = h_flex().gap_1().items_center();
                 fade_row = fade_row.child(
                     div()
@@ -6677,6 +6697,7 @@ impl Studio {
                     );
                 }
                 column = column.child(fade_row);
+                }
                 // keyframes: add/remove at playhead for animatable properties
                 column = column.child(
                     div()
