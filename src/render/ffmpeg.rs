@@ -808,7 +808,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 10;
+const CACHE_SCHEMA_VERSION: u32 = 11;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -5949,13 +5949,19 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                 ));
             }
             EffectKind::Mirror => {
+                // the mirror effect reflects one half of the frame onto the
+                // other about the center axis — a plain flip (sampling the
+                // mirrored position wholesale) produces no symmetry at all
                 let mode = effect
                     .params
                     .get("mode")
                     .and_then(|value| value.as_str())
                     .unwrap_or("horizontal");
-                let x = if mode == "vertical" { "X" } else { "W-1-X" };
-                let y = if mode == "horizontal" { "Y" } else { "H-1-Y" };
+                let (x, y) = if mode == "vertical" {
+                    ("X", "lt(Y,H/2)*(H-1-Y)+gte(Y,H/2)*Y")
+                } else {
+                    ("lt(X,W/2)*X+gte(X,W/2)*(W-1-X)", "Y")
+                };
                 filters.push(format!("geq=r='r({x},{y})':g='g({x},{y})':b='b({x},{y})'"));
             }
             EffectKind::LensDistortion => {
