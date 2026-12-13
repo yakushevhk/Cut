@@ -159,3 +159,19 @@ straight into the pool — alongside the file-picker button.
 The export button opens the platform save dialog (defaulting to the project
 directory). The control channel uses the headless temp path so automation
 never hits a dialog.
+
+## Rotated text and overlay transparency
+
+Overlay text clips with rotation (static or keyframed) render through the
+standard layer compositing chain — rasterized onto a transparent canvas,
+then rotated/scaled/positioned like any other layer — so export and live
+preview match. Rotated video/image overlays composite with correct
+transparent corners (alpha is materialized before the rotate filter;
+without it the corners decode as opaque black boxes).
+
+`setprop` in the control channel writes the keyframe value when a keyframe
+exists at the playhead, and falls back to the static property otherwise —
+`setprop transform.rotation_degrees 25` on an unkeyframed clip just rotates
+it. Transform keyframes animate rotation per-frame in both pipelines.
+
+![Rotated title in the live preview](screenshots/studio-rotated-text.png)
