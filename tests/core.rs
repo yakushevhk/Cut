@@ -4267,6 +4267,71 @@ fn export_speed_ramp_is_frame_exact() {
 }
 
 #[test]
+fn export_heart_and_diamond_masks_shape_geometry() {
+    // both shapes must punch holes in the footage: diamond leaves content
+    // only along the center cross (corners empty), heart leaves a pointed
+    // bottom — asserting row-width profiles of the visible region
+    for (kind, expect_top_narrow) in [
+        (rustcut::model::MaskKind::Diamond, true),
+        (rustcut::model::MaskKind::Heart, false),
+    ] {
+        let unique = format!("rustcut-maskshape-{}", std::process::id());
+        let media = tiny_media(&unique);
+        let mut project = matrix_project_with_media(&media);
+        project.tracks[0].clips[0].mask = Some(rustcut::model::Mask {
+            kind,
+            x: 0.2,
+            y: 0.2,
+            width: 0.6,
+            height: 0.6,
+            feather: 0.0,
+            rotation_degrees: 0.0,
+            points: Vec::new(),
+            invert: false,
+        });
+        let output = std::env::temp_dir()
+            .join(format!("{unique}-out"))
+            .with_extension("mp4");
+        rustcut::render::export_project(&project, &output).unwrap();
+        let frame = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner", "-loglevel", "error",
+                "-ss", "0.5", "-i", output.to_str().unwrap(),
+                "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(frame.status.success());
+        assert_eq!(frame.stdout.len(), 64 * 64);
+        // measure lit width on rows at 30%, 50%, 90% of frame height
+        let width_at = |yfrac: f64| -> usize {
+            let y = (64.0 * yfrac) as usize;
+            (0..64usize).filter(|&x| frame.stdout[y * 64 + x] > 16).count()
+        };
+        let top = width_at(0.3);
+        let mid = width_at(0.5);
+        let bottom = width_at(0.9);
+        if expect_top_narrow {
+            // diamond: widest at middle, narrow at top and bottom
+            assert!(
+                mid > top && mid > bottom,
+                "diamond should be widest at middle: top={top} mid={mid} bottom={bottom}"
+            );
+        } else {
+            // heart: wide in the upper-middle lobe region, pointed tip at
+            // the bottom — bottom row must be much narrower than mid
+            assert!(
+                mid > bottom + 3,
+                "heart should taper to a point: mid={mid} bottom={bottom}"
+            );
+            assert!(bottom < 12, "heart tip should be narrow: bottom={bottom}");
+        }
+        let _ = std::fs::remove_file(media);
+        let _ = std::fs::remove_file(output);
+    }
+}
+
+#[test]
 fn export_flip_horizontal_actually_mirrors() {
     // the primary transform graph used to apply hflip on top of the clip
     // filter chain that had already flipped — the two canceled and the
