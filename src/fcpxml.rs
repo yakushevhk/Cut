@@ -39,44 +39,83 @@ pub fn write_fcpxml(project: &Project) -> String {
         project.canvas.height,
         frame_duration
     ));
-    let mut asset_ids = Vec::new();
     let mut spine = String::new();
     let mut asset_index = 2usize;
-    if let Some(track) = project.primary_video_track() {
+    let mut write_visual_clip = |clip: &crate::model::Clip,
+                                 lane: Option<i32>,
+                                 resources: &mut String,
+                                 spine: &mut String,
+                                 asset_index: &mut usize| {
+        let asset_id = format!("r{asset_index}");
+        *asset_index += 1;
+        resources.push_str(&format!(
+            "    <asset id=\"{}\" name=\"{}\" src=\"{}\" start=\"0s\" duration=\"{}\" hasVideo=\"1\" hasAudio=\"1\"/>\n",
+            asset_id,
+            xml_escape(&clip.name),
+            file_url(&clip.asset.path),
+            rational_seconds(clip.source_duration().max(clip.duration))
+        ));
+        let element = if clip.asset.media_type == AssetType::Image {
+            "video"
+        } else {
+            "asset-clip"
+        };
+        let lane_attr = lane
+            .map(|lane| format!(" lane=\"{}\"", lane))
+            .unwrap_or_default();
+        spine.push_str(&format!(
+            "        <{} ref=\"{}\" name=\"{}\" offset=\"{}\" start=\"{}\" duration=\"{}\"{}/>\n",
+            element,
+            asset_id,
+            xml_escape(&clip.name),
+            rational_seconds(clip.timeline_start),
+            rational_seconds(clip.source_in),
+            rational_seconds(clip.duration),
+            lane_attr
+        ));
+    };
+    let visual_tracks: Vec<&crate::model::Track> = project
+        .tracks
+        .iter()
+        .filter(|track| matches!(track.kind, TrackKind::Video | TrackKind::Text))
+        .collect();
+    for (track_position, track) in visual_tracks.iter().enumerate() {
+        // primary storyline carries no lane; overlays stack on positive lanes
+        let lane = if track_position == 0 {
+            None
+        } else {
+            Some(track_position as i32)
+        };
         for clip in track.ordered_clips() {
+            if let Some(text) = &clip.text_content {
+                // titles carry no asset — the text itself is the content
+                let lane_attr = lane
+                    .map(|lane| format!(" lane=\"{}\"", lane))
+                    .unwrap_or_default();
+                spine.push_str(&format!(
+                    "        <title name=\"{}\" offset=\"{}\" start=\"0s\" duration=\"{}\"{}><text><text-style>{}</text-style></text></title>\n",
+                    xml_escape(&clip.name),
+                    rational_seconds(clip.timeline_start),
+                    rational_seconds(clip.duration),
+                    lane_attr,
+                    xml_escape(text)
+                ));
+                continue;
+            }
             if !matches!(clip.asset.media_type, AssetType::Video | AssetType::Image) {
                 continue;
             }
-            let asset_id = format!("r{asset_index}");
-            asset_index += 1;
-            asset_ids.push(asset_id.clone());
-            resources.push_str(&format!(
-                "    <asset id=\"{}\" name=\"{}\" src=\"{}\" start=\"0s\" duration=\"{}\" hasVideo=\"1\" hasAudio=\"1\"/>\n",
-                asset_id,
-                xml_escape(&clip.name),
-                file_url(&clip.asset.path),
-                rational_seconds(clip.source_duration().max(clip.duration))
-            ));
-            let element = if clip.asset.media_type == AssetType::Image {
-                "video"
-            } else {
-                "asset-clip"
-            };
-            spine.push_str(&format!(
-                "        <{} ref=\"{}\" name=\"{}\" offset=\"{}\" start=\"{}\" duration=\"{}\"/>\n",
-                element,
-                asset_id,
-                xml_escape(&clip.name),
-                rational_seconds(clip.timeline_start),
-                rational_seconds(clip.source_in),
-                rational_seconds(clip.duration)
-            ));
+            write_visual_clip(clip, lane, &mut resources, &mut spine, &mut asset_index);
         }
     }
-    for track in &project.tracks {
-        if track.kind != TrackKind::Audio {
-            continue;
-        }
+    // audio attaches below the spine on negative lanes, per convention
+    let audio_tracks: Vec<&crate::model::Track> = project
+        .tracks
+        .iter()
+        .filter(|track| track.kind == TrackKind::Audio)
+        .collect();
+    for (audio_position, track) in audio_tracks.iter().enumerate() {
+        let lane = -1 - audio_position as i32;
         for clip in track.ordered_clips() {
             if clip.asset.media_type != AssetType::Audio {
                 continue;
@@ -91,12 +130,13 @@ pub fn write_fcpxml(project: &Project) -> String {
                 rational_seconds(clip.source_duration().max(clip.duration))
             ));
             spine.push_str(&format!(
-                "        <asset-clip ref=\"{}\" name=\"{}\" offset=\"{}\" start=\"{}\" duration=\"{}\" lane=\"1\"/>\n",
+                "        <asset-clip ref=\"{}\" name=\"{}\" offset=\"{}\" start=\"{}\" duration=\"{}\" lane=\"{}\"/>\n",
                 asset_id,
                 xml_escape(&clip.name),
                 rational_seconds(clip.timeline_start),
                 rational_seconds(clip.source_in),
-                rational_seconds(clip.duration)
+                rational_seconds(clip.duration),
+                lane
             ));
         }
     }
@@ -239,20 +279,72 @@ pub fn read_fcpxml(xml: &str) -> Result<Project, String> {
         };
         assets.insert(id.to_string(), node);
     }
-    let mut video_track = empty_track("video-main", "Video", TrackKind::Video);
-    let mut audio_track = empty_track("audio-main", "Audio", TrackKind::Audio);
+    // lanes map to tracks: no lane / lane 0 = primary video, positive lanes
+    // are overlay visual tracks in order, negative lanes are audio tracks
+    let mut visual_lanes: std::collections::BTreeMap<i32, crate::model::Track> =
+        std::collections::BTreeMap::new();
+    let mut audio_lanes: std::collections::BTreeMap<i32, crate::model::Track> =
+        std::collections::BTreeMap::new();
     let mut clip_index = 0usize;
-    for node in document
-        .descendants()
-        .filter(|node| matches!(node.tag_name().name(), "asset-clip" | "video" | "audio"))
-    {
+    for node in document.descendants().filter(|node| {
+        matches!(
+            node.tag_name().name(),
+            "asset-clip" | "video" | "audio" | "title"
+        )
+    }) {
+        clip_index += 1;
+        let lane = node
+            .attribute("lane")
+            .and_then(|value| value.parse::<i32>().ok())
+            .unwrap_or(0);
+        let timeline_start = node
+            .attribute("offset")
+            .and_then(parse_rational_seconds)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let source_in = node
+            .attribute("start")
+            .and_then(parse_rational_seconds)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let duration = node
+            .attribute("duration")
+            .and_then(parse_rational_seconds)
+            .unwrap_or(1.0)
+            .max(0.001);
+        if node.tag_name().name() == "title" {
+            let text = node
+                .descendants()
+                .find(|child| child.tag_name().name() == "text-style")
+                .and_then(|child| child.text())
+                .unwrap_or("")
+                .to_string();
+            let mut clip = crate::model::Clip::new_text(
+                format!("fcpxml-clip-{clip_index}"),
+                text,
+                timeline_start,
+                duration,
+            );
+            clip.name = node.attribute("name").unwrap_or("title").to_string();
+            visual_lanes
+                .entry(lane.max(1))
+                .or_insert_with(|| {
+                    empty_track(
+                        &format!("video-lane-{}", lane.max(1)),
+                        "Video",
+                        TrackKind::Video,
+                    )
+                })
+                .clips
+                .push(clip);
+            continue;
+        }
         let Some(reference) = node.attribute("ref") else {
             continue;
         };
         let Some(asset) = assets.get(reference) else {
             continue;
         };
-        clip_index += 1;
         let path = decode_file_url(asset.attribute("src").unwrap_or_default());
         let has_video = asset.attribute("hasVideo") == Some("1");
         let media_type = if has_video {
@@ -273,32 +365,36 @@ pub fn read_fcpxml(xml: &str) -> Result<Project, String> {
             path,
             media_type,
         );
-        clip.timeline_start = node
-            .attribute("offset")
-            .and_then(parse_rational_seconds)
-            .unwrap_or(0.0)
-            .max(0.0);
-        clip.source_in = node
-            .attribute("start")
-            .and_then(parse_rational_seconds)
-            .unwrap_or(0.0)
-            .max(0.0);
-        clip.duration = node
-            .attribute("duration")
-            .and_then(parse_rational_seconds)
-            .unwrap_or(1.0)
-            .max(0.001);
+        clip.timeline_start = timeline_start;
+        clip.source_in = source_in;
+        clip.duration = duration;
         if clip.asset.media_type == AssetType::Audio {
-            audio_track.clips.push(clip);
+            audio_lanes
+                .entry(lane)
+                .or_insert_with(|| {
+                    empty_track(&format!("audio-lane-{lane}"), "Audio", TrackKind::Audio)
+                })
+                .clips
+                .push(clip);
         } else {
-            video_track.clips.push(clip);
+            visual_lanes
+                .entry(lane)
+                .or_insert_with(|| {
+                    empty_track(&format!("video-lane-{lane}"), "Video", TrackKind::Video)
+                })
+                .clips
+                .push(clip);
         }
     }
-    if !video_track.clips.is_empty() {
-        project.tracks.push(video_track);
+    for (_, track) in visual_lanes {
+        if !track.clips.is_empty() {
+            project.tracks.push(track);
+        }
     }
-    if !audio_track.clips.is_empty() {
-        project.tracks.push(audio_track);
+    for (_, track) in audio_lanes {
+        if !track.clips.is_empty() {
+            project.tracks.push(track);
+        }
     }
     project.validate().map_err(|error| error.to_string())?;
     Ok(project)
