@@ -635,6 +635,8 @@ impl Studio {
                             "mp4" => "webm".into(),
                             "webm" => "gif".into(),
                             "gif" => "mov".into(),
+                            "mov" => "mp3".into(),
+                            "mp3" => "wav".into(),
                             _ => "mp4".into(),
                         };
                         cx.notify();

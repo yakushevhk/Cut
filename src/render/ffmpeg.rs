@@ -157,7 +157,98 @@ pub fn export_project_with_config(
     output: impl AsRef<Path>,
     config: &ExportConfig,
 ) -> Result<ExportReport, ExportError> {
+    if is_audio_only_output(output.as_ref()) {
+        return export_audio_only(project, output.as_ref(), config);
+    }
     export_project_with_depth(project, output, config, 0, None, None)
+}
+
+fn is_audio_only_output(output: &Path) -> bool {
+    output
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "wav" | "mp3" | "m4a" | "aac" | "ogg" | "oga" | "flac"
+            )
+        })
+}
+
+fn audio_codec_for_container(extension: &str, config: &ExportConfig) -> Vec<String> {
+    match extension.to_ascii_lowercase().as_str() {
+        "wav" => vec!["-c:a".into(), "pcm_s16le".into()],
+        "mp3" => vec!["-c:a".into(), "libmp3lame".into(), "-b:a".into(), config.audio_bitrate.clone()],
+        "ogg" | "oga" => vec!["-c:a".into(), "libvorbis".into(), "-b:a".into(), config.audio_bitrate.clone()],
+        "flac" => vec!["-c:a".into(), "flac".into()],
+        _ => vec!["-c:a".into(), "aac".into(), "-b:a".into(), config.audio_bitrate.clone()],
+    }
+}
+
+/// Audio-only export — the same mix pipeline the video export uses, encoded
+/// straight into the audio container without touching the video graph.
+fn export_audio_only(
+    project: &Project,
+    output: &Path,
+    config: &ExportConfig,
+) -> Result<ExportReport, ExportError> {
+    project.validate()?;
+    let duration = project.duration();
+    if duration <= 0.0 {
+        return Err(ExportError::InvalidInput(
+            "audio export requires a non-empty timeline".into(),
+        ));
+    }
+    let start = config.export_start.unwrap_or(0.0).clamp(0.0, duration);
+    let end = config.export_end.unwrap_or(duration).clamp(start, duration);
+    let export_duration = end - start;
+    if export_duration <= 0.000_001 {
+        return Err(ExportError::InvalidInput(
+            "export range must have positive duration".into(),
+        ));
+    }
+    let rendered_clips = project
+        .tracks
+        .iter()
+        .filter(|track| !track.muted && (track.solo || !project.tracks.iter().any(|t| t.solo)))
+        .flat_map(|track| track.clips.iter())
+        .filter(|clip| clip.enabled)
+        .count();
+    let cache_dir = output
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(".rustcut-audio-export-cache");
+    let mix = crate::audio::render_audio_mix(project, &cache_dir)
+        .map_err(|error| ExportError::InvalidInput(format!("audio mix failed: {error}")))?;
+    let extension = output
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("wav");
+    let mut args = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-y".into(),
+    ];
+    if start > 0.000_001 {
+        args.extend(["-ss".into(), format_number(start)]);
+    }
+    args.extend([
+        "-i".into(),
+        mix.to_string_lossy().into_owned(),
+        "-t".into(),
+        format_number(export_duration),
+    ]);
+    args.extend(audio_codec_for_container(extension, config));
+    args.push(output.to_string_lossy().into_owned());
+    run_ffmpeg(&args, "audio export")?;
+    let _ = fs::remove_dir_all(&cache_dir);
+    Ok(ExportReport {
+        output: output.to_path_buf(),
+        rendered_clips,
+        gap_segments: 0,
+        duration_seconds: export_duration,
+    })
 }
 
 pub fn export_gif_with_config(
@@ -213,6 +304,9 @@ pub fn export_project_with_config_cancelled(
     cancelled: Arc<AtomicBool>,
     progress: Arc<ExportProgress>,
 ) -> Result<ExportReport, ExportError> {
+    if is_audio_only_output(output.as_ref()) {
+        return export_audio_only(project, output.as_ref(), config);
+    }
     export_project_with_depth(project, output, config, 0, Some(cancelled), Some(progress))
 }
 

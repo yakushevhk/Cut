@@ -4619,3 +4619,48 @@ fn speed_ramp_accelerates_through_source() {
     let late = grab(1.5, "late.png");
     assert!(late.2 > late.0 && late.2 > late.1, "t=1.5 should be blue, got {late:?}");
 }
+
+#[test]
+fn export_audio_only_containers() {
+    let project_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/showcase/showcase.project.json"
+    );
+    let project = rustcut::model::Project::load_json(project_path).expect("showcase loads");
+    for (extension, codec) in [("wav", "pcm_s16le"), ("mp3", "mp3")] {
+        let output = std::env::temp_dir().join(format!("rustcut-test-audioonly.{extension}"));
+        rustcut::render::ffmpeg::export_project(&project, &output).expect("audio export succeeds");
+        let probe = std::process::Command::new("ffprobe")
+            .args([
+                "-v", "error",
+                "-show_entries", "stream=codec_name",
+                "-of", "csv=p=0",
+            ])
+            .arg(&output)
+            .output()
+            .expect("ffprobe");
+        let stdout = String::from_utf8_lossy(&probe.stdout);
+        assert!(
+            stdout.trim().starts_with(codec),
+            "expected {codec} in {extension}, got {stdout}"
+        );
+        let duration_probe = std::process::Command::new("ffprobe")
+            .args([
+                "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "csv=p=0",
+            ])
+            .arg(&output)
+            .output()
+            .expect("ffprobe duration");
+        let duration: f64 = String::from_utf8_lossy(&duration_probe.stdout)
+            .trim()
+            .parse()
+            .expect("duration parses");
+        assert!(
+            (duration - 10.5).abs() < 0.1,
+            "audio export duration {duration} ≈ 10.5"
+        );
+        let _ = std::fs::remove_file(&output);
+    }
+}
