@@ -108,7 +108,7 @@ struct Studio {
     clipboard: Vec<(String, rustcut::model::Clip)>,
     multi_selection: Vec<String>,
     waveforms: std::collections::HashMap<String, Option<ImageSource>>,
-    filmstrips: std::collections::HashMap<String, Option<Vec<ImageSource>>>,
+    filmstrips: std::collections::HashMap<String, Option<(f64, Vec<ImageSource>)>>,
     offline_media: std::collections::HashSet<String>,
     text_input: Entity<InputState>,
     text_input_clip: Option<String>,
@@ -1987,12 +1987,12 @@ impl Studio {
                         .unwrap_or_else(|| path.clone());
                     let path = path.clone();
                     let media_type = media_type;
-                    let poster = if media_type == rustcut::model::AssetType::Video {
+                    let poster = if matches!(media_type, rustcut::model::AssetType::Video | rustcut::model::AssetType::Image) {
                         self.filmstrips
                             .get(&path)
                             .cloned()
                             .flatten()
-                            .and_then(|frames| frames.first().cloned())
+                            .and_then(|(_, frames)| frames.first().cloned())
                     } else {
                         None
                     };
@@ -3394,9 +3394,9 @@ impl Studio {
                             },
                         )
                         .when(
-                            clip.asset.media_type == AssetType::Video,
+                            matches!(clip.asset.media_type, AssetType::Video | AssetType::Image),
                             |el| {
-                                if let Some(Some(frames)) =
+                                if let Some(Some((strip_stride, frames))) =
                                     self.filmstrips.get(&clip.asset.path).cloned()
                                 {
                                     let mut strip = div()
@@ -3415,7 +3415,7 @@ impl Studio {
                                         } else {
                                             clip.source_in + offset
                                         };
-                                        let frame_index = (source_time.floor() as usize)
+                                        let frame_index = ((source_time / strip_stride).floor() as usize)
                                             .min(frames.len().saturating_sub(1));
                                         let x = second as f32 * px_per_second;
                                         if x >= width {
@@ -3943,7 +3943,7 @@ impl Render for Studio {
                 {
                     missing.push(clip.asset.path.clone());
                 }
-                if clip.asset.media_type == AssetType::Video
+                if matches!(clip.asset.media_type, AssetType::Video | AssetType::Image)
                     && !self.filmstrips.contains_key(&clip.asset.path)
                 {
                     missing_video.push(clip.asset.path.clone());
@@ -3951,7 +3951,7 @@ impl Render for Studio {
             }
         }
         for asset in &self.project().media_pool {
-            if asset.media_type == AssetType::Video
+            if matches!(asset.media_type, AssetType::Video | AssetType::Image)
                 && !self.filmstrips.contains_key(&asset.path)
             {
                 missing_video.push(asset.path.clone());
@@ -3979,14 +3979,15 @@ impl Render for Studio {
         missing_video.sort();
         missing_video.dedup();
         for path in missing_video {
-            let frames = filmstrip_frames(&path, 96).map(|frames| {
-                frames
+            let frames = filmstrip_frames(&path, 96).map(|(stride, frames)| {
+                let frames = frames
                     .into_iter()
                     .map(|bytes| {
                         let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, bytes));
                         image.into()
                     })
-                    .collect()
+                    .collect();
+                (stride, frames)
             });
             self.filmstrips.insert(path, frames);
         }
@@ -4285,7 +4286,7 @@ fn waveform_png(path: &str, width: u32, height: u32) -> Option<Vec<u8>> {
 
 // Filmstrip thumbnails: one jpeg per second of media, cached on disk by
 // path+mtime so restarts are instant, sized for the timeline row height.
-fn filmstrip_frames(path: &str, thumb_width: u32) -> Option<Vec<Vec<u8>>> {
+fn filmstrip_frames(path: &str, thumb_width: u32) -> Option<(f64, Vec<Vec<u8>>)> {
     use std::hash::{Hash, Hasher};
     let meta = std::fs::metadata(path).ok()?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -4294,6 +4295,12 @@ fn filmstrip_frames(path: &str, thumb_width: u32) -> Option<Vec<Vec<u8>>> {
     meta.len().hash(&mut hasher);
     let key = format!("{:x}", hasher.finish());
     let dir = std::env::temp_dir().join(format!("rustcut-filmstrip-{key}"));
+    // long media would otherwise explode into thousands of frames — stride
+    // the extraction so any duration lands near ~120 thumbs
+    let duration = rustcut::media::probe_media_lenient(std::path::Path::new(path))
+        .map(|info| info.duration)
+        .unwrap_or(60.0);
+    let stride = (duration / 120.0).ceil().max(1.0);
     let read_frames = |dir: &std::path::Path| {
         let mut frames = Vec::new();
         for index in 1..4096 {
@@ -4308,12 +4315,12 @@ fn filmstrip_frames(path: &str, thumb_width: u32) -> Option<Vec<Vec<u8>>> {
     if dir.exists() {
         let frames = read_frames(&dir);
         if !frames.is_empty() {
-            return Some(frames);
+            return Some((stride, frames));
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).ok()?;
-    let filter = format!("fps=1,scale={}:-2", thumb_width);
+    let filter = format!("fps=1/{},scale={}:-2", stride as u32, thumb_width);
     let output_pattern = dir.join("f%04d.jpg").to_string_lossy().into_owned();
     let status = std::process::Command::new("ffmpeg")
         .args([
@@ -4328,7 +4335,7 @@ fn filmstrip_frames(path: &str, thumb_width: u32) -> Option<Vec<Vec<u8>>> {
         return None;
     }
     let frames = read_frames(&dir);
-    if frames.is_empty() { None } else { Some(frames) }
+    if frames.is_empty() { None } else { Some((stride, frames)) }
 }
 
 fn uuid_like() -> String {
