@@ -5167,3 +5167,205 @@ fn screen_blend_produces_correct_colors() {
     let _ = std::fs::remove_file(&output);
     let _ = std::fs::remove_file(&frame);
 }
+
+#[test]
+fn mirror_effect_produces_symmetric_output() {
+    // the mirror effect must reflect one half of the frame onto the other —
+    // a plain flip (the original bug) creates no symmetry at all
+    let tmp = std::env::temp_dir();
+    let src = tmp.join("rustcut-mirror-src.mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=640x360:duration=1:rate=30")
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(&src)
+        .output()
+        .expect("gen");
+    assert!(generated.status.success());
+    let mut project = rustcut::model::Project::new("proj", "proj", 1280, 720, 30.0);
+    let mut clip = rustcut::model::Clip::new_media(
+        "mc",
+        src.to_string_lossy().into_owned(),
+        rustcut::model::AssetType::Video,
+        0.0,
+        1.0,
+    );
+    clip.effects.push(rustcut::model::Effect {
+        id: "e".into(),
+        kind: rustcut::model::EffectKind::Mirror,
+        enabled: true,
+        params: serde_json::json!({}),
+    });
+    project.tracks.push(rustcut::model::Track {
+        id: "t".into(),
+        name: "t".into(),
+        kind: rustcut::model::TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![clip],
+    });
+    project.validate().expect("valid");
+    let output = tmp.join("rustcut-mirror-test.mp4");
+    rustcut::render::ffmpeg::export_project(&project, &output).expect("exports");
+    let frame = tmp.join("rustcut-mirror-test.ppm");
+    let grabbed = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-ss", "0.5", "-i"])
+        .arg(&output)
+        .args(["-frames:v", "1"])
+        .arg(&frame)
+        .output()
+        .expect("grab");
+    assert!(grabbed.status.success());
+    let raw = std::fs::read(&frame).expect("frame");
+    let mut parts = raw.splitn(4, |b| *b == b'\n');
+    let dims: Vec<usize> = std::str::from_utf8(parts.nth(1).unwrap_or(b"0 0"))
+        .unwrap_or("0 0")
+        .split_whitespace()
+        .filter_map(|v| v.parse().ok())
+        .collect();
+    parts.next();
+    let data = parts.next().expect("raster");
+    let (w, h) = (dims[0], dims[1]);
+    // mean absolute difference between left half and mirrored right half
+    let mut total = 0f64;
+    let mut count = 0usize;
+    for y in (0..h).step_by(20) {
+        for x in 0..w / 2 {
+            let i = (y * w + x) * 3;
+            let j = (y * w + (w - 1 - x)) * 3;
+            for c in 0..3 {
+                total += (data[i + c] as f64 - data[j + c] as f64).abs();
+                count += 1;
+            }
+        }
+    }
+    let diff = total / count.max(1) as f64;
+    assert!(
+        diff < 5.0,
+        "mirrored frame must be symmetric about the vertical axis, mean diff {diff}"
+    );
+    let _ = std::fs::remove_file(&output);
+    let _ = std::fs::remove_file(&frame);
+}
+
+#[test]
+fn adjustment_layer_visual_effects_reach_export() {
+    // adjustment layers silently dropped any effect outside the small
+    // color-grading set — pixelate/glitch/mirror etc must composite too,
+    // and the blend must tolerate effect chains that shift frame size or
+    // pixel format
+    let tmp = std::env::temp_dir();
+    let src = tmp.join("rustcut-adj-src.mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=640x360:duration=1:rate=30")
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(&src)
+        .output()
+        .expect("gen");
+    assert!(generated.status.success());
+    let mut project = rustcut::model::Project::new("proj", "proj", 1280, 720, 30.0);
+    let clip = rustcut::model::Clip::new_media(
+        "ac",
+        src.to_string_lossy().into_owned(),
+        rustcut::model::AssetType::Video,
+        0.0,
+        1.0,
+    );
+    let track = rustcut::model::Track {
+        id: "t".into(),
+        name: "t".into(),
+        kind: rustcut::model::TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![clip],
+    };
+    let mut adj_clip = rustcut::model::Clip::new_media(
+        "adj",
+        String::new(),
+        rustcut::model::AssetType::Generated,
+        0.0,
+        1.0,
+    );
+    adj_clip.effects.push(rustcut::model::Effect {
+        id: "e".into(),
+        kind: rustcut::model::EffectKind::Pixelate,
+        enabled: true,
+        params: serde_json::json!({"size": 24.0}),
+    });
+    let adj_track = rustcut::model::Track {
+        id: "ta".into(),
+        name: "ta".into(),
+        kind: rustcut::model::TrackKind::Adjustment,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![adj_clip],
+    };
+    project.tracks.push(track);
+    project.tracks.push(adj_track);
+    project.validate().expect("valid");
+    let output = tmp.join("rustcut-adj-test.mp4");
+    rustcut::render::ffmpeg::export_project(&project, &output).expect("adjustment export must not crash");
+    let meta = std::fs::metadata(&output).expect("output exists");
+    assert!(meta.len() > 10_000, "export produced degenerate output");
+    let frame = tmp.join("rustcut-adj-test.ppm");
+    let grabbed = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-ss", "0.5", "-i"])
+        .arg(&output)
+        .args(["-frames:v", "1"])
+        .arg(&frame)
+        .output()
+        .expect("grab");
+    assert!(grabbed.status.success());
+    let raw = std::fs::read(&frame).expect("frame");
+    let mut parts = raw.splitn(4, |b| *b == b'\n');
+    let dims: Vec<usize> = std::str::from_utf8(parts.nth(1).unwrap_or(b"0 0"))
+        .unwrap_or("0 0")
+        .split_whitespace()
+        .filter_map(|v| v.parse().ok())
+        .collect();
+    parts.next();
+    let data = parts.next().expect("raster");
+    let (w, h) = (dims[0], dims[1]);
+    // pixelation signature: long runs of horizontally identical pixels
+    let y = h / 2;
+    let mut runs = 0usize;
+    let mut run_len = 1usize;
+    for x in 1..w {
+        let i = (y * w + x) * 3;
+        let p = (y * w + x - 1) * 3;
+        let same = (0..3).all(|c| (data[i + c] as i32 - data[p + c] as i32).abs() <= 4);
+        if same {
+            run_len += 1;
+        } else {
+            if run_len >= 8 {
+                runs += 1;
+            }
+            run_len = 1;
+        }
+    }
+    assert!(
+        runs >= 5,
+        "pixelated mid-row should have many long flat runs, found {runs}"
+    );
+    let _ = std::fs::remove_file(&output);
+    let _ = std::fs::remove_file(&frame);
+}
