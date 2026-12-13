@@ -5376,6 +5376,39 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<Stri
                 format!("min(max((({boundary})-({radius}))/{feather},0),1)")
             }
         }
+        MaskKind::Diamond => {
+            let cx = format!("({mask_x}+({mask_width})/2)");
+            let cy = format!("({mask_y}+({mask_height})/2)");
+            let rx = format!("max(({mask_width})/2,0.000001)");
+            let ry = format!("max(({mask_height})/2,0.000001)");
+            let distance = format!("(abs(({xu}-{cx})/{rx})+abs(({yv}-{cy})/{ry}))");
+            if mask.feather <= 0.000_001 {
+                format!("lte({distance},1)")
+            } else {
+                let feather = format!("max(({mask_feather})*2,0.000001)");
+                format!("min(max((1-({distance}))/{feather},0),1)")
+            }
+        }
+        MaskKind::Heart => {
+            // classic implicit heart curve (x^2+y^2-1)^3 - x^2*y^3 <= 0,
+            // y flipped because screen space points down; scaled so the
+            // shape fills the mask bounds
+            let cx = format!("({mask_x}+({mask_width})/2)");
+            let cy = format!("({mask_y}+({mask_height})/2)");
+            let rx = format!("max(({mask_width})/2,0.000001)");
+            let ry = format!("max(({mask_height})/2,0.000001)");
+            let hx = format!("(({xu}-{cx})/{rx})*1.15");
+            let hy = format!("(-({yv}-{cy})/{ry})*1.15+0.35");
+            let value = format!(
+                "(pow(pow({hx},2)+pow({hy},2)-1,3)-pow({hx},2)*pow({hy},3))"
+            );
+            if mask.feather <= 0.000_001 {
+                format!("lte({value},0)")
+            } else {
+                let feather = format!("max(({mask_feather})*2.5,0.000001)");
+                format!("min(max((0-({value}))/{feather},0),1)")
+            }
+        }
         MaskKind::Polygon => {
             let points = if mask.points.len() >= 3 {
                 mask.points.clone()

@@ -4151,6 +4151,9 @@ impl Studio {
                         ("rect", rustcut::model::MaskKind::Rectangle),
                         ("ellipse", rustcut::model::MaskKind::Ellipse),
                         ("linear", rustcut::model::MaskKind::Linear),
+                        ("star", rustcut::model::MaskKind::Star),
+                        ("heart", rustcut::model::MaskKind::Heart),
+                        ("diamond", rustcut::model::MaskKind::Diamond),
                     ] {
                         let clip_id_m = clip_id_mk.clone();
                         mask_row = mask_row.child(

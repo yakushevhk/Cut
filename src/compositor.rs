@@ -251,6 +251,32 @@ fn mask_coverage(mask: &Mask, u: f64, v: f64) -> f64 {
                 ((boundary - radius) / (mask.feather * 2.0).max(0.000_001)).clamp(0.0, 1.0)
             }
         }
+        MaskKind::Diamond => {
+            let cx = mask.x + mask.width / 2.0;
+            let cy = mask.y + mask.height / 2.0;
+            let rx = (mask.width / 2.0).max(0.000_001);
+            let ry = (mask.height / 2.0).max(0.000_001);
+            let distance = ((u - cx) / rx).abs() + ((v - cy) / ry).abs();
+            if mask.feather <= 0.000_001 {
+                if distance <= 1.0 { 1.0 } else { 0.0 }
+            } else {
+                ((1.0 - distance) / (mask.feather * 2.0).max(0.000_001)).clamp(0.0, 1.0)
+            }
+        }
+        MaskKind::Heart => {
+            let cx = mask.x + mask.width / 2.0;
+            let cy = mask.y + mask.height / 2.0;
+            let rx = (mask.width / 2.0).max(0.000_001);
+            let ry = (mask.height / 2.0).max(0.000_001);
+            let hx = ((u - cx) / rx) * 1.15;
+            let hy = -((v - cy) / ry) * 1.15 + 0.35;
+            let value = (hx * hx + hy * hy - 1.0).powi(3) - hx * hx * hy.powi(3);
+            if mask.feather <= 0.000_001 {
+                if value <= 0.0 { 1.0 } else { 0.0 }
+            } else {
+                ((0.0 - value) / (mask.feather * 2.5).max(0.000_001)).clamp(0.0, 1.0)
+            }
+        }
         MaskKind::Polygon => {
             let points = if mask.points.len() >= 3 {
                 mask.points.clone()

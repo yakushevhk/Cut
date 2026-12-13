@@ -249,6 +249,8 @@ pub enum MaskKind {
     Rounded,
     Star,
     Polygon,
+    Heart,
+    Diamond,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
