@@ -836,6 +836,7 @@ impl Studio {
                     self.preview_at = -1.0;
                     self.preview_cache.clear();
         self.render_generation += 1;
+                self.zoom_timeline_to_fit();
                     self.preview_cache_order.clear();
                     self.render_preview_frame(cx);
                 }
