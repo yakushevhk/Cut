@@ -7221,23 +7221,57 @@ impl Studio {
                     ("top", clip.crop.top),
                     ("bottom", clip.crop.bottom),
                 ];
-                let mut cr_row = h_flex().gap_1().items_center();
+                let mut cr_row = h_flex().gap_1().items_center().flex_wrap();
                 for (label, value) in crop_rows {
                     let clip_id_a = clip_id_cr.clone();
+                    let clip_id_b = clip_id_cr.clone();
+                    // crop edges are normalized 0..1 fractions of the source —
+                    // stepping by whole pixels here jumped straight past the
+                    // valid range and the edit was rejected by validation
+                    let step = move |crop: &mut rustcut::model::Crop, delta: f64| {
+                        match label {
+                            "left" => crop.left = (crop.left + delta).clamp(0.0, 0.9),
+                            "right" => crop.right = (crop.right + delta).clamp(0.0, 0.9),
+                            "top" => crop.top = (crop.top + delta).clamp(0.0, 0.9),
+                            _ => crop.bottom = (crop.bottom + delta).clamp(0.0, 0.9),
+                        }
+                    };
                     cr_row = cr_row.child(
                         h_flex()
-                            .flex_wrap()
                             .gap_1()
                             .items_center()
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
-                                    .child(format!("{} {:.0}", label, value)),
+                                    .child(format!("{} {:.0}%", label, value * 100.0)),
+                            )
+                            .child(
+                                Button::new(format!("crop-dec-{}", label))
+                                    .label("-")
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some((_, clip)) = this
+                                            .project()
+                                            .find_clip(&clip_id_b)
+                                            .map(|(t, c)| (t, c.clone()))
+                                        {
+                                            let mut crop = clip.crop.clone();
+                                            step(&mut crop, -0.05);
+                                            this.execute(
+                                                Command::SetCrop {
+                                                    clip_id: clip_id_b.clone(),
+                                                    crop,
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    })),
                             )
                             .child(
                                 Button::new(format!("crop-{}", label))
-                                    .label("+10")
+                                    .label("+")
                                     .xsmall()
                                     .ghost()
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -7247,12 +7281,7 @@ impl Studio {
                                             .map(|(t, c)| (t, c.clone()))
                                         {
                                             let mut crop = clip.crop.clone();
-                                            match label {
-                                                "left" => crop.left += 10.0,
-                                                "right" => crop.right += 10.0,
-                                                "top" => crop.top += 10.0,
-                                                _ => crop.bottom += 10.0,
-                                            }
+                                            step(&mut crop, 0.05);
                                             this.execute(
                                                 Command::SetCrop {
                                                     clip_id: clip_id_a.clone(),
