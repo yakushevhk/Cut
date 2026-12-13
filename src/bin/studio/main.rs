@@ -8158,11 +8158,10 @@ impl Studio {
                                 let volume = track.volume;
                                 row.child(
                                     Button::new(format!("tvol-{}", track_id.clone()))
-                                        .label(if (volume - 1.0).abs() < 0.01 {
-                                            "V".to_string()
-                                        } else {
-                                            format!("{}%", (volume * 100.0).round() as i32)
-                                        })
+                                        // always the percent — a bare "V" at
+                                        // 100% reads identically to the
+                                        // visibility toggle next to it
+                                        .label(format!("{}%", (volume * 100.0).round() as i32))
                                         .xsmall()
                                         .when((volume - 1.0).abs() > 0.01, |b| b.primary())
                                         .on_click(cx.listener(move |this, _, _, cx| {
