@@ -1300,6 +1300,106 @@ impl Studio {
         }
     }
 
+    fn insert_social_hook_template(&mut self, cx: &mut Context<Self>) {
+        // hook / value / CTA — the three-beat vertical-video openers creators
+        // paste at the start of every clip
+        let project = self.project().clone();
+        let track_id = format!("social-template-track-{}", (self.playhead * 1000.0) as u64);
+        let mut commands = vec![Command::AddTrack {
+            track: rustcut::model::Track {
+                id: track_id.clone(),
+                name: "Social template".into(),
+                kind: rustcut::model::TrackKind::Text,
+                muted: false,
+                visible: true,
+                solo: false,
+                locked: false,
+                volume: 1.0,
+                volume_keyframes: Vec::new(),
+                ducking: 0.0,
+                height: 42.0,
+                clips: Vec::new(),
+            },
+            index: None,
+        }];
+        let start = self.playhead.max(0.0);
+        let canvas_scale = (project.canvas.height as f64 / 720.0).clamp(0.5, 2.5);
+        let parts = [
+            ("HOOK", "STOP SCROLLING", 1.25, 86.0, -80.0, "#ffe84d"),
+            ("VALUE", "3 things you need to know", 1.45, 52.0, 0.0, "white"),
+            ("CTA", "FOLLOW FOR PART 2", 1.3, 58.0, 115.0, "#7cffb2"),
+        ];
+        let mut cursor = start;
+        let mut first_id = None;
+        for (name, content, duration, font_size, y, color) in parts {
+            let id = format!("social-{}-{}", name.to_lowercase(), (cursor * 1000.0) as u64);
+            if first_id.is_none() {
+                first_id = Some(id.clone());
+            }
+            let mut clip = rustcut::model::Clip::new_media(
+                id.clone(),
+                String::new(),
+                rustcut::model::AssetType::Text,
+                cursor,
+                duration,
+            );
+            clip.name = name.into();
+            clip.text_content = Some(content.into());
+            clip.text_style = Some(rustcut::model::TextStyle {
+                font_size: font_size * canvas_scale,
+                color: color.into(),
+                border_width: 4.0,
+                shadow_y: 4.0,
+                background_color: "black@0.25".into(),
+                box_padding: 10.0,
+                ..rustcut::model::TextStyle::default()
+            });
+            clip.transform.y = y * canvas_scale;
+            clip.keyframes = vec![rustcut::model::KeyframeTrack {
+                property: "opacity".into(),
+                points: vec![
+                    rustcut::model::Keyframe { time: 0.0, value: 0.0, easing: rustcut::model::Easing::EaseInOut, bezier: None },
+                    rustcut::model::Keyframe { time: 0.14, value: 1.0, easing: rustcut::model::Easing::EaseInOut, bezier: None },
+                    rustcut::model::Keyframe { time: (duration - 0.16).max(0.15), value: 1.0, easing: rustcut::model::Easing::EaseInOut, bezier: None },
+                    rustcut::model::Keyframe { time: duration, value: 0.0, easing: rustcut::model::Easing::EaseInOut, bezier: None },
+                ],
+            }];
+            commands.push(Command::AddClip {
+                track_id: track_id.clone(),
+                clip,
+            });
+            cursor += duration;
+        }
+        self.execute(Command::Batch { commands }, cx);
+        self.selected_clip = first_id;
+        self.status = "social hook template inserted".into();
+        cx.notify();
+    }
+
+    fn measure_project_loudness(&mut self, cx: &mut Context<Self>) {
+        let project = self.project().clone();
+        self.status = "measuring project loudness...".into();
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            rustcut::audio::render_audio_mix(&project, std::path::Path::new("/tmp/.rustcut-loudness"))
+                .map_err(|error| error.to_string())
+                .and_then(|path| {
+                    rustcut::media::measure_integrated_loudness(path).map_err(|error| error.to_string())
+                })
+        });
+        cx.spawn(async move |this: gpui::WeakEntity<Self>, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.status = match result {
+                    Ok(lufs) => format!("project loudness: {lufs:.1} LUFS integrated").into(),
+                    Err(error) => format!("loudness measurement failed: {error}").into(),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn arrange_selected_grid(&mut self, cx: &mut Context<Self>) {
         // tile the selected clips into an even grid — split-screen collages
         // in one step
@@ -3086,6 +3186,12 @@ impl Studio {
             }
             "track" => {
                 self.start_motion_tracking(cx);
+            }
+            "social" => {
+                self.insert_social_hook_template(cx);
+            }
+            "loudness" => {
+                self.measure_project_loudness(cx);
             }
             "grid" => {
                 self.arrange_selected_grid(cx);
