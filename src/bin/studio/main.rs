@@ -980,6 +980,16 @@ impl Studio {
                     cx.notify();
                 }
             }
+            "speed" => {
+                if let (Some(clip_id), Some(speed)) = (
+                    self.selected_clip.clone(),
+                    parts.next().and_then(|v| v.parse::<f64>().ok()),
+                ) {
+                    if (0.1..=10.0).contains(&speed) {
+                        self.execute(Command::SetSpeed { clip_id, speed }, cx);
+                    }
+                }
+            }
             "trd" => {
                 if let (Some(clip_id), Some(duration)) = (
                     self.selected_clip.clone(),
