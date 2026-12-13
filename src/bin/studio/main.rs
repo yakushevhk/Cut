@@ -7307,7 +7307,7 @@ impl Studio {
                             // property editors then show exactly its value
                             points_row = points_row.child(
                                 Button::new(format!("kfjump-{}-{}-{}", clip_id_kf, track_index, point_index))
-                                    .label(format!("{time:.2}s"))
+                                    .label(format!("{time:.2}s·{:.2}", point.value))
                                     .xsmall()
                                     .ghost()
                                     .on_click(cx.listener(move |this, _, _, cx| {

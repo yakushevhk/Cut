@@ -117,7 +117,7 @@ pub fn transcode_to_video(path: &Path, cache_dir: &Path) -> Result<PathBuf, Stri
         .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
         .collect();
     std::fs::create_dir_all(cache_dir).map_err(|error| error.to_string())?;
-    let cached = cache_dir.join(format!("lottie-{key}.mov"));
+    let cached = cache_dir.join(format!("lottie-v2-{key}.mov"));
     if cached.exists() && meta_out_valid(&cached) {
         return Ok(cached);
     }
@@ -126,6 +126,11 @@ pub fn transcode_to_video(path: &Path, cache_dir: &Path) -> Result<PathBuf, Stri
     if info.frames == 0 || info.width == 0 || info.height == 0 || info.fps <= 0.0 {
         return Err(format!("lottie {} has no renderable frames", path.display()));
     }
+    // vector content rasterizes crisp at any size — small stickers render at
+    // 2x so downscaling on canvas stays sharp instead of interpolating blur
+    let render_scale = if info.width < 640 { 2 } else { 1 };
+    let render_width = info.width * render_scale;
+    let render_height = info.height * render_scale;
     let mut animation =
         rlottie::Animation::from_file(path).ok_or_else(|| "lottie reload failed".to_string())?;
     let mut child = std::process::Command::new("ffmpeg")
@@ -139,7 +144,7 @@ pub fn transcode_to_video(path: &Path, cache_dir: &Path) -> Result<PathBuf, Stri
             "-pix_fmt",
             "bgra",
             "-s",
-            &format!("{}x{}", info.width, info.height),
+            &format!("{}x{}", render_width, render_height),
             "-r",
             &format!("{:.6}", info.fps),
             "-i",
@@ -157,7 +162,7 @@ pub fn transcode_to_video(path: &Path, cache_dir: &Path) -> Result<PathBuf, Stri
         .map_err(|error| error.to_string())?;
     let mut stdin = child.stdin.take().ok_or("ffmpeg stdin unavailable")?;
     use std::io::Write as _;
-    let mut surface = rlottie::Surface::new(rlottie::Size::new(info.width, info.height));
+    let mut surface = rlottie::Surface::new(rlottie::Size::new(render_width, render_height));
     // write raw bgra frames in the surface's native layout — no swizzling,
     // matching the -pix_fmt bgra rawvideo input above
     for frame in 0..info.frames {
