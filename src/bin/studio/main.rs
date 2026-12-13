@@ -688,8 +688,10 @@ impl Studio {
                         return;
                     }
                     if let Some((image, _rendered_time)) = result {
+                        if !this.preview_cache.contains_key(&key) {
+                            this.preview_cache_order.push_back(key);
+                        }
                         this.preview_cache.insert(key, image);
-                        this.preview_cache_order.push_back(key);
                         while this.preview_cache_order.len() > 48 {
                             if let Some(evict) = this.preview_cache_order.pop_front() {
                                 this.preview_cache.remove(&evict);
@@ -752,8 +754,10 @@ impl Studio {
                 }
                 if let Some((image, rendered_time)) = result {
                     let key = (rendered_time * 30.0).round() as u32;
+                    if !this.preview_cache.contains_key(&key) {
+                        this.preview_cache_order.push_back(key);
+                    }
                     this.preview_cache.insert(key, image.clone());
-                    this.preview_cache_order.push_back(key);
                     while this.preview_cache_order.len() > 48 {
                         if let Some(evict) = this.preview_cache_order.pop_front() {
                             this.preview_cache.remove(&evict);
