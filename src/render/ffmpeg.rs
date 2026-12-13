@@ -5559,10 +5559,10 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64)
                 if let Some(filter) = keyframed_curves_filter(clip, effect, frame_rate) {
                     filters.push(filter);
                 } else {
-                    let shadows = number_param(&effect.params, "shadows", 0.0).clamp(-1.0, 1.0);
+                    let shadows = number_param(&effect.params, "shadows", -0.15).clamp(-1.0, 1.0);
                     let midtones = number_param(&effect.params, "midtones", 0.0).clamp(-1.0, 1.0);
                     let highlights =
-                        number_param(&effect.params, "highlights", 0.0).clamp(-1.0, 1.0);
+                        number_param(&effect.params, "highlights", 0.15).clamp(-1.0, 1.0);
                     let shadow_y = (0.25 + shadows * 0.18).clamp(0.0, 1.0);
                     let mid_y = (0.5 + midtones * 0.22).clamp(0.0, 1.0);
                     let highlight_y = (0.75 + highlights * 0.18).clamp(0.0, 1.0);
@@ -5575,7 +5575,7 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64)
                 }
             }
             EffectKind::ColorBalance => {
-                let red = number_param(&effect.params, "red", 0.0).clamp(-1.0, 1.0);
+                let red = number_param(&effect.params, "red", 0.15).clamp(-1.0, 1.0);
                 let green = number_param(&effect.params, "green", 0.0).clamp(-1.0, 1.0);
                 let blue = number_param(&effect.params, "blue", 0.0).clamp(-1.0, 1.0);
                 let tone = effect
@@ -5912,10 +5912,10 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                 if let Some(filter) = keyframed_curves_filter(clip, effect, frame_rate) {
                     filters.push(filter);
                 } else {
-                    let shadows = number_param(&effect.params, "shadows", 0.0).clamp(-1.0, 1.0);
+                    let shadows = number_param(&effect.params, "shadows", -0.15).clamp(-1.0, 1.0);
                     let midtones = number_param(&effect.params, "midtones", 0.0).clamp(-1.0, 1.0);
                     let highlights =
-                        number_param(&effect.params, "highlights", 0.0).clamp(-1.0, 1.0);
+                        number_param(&effect.params, "highlights", 0.15).clamp(-1.0, 1.0);
                     let shadow_y = (0.25 + shadows * 0.18).clamp(0.0, 1.0);
                     let mid_y = (0.5 + midtones * 0.22).clamp(0.0, 1.0);
                     let highlight_y = (0.75 + highlights * 0.18).clamp(0.0, 1.0);
@@ -5928,7 +5928,7 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                 }
             }
             EffectKind::ColorBalance => {
-                let red = number_param(&effect.params, "red", 0.0).clamp(-1.0, 1.0);
+                let red = number_param(&effect.params, "red", 0.15).clamp(-1.0, 1.0);
                 let green = number_param(&effect.params, "green", 0.0).clamp(-1.0, 1.0);
                 let blue = number_param(&effect.params, "blue", 0.0).clamp(-1.0, 1.0);
                 let tone = effect
@@ -6012,7 +6012,7 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                 filters.push(format!("geq=r='r({x},{y})':g='g({x},{y})':b='b({x},{y})'"));
             }
             EffectKind::LensDistortion => {
-                let k1 = number_param(&effect.params, "k1", 0.0).clamp(-1.0, 1.0);
+                let k1 = number_param(&effect.params, "k1", 0.2).clamp(-1.0, 1.0);
                 let k2 = number_param(&effect.params, "k2", 0.0).clamp(-1.0, 1.0);
                 let specs = vec![
                     ("k1".into(), "k1".into(), 0.0, -1.0, 1.0, 1.0),

@@ -166,7 +166,9 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                 ));
             }
             EffectKind::Bass => {
-                let gain = number_param(&effect.params, "gain", 0.0).clamp(-24.0, 24.0);
+                // gain defaults to a clearly audible boost: an effect added
+                // from the palette that changes nothing reads as broken
+                let gain = number_param(&effect.params, "gain", 6.0).clamp(-24.0, 24.0);
                 let frequency = number_param(&effect.params, "frequency", 100.0).clamp(20.0, 500.0);
                 let specs = [
                     ("gain", "g", 0.0, -24.0, 24.0),
@@ -183,7 +185,7 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                 ));
             }
             EffectKind::Treble => {
-                let gain = number_param(&effect.params, "gain", 0.0).clamp(-24.0, 24.0);
+                let gain = number_param(&effect.params, "gain", 4.0).clamp(-24.0, 24.0);
                 let frequency =
                     number_param(&effect.params, "frequency", 3000.0).clamp(1000.0, 12000.0);
                 let specs = [
@@ -218,7 +220,7 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                 ));
             }
             EffectKind::PitchShift => {
-                let semitones = number_param(&effect.params, "semitones", 0.0).clamp(-24.0, 24.0);
+                let semitones = number_param(&effect.params, "semitones", 2.0).clamp(-24.0, 24.0);
                 let ratio = 2.0_f64.powf(semitones / 12.0);
                 let specs = [("semitones", "pitch", 0.0, -24.0, 24.0)];
                 let (sendcmd, instance) = keyframed_asendcmd_multi_prefix(
@@ -431,7 +433,7 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                 .unwrap_or_default();
                 let frequency =
                     number_param(&effect.params, "frequency", 1000.0).clamp(20.0, 20000.0);
-                let gain = number_param(&effect.params, "gain", 0.0).clamp(-24.0, 24.0);
+                let gain = number_param(&effect.params, "gain", 6.0).clamp(-24.0, 24.0);
                 let width = number_param(&effect.params, "width", 1.0).clamp(0.1, 10.0);
                 filters.push(format!(
                     "{sendcmd}equalizer{instance}=f={}:width_type=q:width={}:g={}",
