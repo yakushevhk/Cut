@@ -892,7 +892,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 17;
+const CACHE_SCHEMA_VERSION: u32 = 18;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -3826,6 +3826,7 @@ fn text_layer_needs_input(clip: &Clip) -> bool {
     // overlay input chain instead
     clip.transform.rotation_degrees.abs() > 0.000_001
         || clip.mask.is_some()
+        || clip.effects.iter().any(|effect| effect.enabled)
         || clip.keyframes.iter().any(|track| {
             (track.property == "transform.rotation_degrees"
                 || track.property.starts_with("mask.")
@@ -3953,14 +3954,23 @@ fn append_visual_composite_filters(
             let text_mask_segment = mask_filter(clip, false, start)
                 .map(|mask| format!(",{mask}"))
                 .unwrap_or_default();
+            let text_effects_segment = {
+                let filters = effect_filters(clip, clip.timeline_start, project.frame_rate);
+                if filters.is_empty() {
+                    String::new()
+                } else {
+                    format!(",{}", filters.join(","))
+                }
+            };
             parts.push(format!(
-            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'{}[{}]",
+            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,format=rgba{},geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'{}[{}]",
             drawtext_prefix,
             format_number(project.frame_rate),
             format_number(start),
             scale_x_expression,
             scale_y_expression,
             rotation_expression,
+            text_effects_segment,
             opacity_expression,
             text_mask_segment,
             overlay_label
@@ -4312,12 +4322,14 @@ fn apply_composite_pass(
     let overlay_clips: Vec<&Clip> = visual_layers
         .iter()
         .filter(|layer| {
-            layer.kind == VisualLayerKind::Media || text_layer_needs_input(layer.clip)
+            layer.kind == VisualLayerKind::Media
+                || (layer.kind == VisualLayerKind::Text && text_layer_needs_input(layer.clip))
         })
         .map(|layer| layer.clip)
         .collect();
     for layer in visual_layers.iter().filter(|layer| {
-        layer.kind == VisualLayerKind::Media || text_layer_needs_input(layer.clip)
+        layer.kind == VisualLayerKind::Media
+            || (layer.kind == VisualLayerKind::Text && text_layer_needs_input(layer.clip))
     }) {
         let clip = layer.clip;
         if layer.kind == VisualLayerKind::Text {
