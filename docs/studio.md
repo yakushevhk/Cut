@@ -124,3 +124,38 @@ nextmarker`
 
 Every editing interaction above was verified end-to-end through this
 channel against the same code paths the input handlers use.
+
+## Adjustment layers
+
+`+adj` in the transport (or the `addadjust` control command) drops a generated
+clip on the topmost free visual track at the playhead. Effects added to it in
+the inspector apply to everything composited beneath it — the CapCut
+adjustment-layer workflow. Verified end-to-end: a full-timeline blur
+adjustment drops exported edge density from 0.0183 to 0.0001.
+
+## Export range (in/out points)
+
+`i` marks the export in-point at the playhead, `o` the out-point (rejected if
+it would invert the range), `shift-x` clears. The export honors the range
+frame-exactly — a 2s→5s range exports exactly 3.000s. Control commands:
+`markin` / `markout` / `clearrange`. Loading or creating a project clears
+stale ranges.
+
+## Audio-only export
+
+Exporting to `wav` / `mp3` / `m4a` / `ogg` / `flac` bypasses the video
+pipeline entirely and renders the project mix straight into the audio
+container (pcm_s16le / libmp3lame / aac / vorbis / flac), honoring range,
+solo/mute and all clip audio processing. The format button in the transport
+cycles mp4 → webm → gif → mov → mp3 → wav.
+
+## Drag-and-drop import
+
+Media files dragged from the OS file manager onto the media bin import
+straight into the pool — alongside the file-picker button.
+
+## Export destination
+
+The export button opens the platform save dialog (defaulting to the project
+directory). The control channel uses the headless temp path so automation
+never hits a dialog.

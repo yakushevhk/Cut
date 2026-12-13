@@ -2647,15 +2647,6 @@ impl Studio {
                             })),
                     )
                     .child(
-                        Button::new("add-adjustment-clip")
-                            .label("+adj")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.add_adjustment_at_playhead(cx);
-                            })),
-                    )
-                    .child(
                         Button::new("add-audio-track")
                             .label("+audio")
                             .ghost()
