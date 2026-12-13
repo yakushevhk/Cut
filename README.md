@@ -45,6 +45,14 @@ Measured on an 8-core Intel Xeon (32 GB RAM, no GPU, ffmpeg 4.4.2, Ubuntu 22.04)
 | Preview frame render (cold) | ~700ms |
 | Studio incremental preview | frame cache + predictive prefetch pipeline during playback |
 
+Screen-recording workflow (10s 1500×950 x11grab capture, typical tutorial content — mostly static UI):
+
+| Metric | Value |
+| --- | --- |
+| Export wall time | **~3s** (~3.3× realtime — static content compresses fast) |
+| Exported size | ~190 KB at default quality (input capture ~192 KB) |
+| Crop-zoom preview/export parity | 8.6/255 mean abs diff (half-res preview noise floor) |
+
 Export scales near-linearly with core count because segments render in parallel ffmpeg processes; memory stays bounded by the size-capped segment cache rather than growing with project length.
 
 Reproduce with:
