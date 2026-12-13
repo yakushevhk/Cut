@@ -63,6 +63,11 @@ pub struct Project {
     /// draft cover. `None` uses the first frame.
     #[serde(default)]
     pub cover_time: Option<f64>,
+    /// Imported media not necessarily placed on the timeline yet — the
+    /// editor's media bin. Assets referenced by timeline clips are part of
+    /// the bin implicitly even when absent here.
+    #[serde(default)]
+    pub media_pool: Vec<AssetRef>,
     pub tracks: Vec<Track>,
 }
 
@@ -874,6 +879,7 @@ impl Project {
             master_keyframes: Vec::new(),
             markers: Vec::new(),
             cover_time: None,
+            media_pool: Vec::new(),
             tracks: Vec::new(),
         }
     }
@@ -911,6 +917,17 @@ impl Project {
     }
 
     pub fn validate(&self) -> Result<(), ValidationError> {
+        self.validate_inner(true)
+    }
+
+    /// Validation for in-progress edits: an empty timeline is legal while
+    /// the user is still assembling the project (importing media, adding
+    /// tracks) — export paths use the strict `validate`.
+    pub fn validate_for_edit(&self) -> Result<(), ValidationError> {
+        self.validate_inner(false)
+    }
+
+    fn validate_inner(&self, require_clips: bool) -> Result<(), ValidationError> {
         if self.canvas.width == 0
             || self.canvas.height == 0
             || !self.canvas.width.is_multiple_of(2)
@@ -921,7 +938,7 @@ impl Project {
         if !self.frame_rate.is_finite() || self.frame_rate <= 0.0 {
             return Err(ValidationError::InvalidFrameRate);
         }
-        if self.tracks.iter().all(|track| track.clips.is_empty()) {
+        if require_clips && self.tracks.iter().all(|track| track.clips.is_empty()) {
             return Err(ValidationError::EmptyTimeline);
         }
 

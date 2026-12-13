@@ -46,6 +46,9 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
   relative timing across tracks.
 - **Context menu** — right-click any clip: split/copy/duplicate/
   delete/ripple-delete/reverse/enable-disable at the cursor.
+- **Media pool** — imported media lives in the project bin independent
+  of timeline use (persists in the project file); click a bin entry to
+  add it at the playhead. Imports never force timeline placement.
 - **Playback rate** — transport cycler 0.5x/1x/1.5x/2x applies to both
   playhead clock and audio pitch-compensated speed.
 - **Export controls** — title bar cycles format (mp4/webm/gif/mov),

@@ -624,7 +624,7 @@ impl Studio {
             if let Ok(Ok(Some(paths))) = paths.await {
                 this.update(cx, |this, cx| {
                     for path in paths {
-                        this.add_media_to_timeline(&path, cx);
+                        this.import_to_pool(&path, cx);
                     }
                 })
                 .ok();
@@ -745,6 +745,41 @@ impl Studio {
             },
             cx,
         );
+    }
+
+    fn import_to_pool(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
+        let media_path = path.to_string_lossy().into_owned();
+        let media_type = rustcut::media::probe_media_lenient(path)
+            .map(|info| {
+                if info.video_codec.is_some() {
+                    rustcut::model::AssetType::Video
+                } else {
+                    rustcut::model::AssetType::Audio
+                }
+            })
+            .unwrap_or_else(|_| {
+                let ext = path
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                if ["wav", "mp3", "aac", "flac", "ogg", "m4a"].contains(&ext.as_str()) {
+                    rustcut::model::AssetType::Audio
+                } else {
+                    rustcut::model::AssetType::Video
+                }
+            });
+        self.execute(
+            Command::AddToMediaPool {
+                asset: rustcut::model::AssetRef {
+                    path: media_path,
+                    proxy_path: None,
+                    media_type,
+                },
+            },
+            cx,
+        );
+        self.status = format!("imported {}", path.display()).into();
+        cx.notify();
     }
 
     fn add_media_to_timeline(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
@@ -985,6 +1020,32 @@ impl Studio {
             }
             "nextmarker" => self.jump_marker(true, cx),
             "newproject" => self.new_project(cx),
+            "import" => {
+                if let Some(path) = parts.next() {
+                    self.import_to_pool(&std::path::PathBuf::from(path), cx);
+                }
+            }
+            "addmedia" => {
+                if let Some(path) = parts.next() {
+                    let media_type = self
+                        .project()
+                        .media_pool
+                        .iter()
+                        .find(|a| a.path == path)
+                        .map(|a| a.media_type)
+                        .unwrap_or(rustcut::model::AssetType::Video);
+                    self.add_media_at_playhead(path, media_type, cx);
+                }
+            }
+            "poolstate" => {
+                let pool: Vec<String> = self
+                    .project()
+                    .media_pool
+                    .iter()
+                    .map(|a| a.path.clone())
+                    .collect();
+                eprintln!("pool: {:?}", pool);
+            }
             "open" => {
                 if let Some(path) = parts.next() {
                     match Project::load_json(path) {
@@ -1838,15 +1899,29 @@ impl Studio {
                 })),
         );
         let mut seen = std::collections::HashSet::new();
-        for track in &self.project().tracks {
-            for clip in &track.clips {
-                if seen.insert(clip.asset.path.clone()) {
-                    let name = PathBuf::from(&clip.asset.path)
+        let pool_assets: Vec<(String, rustcut::model::AssetType)> = self
+            .project()
+            .media_pool
+            .iter()
+            .map(|asset| (asset.path.clone(), asset.media_type))
+            .chain(
+                self.project().tracks.iter().flat_map(|track| {
+                    track
+                        .clips
+                        .iter()
+                        .map(|clip| (clip.asset.path.clone(), clip.asset.media_type))
+                }),
+            )
+            .collect();
+        for (path, media_type) in pool_assets {
+            {
+                if seen.insert(path.clone()) {
+                    let name = PathBuf::from(&path)
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| clip.asset.path.clone());
-                    let path = clip.asset.path.clone();
-                    let media_type = clip.asset.media_type;
+                        .unwrap_or_else(|| path.clone());
+                    let path = path.clone();
+                    let media_type = media_type;
                     column = column.child(
                         div()
                             .id(format!("media-{}", name))

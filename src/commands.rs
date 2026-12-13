@@ -35,6 +35,12 @@ pub enum Command {
     Batch {
         commands: Vec<Command>,
     },
+    AddToMediaPool {
+        asset: crate::model::AssetRef,
+    },
+    RemoveFromMediaPool {
+        path: String,
+    },
     SetClipGroup {
         clip_ids: Vec<String>,
         group_id: Option<String>,
@@ -323,7 +329,7 @@ impl CommandEngine {
         let mut next = before.clone();
         apply(&mut next, command)?;
         strip_broken_transitions(&mut next, &before);
-        next.validate()?;
+        next.validate_for_edit()?;
         self.project = next;
         if !should_coalesce {
             self.undo_stack.push(before);
@@ -445,6 +451,14 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             for command in commands {
                 apply(project, command.clone())?;
             }
+        }
+        Command::AddToMediaPool { asset } => {
+            if !project.media_pool.iter().any(|existing| existing.path == asset.path) {
+                project.media_pool.push(asset.clone());
+            }
+        }
+        Command::RemoveFromMediaPool { path } => {
+            project.media_pool.retain(|asset| asset.path != *path);
         }
         Command::SetClipGroup { clip_ids, group_id } => {
             for clip_id in &clip_ids {
