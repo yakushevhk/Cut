@@ -377,6 +377,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             let contents = if output.ends_with(".vtt") {
                 rustcut::captions::write_vtt(&captions)
+            } else if output.ends_with(".ass") || output.ends_with(".ssa") {
+                rustcut::captions::write_ass(&captions)
             } else {
                 rustcut::captions::write_srt(&captions)
             };
@@ -393,6 +395,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let contents = std::fs::read_to_string(&input)?;
             let captions = if input.ends_with(".vtt") {
                 rustcut::captions::parse_vtt(&contents)
+            } else if input.ends_with(".ass") || input.ends_with(".ssa") {
+                rustcut::captions::parse_ass(&contents)
             } else {
                 rustcut::captions::parse_srt(&contents)
             };

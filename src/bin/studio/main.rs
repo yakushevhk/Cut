@@ -737,8 +737,14 @@ impl Studio {
             cx.notify();
             return;
         };
-        let captions = if path.extension().map(|e| e == "vtt").unwrap_or(false) {
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let captions = if ext == "vtt" {
             rustcut::captions::parse_vtt(&content)
+        } else if ext == "ass" || ext == "ssa" {
+            rustcut::captions::parse_ass(&content)
         } else {
             rustcut::captions::parse_srt(&content)
         };
