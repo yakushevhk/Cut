@@ -312,12 +312,15 @@ disable passthrough.
 
 ## Keyframe editor
 
-Every keyframe track on the selected clip lists in the inspector with its
-points: click the time to jump the playhead exactly onto the point (the
-property editors then show its value), cycle per-point easing
-(lin/in/out/io/bez/hold), delete points individually. Tracks vanish when
-their last point goes. Previously keyframes were effectively write-only —
-created at the playhead but impossible to inspect or adjust.
+Every keyframe track on the selected clip lists in the inspector with a
+visual curve strip: the easing-aware envelope rendered through the same
+evaluator the export pipeline uses, with a dot per keyframe point and
+quarter-value gridlines. Click anywhere on the curve to scrub the playhead
+to that time. Below it the points row: click a time to jump exactly onto
+the point (the property editors then show its value), cycle per-point
+easing (lin/in/out/io/bez/hold), delete points individually. Tracks vanish
+when their last point goes. Previously keyframes were effectively
+write-only — created at the playhead but impossible to inspect or adjust.
 
 ![keyframe editor](screenshots/studio-keyframe-editor.webp)
 

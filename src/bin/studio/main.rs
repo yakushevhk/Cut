@@ -44,6 +44,7 @@ fn main() {
         .with_assets(gpui::assets::Assets)
         .run(move |cx| {
             gpui::init(cx);
+            ensure_studio_bounds_store(cx);
             let project_path = std::env::args().nth(1).map(PathBuf::from);
             let bounds = Bounds::centered(None, size(px(1500.0), px(950.0)), cx);
             let options = WindowOptions {
@@ -7390,6 +7391,64 @@ impl Studio {
                                 .child(format!("{} · {} pts", kf_track.property, kf_track.points.len())),
                         );
                         column = column.child(header);
+                        // visual curve — easing-aware rasterization, click
+                        // anywhere on it to scrub the playhead to that time
+                        if let Some(bitmap) =
+                            rasterize_keyframe_curve(&kf_track.points, clip.duration, 220, 48)
+                        {
+                            if let Some(image) = rgba_to_render_image(220, 48, &bitmap) {
+                                let clip_id_curve = clip_id.clone();
+                                let tmax = kf_track
+                                    .points
+                                    .last()
+                                    .map(|p| p.time)
+                                    .unwrap_or(clip.duration)
+                                    .max(clip.duration)
+                                    .max(0.001);
+                                let bounds_key = format!("{}:{}", clip_id_curve, track_index);
+                                let bounds_key_paint = bounds_key.clone();
+                                column = column.child(
+                                    div()
+                                        .w(px(220.0))
+                                        .h(px(48.0))
+                                        .on_prepaint(move |bounds, _window, cx| {
+                                            cx.update_global::<StudioBoundsStore, ()>(|store, _| {
+                                                store.0.insert(bounds_key_paint.clone(), bounds);
+                                            });
+                                        })
+                                        .child(
+                                            img(image)
+                                                .w(px(220.0))
+                                                .h(px(48.0))
+                                                .object_fit(gpui::ObjectFit::Fill),
+                                        )
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                                let frac = cx
+                                                    .try_global::<StudioBoundsStore>()
+                                                    .and_then(|store| store.0.get(&bounds_key).copied())
+                                                    .map(|bounds| {
+                                                        let x: f32 =
+                                                            (event.position.x - bounds.origin.x).into();
+                                                        (x / 220.0).clamp(0.0, 1.0) as f64
+                                                    })
+                                                    .unwrap_or(0.0);
+                                                if let Some((_, clip)) = this
+                                                    .project()
+                                                    .find_clip(&clip_id_curve)
+                                                    .map(|(t, c)| (t.clone(), c.clone()))
+                                                {
+                                                    this.scrub_to(
+                                                        clip.timeline_start + frac * tmax,
+                                                        cx,
+                                                    );
+                                                }
+                                            }),
+                                        ),
+                                );
+                            }
+                        }
                         let mut points_row = h_flex().gap_1().items_center().flex_wrap();
                         for (point_index, point) in kf_track.points.iter().enumerate() {
                             let clip_id_kf = clip_id.clone();
@@ -10442,6 +10501,118 @@ fn merge_compare_ppm(before: &[u8], after: &[u8]) -> Option<Vec<u8>> {
     let mut ppm = header.into_bytes();
     ppm.extend_from_slice(&merged);
     Some(ppm)
+}
+
+
+// rasterize one keyframe track into a small RGBA bitmap for the inspector:
+// dark panel background, horizontal zero/value-extent gridlines, the easing-
+// aware curve, and a dot per keyframe point. returns premultiplied rgba
+
+// bounds of inspector keyframe-curve strips, captured during prepaint so
+// click positions can be converted into curve-local fractions
+struct StudioBoundsStore(std::collections::HashMap<String, Bounds<Pixels>>);
+
+impl gpui::Global for StudioBoundsStore {}
+
+fn ensure_studio_bounds_store(cx: &mut App) {
+    if cx.try_global::<StudioBoundsStore>().is_none() {
+        cx.set_global(StudioBoundsStore(std::collections::HashMap::new()));
+    }
+}
+
+fn rasterize_keyframe_curve(
+    points: &[rustcut::model::Keyframe],
+    duration: f64,
+    width: u32,
+    height: u32,
+) -> Option<Vec<u8>> {
+    if points.is_empty() || duration <= 0.0 || width < 8 || height < 8 {
+        return None;
+    }
+    let (w, h) = (width as usize, height as usize);
+    let mut buf = vec![0u8; w * h * 4];
+    let set_px = |buf: &mut [u8], x: usize, y: usize, r: u8, g: u8, b: u8, a: u8| {
+        if x < w && y < h {
+            let i = (y * w + x) * 4;
+            buf[i] = r;
+            buf[i + 1] = g;
+            buf[i + 2] = b;
+            buf[i + 3] = a;
+        }
+    };
+    // panel background — opaque dark so the bitmap is visible even empty
+    for y in 0..h {
+        for x in 0..w {
+            set_px(&mut buf, x, y, 30, 32, 38, 255);
+        }
+    }
+    let (mut vmin, mut vmax) = (f64::INFINITY, f64::NEG_INFINITY);
+    for p in points {
+        vmin = vmin.min(p.value);
+        vmax = vmax.max(p.value);
+    }
+    if (vmax - vmin).abs() < 1e-9 {
+        vmin -= 0.5;
+        vmax += 0.5;
+    }
+    let pad = (vmax - vmin) * 0.12;
+    vmin -= pad;
+    vmax += pad;
+    let tmax = points.last().map(|p| p.time).unwrap_or(duration).max(duration).max(0.001);
+    let x_of = |t: f64| ((t / tmax) * (w - 1) as f64).round() as usize;
+    let y_of = |v: f64| {
+        let f = 1.0 - (v - vmin) / (vmax - vmin);
+        (f * (h - 1) as f64).round() as usize
+    };
+    // gridlines at quarter values
+    for frac in [0.25, 0.5, 0.75] {
+        let y = ((1.0 - frac) * (h - 1) as f64) as usize;
+        for x in 0..w {
+            if x % 4 < 2 {
+                set_px(&mut buf, x, y, 60, 64, 74, 255);
+            }
+        }
+    }
+    // curve — sample through the real easing evaluator
+    let mut prev: Option<(usize, usize)> = None;
+    for x in 0..w {
+        let t = (x as f64 / (w - 1) as f64) * tmax;
+        if let Some(v) = rustcut::animation::sample_keyframes(points, t) {
+            let y = y_of(v);
+            if let Some((px0, py0)) = prev {
+                // connect with a vertical-ish line for steep segments
+                let (mut lo, mut hi) = (py0.min(y), py0.max(y));
+                if x != px0 {
+                    lo = lo.min(h - 1);
+                    hi = hi.min(h - 1);
+                }
+                for yy in lo..=hi {
+                    set_px(&mut buf, x, yy, 96, 165, 250, 255);
+                }
+            }
+            set_px(&mut buf, x, y, 96, 165, 250, 255);
+            prev = Some((x, y));
+        }
+    }
+    // keyframe dots
+    for p in points {
+        let cx = x_of(p.time);
+        let cy = y_of(p.value);
+        for dy in -1i32..=1 {
+            for dx in -1i32..=1 {
+                set_px(
+                    &mut buf,
+                    (cx as i32 + dx).max(0) as usize,
+                    (cy as i32 + dy).max(0) as usize,
+                    255,
+                    255,
+                    255,
+                    255,
+                );
+            }
+        }
+    }
+    Some(buf)
 }
 
 fn rgba_to_render_image(width: u32, height: u32, rgba: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
