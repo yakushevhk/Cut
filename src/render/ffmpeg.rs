@@ -2136,6 +2136,47 @@ fn preview_input_path(clip: &Clip) -> String {
         .to_owned()
 }
 
+// compound clips are nested project files ffmpeg cannot decode; preview
+// renders the nested project once into the shared cache and then treats the
+// render as the clip's media. Keyed by path + mtime so edits inside the
+// nested project invalidate like proxy caches do.
+fn preview_compound_source(clip: &Clip, project: &Project) -> Option<String> {
+    if clip.asset.media_type != crate::model::AssetType::Compound {
+        return None;
+    }
+    let source = Path::new(&clip.asset.path);
+    let meta = std::fs::metadata(source).ok()?;
+    let stamp = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut key = format!("{}-{stamp}-{}", clip.asset.path, meta.len());
+    key = key
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect();
+    let dir = std::env::temp_dir().join(".rustcut-render-cache");
+    std::fs::create_dir_all(&dir).ok();
+    let cached = dir.join(format!("compound-preview-{key}.mp4"));
+    if cached.exists() {
+        return Some(cached.to_string_lossy().into_owned());
+    }
+    let nested = crate::model::Project::load_json(source).ok()?;
+    let mut nested = nested;
+    // nested media paths are relative to the nested project file's folder —
+    // load_json already resolves them, so export directly
+    let mut config = ExportConfig::default();
+    config.output_size = Some((project.canvas.width, project.canvas.height));
+    config.output_fps = Some(project.frame_rate);
+    if export_project_with_config(&nested, &cached, &config).is_ok() && cached.exists() {
+        Some(cached.to_string_lossy().into_owned())
+    } else {
+        None
+    }
+}
+
 fn temporal_video_prefix(
     project: &Project,
     clip: &Clip,
@@ -2942,13 +2983,15 @@ pub fn render_preview_ppm(
                     (clip.source_in + elapsed).min(clip.source_out() - frame_margin)
                 };
                 let source_time = source_time.max(0.0);
+                let input = preview_compound_source(clip, project)
+                    .unwrap_or_else(|| preview_input_path(clip));
                 args.extend([
                     "-ss".into(),
                     format_time(source_time),
                     "-t".into(),
                     "0.2".into(),
                     "-i".into(),
-                    preview_input_path(clip),
+                    input,
                 ]);
             }
         }
