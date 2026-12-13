@@ -138,7 +138,7 @@ impl Studio {
     fn new(project_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let project = project_path
             .as_ref()
-            .and_then(|path| Project::load_json(path).ok())
+            .and_then(|path| load_project_recovering(path).ok().map(|(project, _)| project))
             .unwrap_or_else(demo_project);
         let opacity_slider = cx.new(|_| {
             SliderState::new().min(0.0).max(1.0).default_value(1.0).step(0.01)
@@ -1909,15 +1909,21 @@ impl Studio {
                 if let Some(path) = paths.first() {
                     let path = path.clone();
                     this.update(cx, |this, cx| {
-                        match Project::load_json(&path) {
-                            Ok(project) => {
+                        match load_project_recovering(&path) {
+                            Ok((project, recovered)) => {
                                 this.engine = CommandEngine::new(project);
                                 this.project_path = Some(path.clone());
                                 this.selected_clip = None;
                                 this.playhead = 0.0;
                                 this.preview_at = -1.0;
                                 this.waveforms.clear();
-                                this.status = format!("opened {}", path.display()).into();
+                                this.filmstrips.clear();
+                                this.dirty_since = None;
+                                this.status = if recovered {
+                                    format!("recovered autosave of {}", path.display()).into()
+                                } else {
+                                    format!("opened {}", path.display()).into()
+                                };
                                 this.render_preview_frame(cx);
                             }
                             Err(error) => {
