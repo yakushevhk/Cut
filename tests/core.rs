@@ -4819,3 +4819,129 @@ fn export_ducking_attenuates_music_under_voice() {
     );
     let _ = std::fs::remove_file(&output);
 }
+
+#[test]
+fn overlay_dissolve_has_no_background_bleedthrough() {
+    // red overlay dissolving into green over a blue base: at the midpoint the
+    // blend must be red+green only — attenuating both sides of the crossfade
+    // lets the base leak through
+    let tmp = std::env::temp_dir();
+    for (name, color, dur) in [("red", "red", "2"), ("green", "green", "2"), ("blue", "blue", "4")] {
+        let path = tmp.join(format!("rustcut-xfade-{name}.mp4"));
+        let generated = std::process::Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+            .arg(format!("color=c={color}:size=640x360:duration={dur}:rate=30"))
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(&path)
+            .output()
+            .expect("gen");
+        assert!(generated.status.success());
+    }
+    let mut project = rustcut::model::Project::new("t", "t", 1280, 720, 30.0);
+    let base = rustcut::model::Clip::new_media(
+        "base",
+        tmp.join("rustcut-xfade-blue.mp4").to_string_lossy().into_owned(),
+        rustcut::model::AssetType::Video,
+        0.0,
+        4.0,
+    );
+    let mut red = rustcut::model::Clip::new_media(
+        "red",
+        tmp.join("rustcut-xfade-red.mp4").to_string_lossy().into_owned(),
+        rustcut::model::AssetType::Video,
+        0.0,
+        2.0,
+    );
+    red.transform.scale_x = 0.5;
+    red.transform.scale_y = 0.5;
+    red.transition_out = Some(rustcut::model::Transition {
+        id: "tr".into(),
+        kind: rustcut::model::TransitionKind::Dissolve,
+        duration: 1.0,
+        alignment: rustcut::model::TransitionAlignment::Center,
+    });
+    let mut green = red.clone();
+    green.id = "green".into();
+    green.asset.path = tmp.join("rustcut-xfade-green.mp4").to_string_lossy().into_owned();
+    green.timeline_start = 2.0;
+    green.transition_out = None;
+    let mut base_track = rustcut::model::Track {
+        id: "tb".into(),
+        name: "base".into(),
+        kind: rustcut::model::TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![base],
+    };
+    let mut over_track = base_track.clone();
+    over_track.id = "to".into();
+    over_track.clips = vec![red, green];
+    base_track.clips = vec![rustcut::model::Clip::new_media(
+        "base",
+        tmp.join("rustcut-xfade-blue.mp4").to_string_lossy().into_owned(),
+        rustcut::model::AssetType::Video,
+        0.0,
+        4.0,
+    )];
+    project.tracks.push(base_track);
+    project.tracks.push(over_track);
+    project.validate().expect("valid");
+    let output = tmp.join("rustcut-xfade-test.mp4");
+    rustcut::render::ffmpeg::export_project(&project, &output).expect("exports");
+    // grab the center pixel at the dissolve midpoint (t=2.0)
+    let frame = tmp.join("rustcut-xfade-mid.ppm");
+    std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-ss", "2.0", "-i"])
+        .arg(&output)
+        .args(["-frames:v", "1"])
+        .arg(&frame)
+        .output()
+        .expect("grab");
+    let raw = std::fs::read(&frame).expect("frame");
+    let data_start = raw
+        .windows(2)
+        .position(|window| window == b"\n2")
+        .map(|pos| {
+            // locate pixel data after the third newline (P6 header)
+            let mut seen = 0;
+            let mut index = 0;
+            for (i, byte) in raw.iter().enumerate() {
+                if *byte == b'\n' {
+                    seen += 1;
+                    if seen == 3 {
+                        index = i + 1;
+                        break;
+                    }
+                }
+            }
+            index
+        })
+        .unwrap_or_else(|| {
+            let mut seen = 0;
+            let mut index = 0;
+            for (i, byte) in raw.iter().enumerate() {
+                if *byte == b'\n' {
+                    seen += 1;
+                    if seen == 3 {
+                        index = i + 1;
+                        break;
+                    }
+                }
+            }
+            index
+        });
+    let pixels = &raw[data_start..];
+    let center = ((360 * 1280) + 640) * 3;
+    let (r, g, b) = (pixels[center], pixels[center + 1], pixels[center + 2]);
+    assert!(
+        r > 90 && g > 40 && b < 30,
+        "midpoint must be a red/green blend without blue bleed, got ({r},{g},{b})"
+    );
+    let _ = std::fs::remove_file(&output);
+}

@@ -3306,7 +3306,11 @@ fn transition_envelope_expression(
         format_number(duration)
     );
     if outgoing {
-        format!("(1-{progress})")
+        // the outgoing clip stays fully opaque while the incoming one fades
+        // in over it — attenuating both mid-fade lets the background bleed
+        // through (measured: midpoint of red→green dissolve over blue showed
+        // 25% background contamination)
+        "1".into()
     } else {
         format!("({progress})")
     }
