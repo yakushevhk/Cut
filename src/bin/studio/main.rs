@@ -5264,6 +5264,12 @@ impl Render for Studio {
             if self.filmstrip_pending.contains(&path) {
                 continue;
             }
+            // cap concurrent ffmpeg decode jobs: at project open every asset
+            // otherwise spawns at once and the first preview renders starve
+            // — pending slots free up within seconds and the rest follow
+            if self.filmstrip_pending.len() >= 2 {
+                continue;
+            }
             self.filmstrip_pending.insert(path.clone());
             let pending_path = path.clone();
             cx.spawn(async move |this, cx| {
@@ -5296,6 +5302,9 @@ impl Render for Studio {
             // waveform extraction decodes the whole audio stream — never
             // inside the render pass; generate on the background executor
             if self.waveform_pending.contains(&path) {
+                continue;
+            }
+            if self.waveform_pending.len() >= 2 {
                 continue;
             }
             self.waveform_pending.insert(path.clone());
