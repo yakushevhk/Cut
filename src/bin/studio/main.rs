@@ -1300,6 +1300,216 @@ impl Studio {
         }
     }
 
+    fn arrange_selected_grid(&mut self, cx: &mut Context<Self>) {
+        // tile the selected clips into an even grid — split-screen collages
+        // in one step
+        let ids: Vec<String> = if self.multi_selection.len() > 1 {
+            self.multi_selection.clone()
+        } else {
+            self.selected_clip.clone().into_iter().collect()
+        };
+        if ids.len() < 2 {
+            self.status = "select multiple clips to arrange in a grid".into();
+            cx.notify();
+            return;
+        }
+        let project = self.project().clone();
+        let count = ids.len();
+        let columns = (count as f64).sqrt().ceil() as usize;
+        let rows = count.div_ceil(columns);
+        let width = project.canvas.width as f64;
+        let height = project.canvas.height as f64;
+        let scale = (1.0 / columns as f64).min(1.0 / rows as f64);
+        let mut commands = Vec::new();
+        for (index, clip_id) in ids.iter().enumerate() {
+            let Some((_, clip)) = project.find_clip(clip_id) else {
+                continue;
+            };
+            let row = index / columns;
+            let column = index % columns;
+            let mut transform = clip.transform.clone();
+            transform.x = (column as f64 + 0.5) * width / columns as f64 - width / 2.0;
+            transform.y = (row as f64 + 0.5) * height / rows as f64 - height / 2.0;
+            transform.scale_x = scale;
+            transform.scale_y = scale;
+            commands.push(Command::SetTransform {
+                clip_id: clip_id.clone(),
+                transform,
+            });
+        }
+        if commands.is_empty() {
+            return;
+        }
+        self.execute(Command::Batch { commands }, cx);
+        self.status = format!("arranged {count} clips in a {columns}x{rows} grid").into();
+        cx.notify();
+    }
+
+    fn normalize_selected_audio(&mut self, cx: &mut Context<Self>) {
+        // measure integrated loudness and gain the clip toward -14 LUFS —
+        // the streaming-platform standard loudness target
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some((_, clip)) = self
+            .project()
+            .find_clip(&selected)
+            .map(|(t, c)| (t.clone(), c.clone()))
+        else {
+            return;
+        };
+        if !matches!(clip.asset.media_type, AssetType::Audio | AssetType::Video) {
+            self.status = "select an audio or video clip to normalize".into();
+            cx.notify();
+            return;
+        }
+        match rustcut::media::measure_integrated_loudness(&clip.asset.path) {
+            Ok(loudness) => {
+                let gain_db = -14.0 - loudness;
+                let volume = (clip.volume * 10_f64.powf(gain_db / 20.0)).clamp(0.0, 10.0);
+                self.execute(Command::SetVolume {
+                    clip_id: selected,
+                    volume,
+                }, cx);
+                self.status = format!("normalized {loudness:.1} LUFS toward -14 LUFS").into();
+            }
+            Err(error) => {
+                self.status = format!("loudness measurement failed: {error}").into();
+            }
+        }
+        cx.notify();
+    }
+
+    fn apply_ken_burns(&mut self, variant: &str, cx: &mut Context<Self>) {
+        // the classic documentary pan/zoom: linear keyframes over the clip's
+        // whole duration — zoom in, zoom out, or lateral/diagonal drifts
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some(clip) = self
+            .project()
+            .find_clip(&selected)
+            .map(|(_, c)| c.clone())
+        else {
+            return;
+        };
+        if !matches!(clip.asset.media_type, AssetType::Image | AssetType::Video) {
+            self.status = "select an image or video clip for pan/zoom".into();
+            cx.notify();
+            return;
+        }
+        let duration = clip.duration.max(0.01);
+        let (start_scale, end_scale, start_x, end_x, start_y, end_y) = match variant {
+            "out" => (1.15, 1.0, 24.0, 0.0, -12.0, 0.0),
+            "right" => (1.08, 1.08, -36.0, 36.0, 0.0, 0.0),
+            "up" => (1.08, 1.08, 0.0, 0.0, 28.0, -28.0),
+            _ => (1.0, 1.15, 0.0, -24.0, 0.0, 12.0),
+        };
+        let point = |time, value| rustcut::model::Keyframe {
+            time,
+            value,
+            easing: rustcut::model::Easing::Linear,
+            bezier: None,
+        };
+        let mut keyframes = clip.keyframes.clone();
+        keyframes.retain(|track| {
+            !matches!(
+                track.property.as_str(),
+                "transform.x" | "transform.y" | "transform.scale_x" | "transform.scale_y"
+            )
+        });
+        keyframes.extend([
+            rustcut::model::KeyframeTrack {
+                property: "transform.x".into(),
+                points: vec![point(0.0, start_x), point(duration, end_x)],
+            },
+            rustcut::model::KeyframeTrack {
+                property: "transform.y".into(),
+                points: vec![point(0.0, start_y), point(duration, end_y)],
+            },
+            rustcut::model::KeyframeTrack {
+                property: "transform.scale_x".into(),
+                points: vec![point(0.0, start_scale), point(duration, end_scale)],
+            },
+            rustcut::model::KeyframeTrack {
+                property: "transform.scale_y".into(),
+                points: vec![point(0.0, start_scale), point(duration, end_scale)],
+            },
+        ]);
+        self.execute(Command::SetKeyframes {
+            clip_id: selected,
+            keyframes,
+        }, cx);
+        self.status = format!("ken burns {variant} applied").into();
+        cx.notify();
+    }
+
+    fn auto_white_balance_selected(&mut self, cx: &mut Context<Self>) {
+        // gray-world white balance: measure the frame under the playhead
+        // and write inverse channel gains as a custom colorbalance effect
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let Some((_, clip)) = self
+            .project()
+            .find_clip(&selected)
+            .map(|(t, c)| (t.clone(), c.clone()))
+        else {
+            return;
+        };
+        if !matches!(clip.asset.media_type, AssetType::Video | AssetType::Image) {
+            self.status = "select a video or image clip for auto color".into();
+            cx.notify();
+            return;
+        }
+        let source_time = if clip.asset.media_type == AssetType::Video {
+            let elapsed = (self.playhead - clip.timeline_start).max(0.0) * clip.speed;
+            if clip.reverse {
+                clip.source_out() - elapsed
+            } else {
+                clip.source_in + elapsed
+            }
+        } else {
+            0.0
+        };
+        match rustcut::editing::analyze_white_balance(
+            &clip.asset.path,
+            source_time,
+            clip.asset.media_type == AssetType::Video,
+        ) {
+            Ok((red, green, blue)) => {
+                let mut effects = clip.effects.clone();
+                effects.retain(|effect| {
+                    !matches!(
+                        &effect.kind,
+                        rustcut::model::EffectKind::Custom(filter)
+                            if filter.starts_with("colorbalance=rm=")
+                    )
+                });
+                effects.push(rustcut::model::Effect {
+                    id: format!("fx-{}", uuid_like()),
+                    kind: rustcut::model::EffectKind::Custom(format!(
+                        "colorbalance=rm={red:.4}:gm={green:.4}:bm={blue:.4}"
+                    )),
+                    enabled: true,
+                    params: serde_json::json!({}),
+                });
+                self.execute(Command::SetEffects {
+                    clip_id: selected,
+                    effects,
+                }, cx);
+                self.status = format!(
+                    "auto white balance applied (r{red:.2} g{green:.2} b{blue:.2})"
+                )
+                .into();
+            }
+            Err(error) => {
+                self.status = format!("white balance analysis failed: {error}").into();
+            }
+        }
+        cx.notify();
+    }
+
     fn auto_split_at_scenes(&mut self, cx: &mut Context<Self>) {
         // ffmpeg scene-cut detection: split the clip wherever the picture
         // changes abruptly — the first step of reframing or reordering
@@ -2876,6 +3086,19 @@ impl Studio {
             }
             "track" => {
                 self.start_motion_tracking(cx);
+            }
+            "grid" => {
+                self.arrange_selected_grid(cx);
+            }
+            "normalize" => {
+                self.normalize_selected_audio(cx);
+            }
+            "kenburns" => {
+                let variant = parts.next().unwrap_or("in").to_string();
+                self.apply_ken_burns(&variant, cx);
+            }
+            "whitebalance" => {
+                self.auto_white_balance_selected(cx);
             }
             "scenes" => {
                 self.auto_split_at_scenes(cx);
@@ -4867,6 +5090,14 @@ impl Studio {
                             .xsmall()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.multicam_group_selected(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("multi-grid")
+                            .label("grid")
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.arrange_selected_grid(cx);
                             })),
                     )
                     .child(

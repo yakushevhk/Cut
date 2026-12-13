@@ -173,3 +173,52 @@ pub fn onset_times_from_samples(samples: &[f32], sample_rate: f64) -> Vec<f64> {
     }
     peaks
 }
+
+pub fn analyze_white_balance(
+    path: &str,
+    source_time: f64,
+    is_video: bool,
+) -> Result<(f64, f64, f64), String> {
+    let mut args = vec![
+        "-hide_banner".to_string(),
+        "-loglevel".to_string(),
+        "error".to_string(),
+    ];
+    if is_video {
+        args.extend(["-ss".to_string(), format!("{source_time:.6}")]);
+    }
+    args.extend([
+        "-i".to_string(),
+        path.to_string(),
+        "-frames:v".to_string(),
+        "1".to_string(),
+        "-vf".to_string(),
+        "scale=64:64".to_string(),
+        "-f".to_string(),
+        "rawvideo".to_string(),
+        "-pix_fmt".to_string(),
+        "rgb24".to_string(),
+        "pipe:1".to_string(),
+    ]);
+    let output = ProcessCommand::new("ffmpeg")
+        .args(args)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    if output.stdout.len() != 64 * 64 * 3 {
+        return Err("white-balance frame size mismatch".into());
+    }
+    let mut sums = [0.0f64; 3];
+    for pixel in output.stdout.as_chunks::<3>().0 {
+        for channel in 0..3 {
+            sums[channel] += f64::from(pixel[channel]);
+        }
+    }
+    let count = (64 * 64) as f64;
+    let means = [sums[0] / count, sums[1] / count, sums[2] / count];
+    let target = (means[0] * 0.299 + means[1] * 0.587 + means[2] * 0.114).max(1.0);
+    let gain = |channel: usize| (target / means[channel].max(1.0)).clamp(0.72, 1.38);
+    Ok((gain(0), gain(1), gain(2)))
+}
