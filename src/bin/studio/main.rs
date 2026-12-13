@@ -643,12 +643,16 @@ impl Studio {
         // throughput
         const MAX_CONCURRENT: usize = 3;
         let duration = self.duration();
+        // follow the transport: reverse shuttle (jkl) needs frames behind
+        // the playhead, and faster rates need a longer runway
+        let sign = if self.playback_rate < 0.0 { -1.0 } else { 1.0 };
+        let stretch = self.playback_rate.abs().max(1.0);
         for ahead in [0.1f64, 0.2, 0.3, 0.45, 0.6, 0.75] {
             if self.prefetch_in_flight.len() >= MAX_CONCURRENT {
                 break;
             }
-            let t = self.playhead + ahead;
-            if t >= duration {
+            let t = self.playhead + ahead * sign * stretch;
+            if t < 0.0 || t >= duration {
                 continue;
             }
             let key = (t * 30.0).round() as u32;
@@ -743,9 +747,9 @@ impl Studio {
                 if (this.preview_at - this.playhead).abs() > 0.05 {
                     this.render_preview_frame(cx);
                 }
-                if this.playing {
-                    this.prefetch_preview_frames(cx);
-                }
+                // warm the lookahead even when paused — otherwise pressing
+                // play stutters through cold frames until the pipeline fills
+                this.prefetch_preview_frames(cx);
             })
             .ok();
         })
