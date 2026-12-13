@@ -46,6 +46,10 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
   relative timing across tracks.
 - **Context menu** — right-click any clip: split/copy/duplicate/
   delete/ripple-delete/reverse/enable-disable at the cursor.
+- **Autosave + crash recovery** — edits mark the project dirty; five
+  seconds later it is written to `<project>.autosave.json` (at most every
+  10s). Opening a project with a newer autosave transparently recovers it,
+  iMovie-style.
 - **Skimming** — hovering the timeline while paused moves the playhead
   under the cursor, iMovie-style, on top of the filmstrip thumbnails.
 - **Audio fade handles** — one-click in/out/both/clear buttons in the

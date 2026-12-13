@@ -111,6 +111,8 @@ struct Studio {
     filmstrips: std::collections::HashMap<String, Option<(f64, Vec<ImageSource>)>>,
     filmstrip_pending: std::collections::HashSet<String>,
     waveform_pending: std::collections::HashSet<String>,
+    dirty_since: Option<std::time::Instant>,
+    last_autosave: std::time::Instant,
     offline_media: std::collections::HashSet<String>,
     text_input: Entity<InputState>,
     text_input_clip: Option<String>,
@@ -206,6 +208,8 @@ impl Studio {
             filmstrips: std::collections::HashMap::new(),
             filmstrip_pending: std::collections::HashSet::new(),
             waveform_pending: std::collections::HashSet::new(),
+            dirty_since: None,
+            last_autosave: std::time::Instant::now(),
             offline_media: std::collections::HashSet::new(),
             text_input,
             text_input_clip: None,
@@ -271,6 +275,24 @@ impl Studio {
                     }
                     while let Ok(command_line) = this.control_rx.try_recv() {
                         this.handle_control_command(&command_line, cx);
+                    }
+                    // iMovie never loses work: autosave the project to a
+                    // sibling .autosave file a few seconds after the last edit
+                    if this.dirty_since.is_some() && this.project_path.is_some() {
+                        let since = this.dirty_since.unwrap();
+                        if since.elapsed() > Duration::from_secs(5)
+                            && this.last_autosave.elapsed() > Duration::from_secs(10)
+                        {
+                            if let Some(path) = &this.project_path {
+                                let backup = path.with_extension("autosave.json");
+                                if let Ok(json) = serde_json::to_vec_pretty(this.project()) {
+                                    if std::fs::write(&backup, json).is_ok() {
+                                        this.dirty_since = None;
+                                        this.last_autosave = std::time::Instant::now();
+                                    }
+                                }
+                            }
+                        }
                     }
                     if this.playing {
                         if let Some((instant, anchor)) = this.playback_anchor {
@@ -375,6 +397,7 @@ impl Studio {
             Ok(()) => {
                 self.status = "edit applied".into();
                 self.audio_mix_dirty = true;
+                self.dirty_since = Some(std::time::Instant::now());
                 // drop dangling selection entries for clips the edit removed
                 if let Some(sel) = self.selected_clip.clone() {
                     if self.project().find_clip(&sel).is_none() {
@@ -1061,8 +1084,8 @@ impl Studio {
             }
             "open" => {
                 if let Some(path) = parts.next() {
-                    match Project::load_json(path) {
-                        Ok(project) => {
+                    match load_project_recovering(std::path::Path::new(path)) {
+                        Ok((project, recovered)) => {
                             self.engine = CommandEngine::new(project);
                             self.project_path = Some(std::path::PathBuf::from(path));
                             self.selected_clip = None;
@@ -1072,9 +1095,15 @@ impl Studio {
                             self.preview_at = -1.0;
                             self.preview = None;
                             self.waveforms.clear();
+                            self.filmstrips.clear();
                             self.audio_mix_dirty = true;
                             self.audio_mix_ready = false;
-                            self.status = format!("opened {path}").into();
+                            self.dirty_since = None;
+                            self.status = if recovered {
+                                format!("recovered autosave of {path}").into()
+                            } else {
+                                format!("opened {path}").into()
+                            };
                         }
                         Err(error) => self.status = format!("open failed: {error}").into(),
                     }
@@ -4480,6 +4509,28 @@ fn waveform_png(path: &str, width: u32, height: u32) -> Option<Vec<u8>> {
 /// Fast path: read the filmstrip disk cache without ever invoking ffmpeg.
 /// Returns None when the cache is absent or incomplete — callers use this
 /// inside render passes where blocking extraction is not acceptable.
+/// Load a project, transparently recovering a newer autosave backup when
+/// one exists (crash recovery — iMovie never loses work).
+fn load_project_recovering(
+    path: &std::path::Path,
+) -> Result<(Project, bool), Box<dyn std::error::Error>> {
+    let backup = path.with_extension("autosave.json");
+    if backup.exists() {
+        let backup_newer = match (std::fs::metadata(&backup), std::fs::metadata(path)) {
+            (Ok(b), Ok(p)) => {
+                b.modified().ok().zip(p.modified().ok()).map(|(b, p)| b > p).unwrap_or(false)
+            }
+            _ => false,
+        };
+        if backup_newer {
+            if let Ok(project) = Project::load_json(&backup) {
+                return Ok((project, true));
+            }
+        }
+    }
+    Project::load_json(path).map(|project| (project, false))
+}
+
 fn filmstrip_frames_cached(path: &str) -> Option<(f64, Vec<Vec<u8>>)> {
     use std::hash::{Hash, Hasher};
     let meta = std::fs::metadata(path).ok()?;
