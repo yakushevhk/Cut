@@ -256,6 +256,16 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
                     format_number(decay * 0.42)
                 ));
             }
+            EffectKind::Amplify => {
+                let gain = number_param(&effect.params, "gain", f64::NAN);
+                let gain = if gain.is_nan() {
+                    number_param(&effect.params, "factor", 1.5)
+                } else {
+                    gain
+                }
+                .clamp(0.01, 100.0);
+                filters.push(format!("volume={}", format_number(gain)));
+            }
             EffectKind::NoiseGate => {
                 let threshold = number_param(&effect.params, "threshold", 0.02).clamp(0.0001, 1.0);
                 let attack = number_param(&effect.params, "attack", 12.0).clamp(0.01, 2000.0);

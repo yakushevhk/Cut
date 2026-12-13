@@ -754,6 +754,9 @@ impl EffectKind {
             EffectKind::Bitcrusher,
             EffectKind::StereoWidth,
             EffectKind::ChannelMapping,
+            EffectKind::Amplify,
+            EffectKind::VocalRemoval,
+            EffectKind::VocalIsolation,
         ]
     }
 
