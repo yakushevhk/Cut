@@ -7487,12 +7487,41 @@ impl Studio {
                 column = column.child(add_grid);
             }
         } else {
-            column = column.child(
+            // empty state: orient new users instead of leaving dead space —
+            // the shortcuts people reach for first in every NLE
+            let hints = [
+                ("click a clip", "select and edit it here"),
+                ("space", "play / pause"),
+                ("s", "split at playhead"),
+                ("?", "all shortcuts"),
+            ];
+            let mut empty = v_flex().gap_2();
+            empty = empty.child(
                 div()
                     .text_xs()
                     .text_color(theme.muted_foreground)
                     .child("select a clip in the timeline"),
             );
+            for (key, action) in hints {
+                empty = empty.child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(theme.foreground)
+                                .child(key.to_string()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(action.to_string()),
+                        ),
+                );
+            }
+            column = column.child(empty);
         }
         column
     }
