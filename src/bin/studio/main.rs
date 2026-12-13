@@ -2760,6 +2760,31 @@ impl Studio {
                             })),
                     );
                 }
+                // fine adjustment beyond the presets, CapCut-style 0.1x steps
+                for (label, delta) in [("-", -0.1_f64), ("+", 0.1_f64)] {
+                    let clip_id_fine = clip_id_speed.clone();
+                    speed_row = speed_row.child(
+                        Button::new(format!("speed-fine-{}", label))
+                            .label(label)
+                            .xsmall()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some((_, clip)) = this
+                                    .project()
+                                    .find_clip(&clip_id_fine)
+                                    .map(|(t, c)| (t, c.clone()))
+                                {
+                                    let speed = (clip.speed + delta).clamp(0.25, 4.0);
+                                    this.execute(
+                                        Command::SetSpeed {
+                                            clip_id: clip_id_fine.clone(),
+                                            speed,
+                                        },
+                                        cx,
+                                    );
+                                }
+                            })),
+                    );
+                }
                 column = column.child(speed_row);
                 let clip_id_er = clip_id.clone();
                 let clip_id_er2 = clip_id.clone();
@@ -2996,7 +3021,7 @@ impl Studio {
                         .child("keyframes at playhead"),
                 );
                 let clip_id_kf = clip_id.clone();
-                let keyframe_props = ["opacity", "scale", "position_x", "position_y", "rotation"];
+                let keyframe_props = ["opacity", "scale", "position_x", "position_y", "rotation", "volume", "pan"];
                 let mut kf_column = v_flex().gap_1();
                 for property in keyframe_props {
                     let clip_id_p = clip_id_kf.clone();
@@ -4658,14 +4683,22 @@ fn free_slot_on_track(track: &rustcut::model::Track, after: f64, duration: f64) 
 // (transform.x / transform.scale_x / ...), anything else is silently ignored.
 fn canonical_keyframe_property(ui_property: &str) -> &'static str {
     match ui_property {
-        "opacity" => "opacity",
         "scale" => "transform.scale_x",
         "position_x" => "transform.x",
         "position_y" => "transform.y",
         "rotation" => "transform.rotation_degrees",
+        // canonical names pass through untouched — critically this includes
+        // volume/pan/speed, which the renderer consumes as-is; anything
+        // unmapped used to collapse into "opacity" and silently misfile
+        // the user's keyframes
+        "opacity" => "opacity",
+        "volume" => "volume",
+        "pan" => "pan",
+        "speed" => "speed",
         "transform.x" => "transform.x",
         "transform.y" => "transform.y",
         "transform.scale_x" => "transform.scale_x",
+        "transform.scale_y" => "transform.scale_y",
         "transform.rotation_degrees" => "transform.rotation_degrees",
         _ => "opacity",
     }
