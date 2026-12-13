@@ -145,7 +145,9 @@ impl Studio {
             if matches!(event, SliderEvent::Change(_)) {
                 if let Some(clip_id) = this.selected_clip.clone() {
                     let value = this.opacity_slider.read(cx).value().start() as f64;
-                    this.execute(Command::SetOpacity { clip_id, opacity: value }, cx);
+                    if !this.write_property(&clip_id, "opacity", value, cx) {
+                        this.execute(Command::SetOpacity { clip_id, opacity: value }, cx);
+                    }
                 }
             }
         }));
@@ -792,6 +794,30 @@ impl Studio {
                 self.nudge_selected(frames / self.project().frame_rate.max(1.0), cx);
             }
             "nextmarker" => self.jump_marker(true, cx),
+            "setprop" => {
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    let property = parts.next().unwrap_or("opacity").to_string();
+                    let value: f64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+                    if !self.write_property(&clip_id, &property, value, cx) {
+                        self.status = format!("no keyframe for {property} at playhead").into();
+                        cx.notify();
+                    }
+                }
+            }
+            "dumpkf" => {
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    if let Some((_, clip)) = self.project().find_clip(&clip_id) {
+                        for track in &clip.keyframes {
+                            let points: Vec<String> = track
+                                .points
+                                .iter()
+                                .map(|p| format!("{:.2}={:.2}", p.time, p.value))
+                                .collect();
+                            eprintln!("kf {}: {}", track.property, points.join(" "));
+                        }
+                    }
+                }
+            }
             "captions" => {
                 let path = parts.next().unwrap_or("/tmp/test.srt");
                 self.add_caption_track(std::path::Path::new(path), cx);
@@ -1055,10 +1081,57 @@ impl Studio {
         );
     }
 
+    // When a keyframe for the property sits at the playhead, property edits
+    // write into the keyframe instead of the static base value — the CapCut
+    // keyframe workflow: move playhead, diamond, adjust, repeat.
+    fn write_property(&mut self, clip_id: &str, property: &str, value: f64, cx: &mut Context<Self>) -> bool {
+        let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t, c.clone())) else {
+            return false;
+        };
+        let local_time = (self.playhead - clip.timeline_start).max(0.0);
+        let mut keyframes = clip.keyframes.clone();
+        let Some(track_index) = keyframes.iter().position(|t| t.property == property) else {
+            return false;
+        };
+        let Some(point_index) = keyframes[track_index]
+            .points
+            .iter()
+            .position(|p| (p.time - local_time).abs() < 0.05)
+        else {
+            return false;
+        };
+        keyframes[track_index].points[point_index].value = value;
+        self.execute(
+            Command::SetKeyframes {
+                clip_id: clip_id.to_string(),
+                keyframes,
+            },
+            cx,
+        );
+        true
+    }
+
     fn step_transform(&mut self, clip_id: &str, field: &str, delta: f64, cx: &mut Context<Self>) {
         let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t, c.clone())) else {
             return;
         };
+        let kf_property = match field {
+            "x" => Some(("position_x", clip.transform.x)),
+            "y" => Some(("position_y", clip.transform.y)),
+            "scale" => Some(("scale", clip.transform.scale_x)),
+            "rotation" => Some(("rotation", clip.transform.rotation_degrees)),
+            _ => None,
+        };
+        if let Some((property, current)) = kf_property {
+            let new_value = if field == "scale" {
+                (current + delta).max(0.05)
+            } else {
+                current + delta
+            };
+            if self.write_property(clip_id, property, new_value, cx) {
+                return;
+            }
+        }
         let mut transform = clip.transform.clone();
         match field {
             "x" => transform.x += delta,
