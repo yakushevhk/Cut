@@ -97,7 +97,8 @@ struct Studio {
     timeline_scroll: f32,
     window_width: f32,
     window_height: f32,
-    clipboard: Option<rustcut::model::Clip>,
+    clipboard: Vec<(String, rustcut::model::Clip)>,
+    multi_selection: Vec<String>,
     waveforms: std::collections::HashMap<String, Option<ImageSource>>,
     text_input: Entity<InputState>,
     text_input_clip: Option<String>,
@@ -179,7 +180,8 @@ impl Studio {
             timeline_scroll: 0.0,
             window_width: 1500.0,
             window_height: 950.0,
-            clipboard: None,
+            clipboard: Vec::new(),
+            multi_selection: Vec::new(),
             waveforms: std::collections::HashMap::new(),
             text_input,
             text_input_clip: None,
@@ -661,7 +663,31 @@ impl Studio {
                             }
                         }
                     }
-                    self.selected_clip = found;
+                    self.selected_clip = found.clone();
+                    if let Some(id) = found {
+                        self.multi_selection = vec![id];
+                    }
+                }
+            }
+            "ctrlselect" => {
+                if let Some(time) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
+                    let mut found = None;
+                    for track in self.project().tracks.iter().rev() {
+                        for clip in &track.clips {
+                            if time >= clip.timeline_start
+                                && time < clip.timeline_start + clip.duration
+                            {
+                                found = Some(clip.id.clone());
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(id) = found {
+                        if !self.multi_selection.iter().any(|x| x == &id) {
+                            self.multi_selection.push(id.clone());
+                        }
+                        self.selected_clip = Some(id);
+                    }
                 }
             }
             "trim" => {
@@ -701,13 +727,7 @@ impl Studio {
                     );
                 }
             }
-            "copy" => {
-                if let Some(selected) = &self.selected_clip {
-                    if let Some((_, clip)) = self.project().find_clip(selected) {
-                        self.clipboard = Some(clip.clone());
-                    }
-                }
-            }
+            "copy" => self.copy_selection(),
             "paste" => self.paste_at_playhead(cx),
             "rippledelete" => {
                 if let Some(clip_id) = self.selected_clip.clone() {
@@ -784,10 +804,16 @@ impl Studio {
                 }
             }
             "delete" => {
-                if let Some(clip_id) = self.selected_clip.clone() {
+                let targets: Vec<String> = if self.multi_selection.len() > 1 {
+                    self.multi_selection.clone()
+                } else {
+                    self.selected_clip.clone().into_iter().collect()
+                };
+                for clip_id in targets {
                     self.execute(Command::RemoveClip { clip_id }, cx);
-                    self.selected_clip = None;
                 }
+                self.selected_clip = None;
+                self.multi_selection.clear();
             }
             "state" => {
                 eprintln!(
@@ -1116,36 +1142,70 @@ impl Studio {
         );
     }
 
+    fn copy_selection(&mut self) {
+        let mut entries: Vec<(String, rustcut::model::Clip)> = Vec::new();
+        for clip_id in &self.multi_selection {
+            if let Some((track, clip)) = self.project().find_clip(clip_id) {
+                entries.push((track.id.clone(), clip.clone()));
+            }
+        }
+        if entries.is_empty() {
+            if let Some(selected) = &self.selected_clip {
+                if let Some((track, clip)) = self.project().find_clip(selected) {
+                    entries.push((track.id.clone(), clip.clone()));
+                }
+            }
+        }
+        entries.sort_by(|a, b| {
+            a.1.timeline_start
+                .partial_cmp(&b.1.timeline_start)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        if !entries.is_empty() {
+            self.clipboard = entries;
+        }
+    }
+
     fn paste_at_playhead(&mut self, cx: &mut Context<Self>) {
-        let Some(template) = self.clipboard.clone() else {
+        if self.clipboard.is_empty() {
             self.status = "clipboard empty".into();
             cx.notify();
             return;
         };
-        let source_track = self
-            .project()
-            .find_clip(&template.id)
-            .map(|(track, _)| track.id.clone());
-        let track_id = source_track.or_else(|| {
-            self.project()
+        let entries = self.clipboard.clone();
+        let base_start = entries
+            .iter()
+            .map(|(_, c)| c.timeline_start)
+            .fold(f64::INFINITY, f64::min);
+        let mut pasted = 0;
+        for (source_track_id, template) in &entries {
+            let track_still_has_source = self
+                .project()
                 .tracks
                 .iter()
-                .find(|track| {
-                    track.clips.iter().next().map(|c| &c.asset.media_type)
-                        == Some(&template.asset.media_type)
-                })
-                .map(|track| track.id.clone())
-        });
-        let Some(track_id) = track_id else {
-            self.status = "no matching track for paste".into();
-            cx.notify();
-            return;
-        };
-        let mut clip = template.clone();
-        clip.id = format!("clip-{}", uuid_like());
-        clip.timeline_start = self.playhead;
-        clip.transition_out = None;
-        self.execute(Command::AddClip { track_id, clip }, cx);
+                .any(|t| &t.id == source_track_id);
+            let track_id = if track_still_has_source {
+                Some(source_track_id.clone())
+            } else {
+                self.project()
+                    .tracks
+                    .iter()
+                    .find(|track| {
+                        track.clips.iter().next().map(|c| &c.asset.media_type)
+                            == Some(&template.asset.media_type)
+                    })
+                    .map(|track| track.id.clone())
+            };
+            let Some(track_id) = track_id else { continue };
+            let mut clip = template.clone();
+            clip.id = format!("clip-{}", uuid_simple());
+            clip.timeline_start = (self.playhead + (template.timeline_start - base_start)).max(0.0);
+            clip.transition_out = None;
+            self.execute(Command::AddClip { track_id, clip }, cx);
+            pasted += 1;
+        }
+        self.status = format!("pasted {} clip(s)", pasted).into();
+        cx.notify();
     }
 
     fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
@@ -2440,7 +2500,8 @@ impl Studio {
                     AssetType::Generated => hsla(0.62, 0.50, 0.48, 1.0),
                     AssetType::Compound => hsla(0.90, 0.40, 0.48, 1.0),
                 };
-                let selected = self.selected_clip.as_deref() == Some(clip.id.as_str());
+                let selected = self.multi_selection.iter().any(|id| id == &clip.id)
+                    || self.selected_clip.as_deref() == Some(clip.id.as_str());
                 let clip_id = clip.id.clone();
                 row = row.child(
                     div()
@@ -2518,6 +2579,20 @@ impl Studio {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                let ctrl = event.modifiers.control;
+                                if ctrl {
+                                    if let Some(pos) = this
+                                        .multi_selection
+                                        .iter()
+                                        .position(|id| id == &clip_id)
+                                    {
+                                        this.multi_selection.remove(pos);
+                                    } else {
+                                        this.multi_selection.push(clip_id.clone());
+                                    }
+                                } else {
+                                    this.multi_selection = vec![clip_id.clone()];
+                                }
                                 this.selected_clip = Some(clip_id.clone());
                                 let mut clip_width = width;
                                 let mut clip_left = left;
@@ -2572,7 +2647,7 @@ impl Studio {
         let duration_width = (duration as f32) * px_per_second + 200.0;
 
         v_flex()
-            .h(px(230.0))
+            .h_full()
             .w_full()
             .border_t_1()
             .border_color(theme.border)
@@ -2776,6 +2851,7 @@ impl Studio {
                                 })
                                 .map(|t| t.id.clone())
                                 .unwrap_or(current_track);
+                            let delta = final_start - clip.timeline_start;
                             this.execute(
                                 Command::MoveClip {
                                     clip_id: clip_id.clone(),
@@ -2784,6 +2860,32 @@ impl Studio {
                                 },
                                 cx,
                             );
+                            // group drag: every other selected clip follows by the same delta
+                            if this.multi_selection.len() > 1
+                                && this.multi_selection.iter().any(|id| id == &clip_id)
+                            {
+                                let followers: Vec<(String, f64)> = this
+                                    .multi_selection
+                                    .iter()
+                                    .filter(|id| **id != clip_id)
+                                    .filter_map(|id| {
+                                        this.project()
+                                            .find_clip(id)
+                                            .map(|(_, c)| (id.clone(), c.timeline_start))
+                                    })
+                                    .collect();
+                                for (follower_id, start) in followers {
+                                    let follower_track = clip_track(this, &follower_id);
+                                    this.execute(
+                                        Command::MoveClip {
+                                            clip_id: follower_id,
+                                            target_track_id: follower_track,
+                                            new_start: (start + delta).max(0.0),
+                                        },
+                                        cx,
+                                    );
+                                }
+                            }
                         }
                     }))
                     .on_mouse_up(
@@ -2890,12 +2992,8 @@ impl Render for Studio {
                 );
             }))
             .on_action(cx.listener(|this, _: &CopyClip, _, cx| {
-                if let Some(selected) = &this.selected_clip {
-                    if let Some((_, clip)) = this.project().find_clip(selected) {
-                        this.clipboard = Some(clip.clone());
-                        this.status = "clip copied".into();
-                    }
-                }
+                this.copy_selection();
+                this.status = "clip copied".into();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &DuplicateClip, _, cx| {
@@ -2948,10 +3046,16 @@ impl Render for Studio {
                 }
             }))
             .on_action(cx.listener(|this, _: &DeleteClip, _, cx| {
-                if let Some(clip_id) = this.selected_clip.clone() {
+                let targets = if this.multi_selection.len() > 1 {
+                    this.multi_selection.clone()
+                } else {
+                    this.selected_clip.clone().into_iter().collect()
+                };
+                for clip_id in targets {
                     this.execute(Command::RemoveClip { clip_id }, cx);
-                    this.selected_clip = None;
                 }
+                this.selected_clip = None;
+                this.multi_selection.clear();
             }))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
                 this.px_per_second = (this.px_per_second * 1.25).min(640.0);
