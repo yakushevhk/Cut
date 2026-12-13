@@ -1023,7 +1023,14 @@ impl Project {
 
     pub fn save_json(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
         let path = path.as_ref();
-        let data = serde_json::to_vec_pretty(self)
+        // portable projects: assets inside the project directory tree are
+        // written back as project-relative paths, so moving the folder as a
+        // unit keeps every reference intact
+        let mut portable = self.clone();
+        if let Some(dir) = path.parent().and_then(|p| p.canonicalize().ok()) {
+            portable.relativize_assets(&dir);
+        }
+        let data = serde_json::to_vec_pretty(&portable)
             .expect("project serialization is infallible for this model");
         if path.exists() {
             let backup = path.with_extension("json.bak");
@@ -1035,8 +1042,66 @@ impl Project {
     }
 
     pub fn load_json(path: impl AsRef<Path>) -> Result<Self, Box<dyn std::error::Error>> {
+        let path = path.as_ref();
         let data = fs::read(path)?;
-        Ok(serde_json::from_slice(&data)?)
+        let mut project: Project = serde_json::from_slice(&data)?;
+        // portable projects: relative asset paths resolve against the project
+        // file's directory, never the process cwd — a project opened from
+        // anywhere finds its media
+        if let Some(dir) = path.parent().and_then(|p| p.canonicalize().ok()) {
+            project.absolutize_assets(&dir);
+        }
+        Ok(project)
+    }
+
+    fn absolutize_assets(&mut self, dir: &Path) {
+        let resolve = |path: &mut String| {
+            let p = Path::new(path.as_str());
+            if p.is_relative() {
+                *path = dir.join(p).to_string_lossy().into_owned();
+            }
+        };
+        for track in &mut self.tracks {
+            for clip in &mut track.clips {
+                resolve(&mut clip.asset.path);
+                if let Some(proxy) = &mut clip.asset.proxy_path {
+                    resolve(proxy);
+                }
+            }
+        }
+        for asset in &mut self.media_pool {
+            resolve(&mut asset.path);
+            if let Some(proxy) = &mut asset.proxy_path {
+                resolve(proxy);
+            }
+        }
+    }
+
+    fn relativize_assets(&mut self, dir: &Path) {
+        let relativize = |path: &mut String| {
+            let p = Path::new(path.as_str());
+            if p.is_absolute() {
+                if let Ok(canonical) = p.canonicalize() {
+                    if let Ok(relative) = canonical.strip_prefix(dir) {
+                        *path = relative.to_string_lossy().into_owned();
+                    }
+                }
+            }
+        };
+        for track in &mut self.tracks {
+            for clip in &mut track.clips {
+                relativize(&mut clip.asset.path);
+                if let Some(proxy) = &mut clip.asset.proxy_path {
+                    relativize(proxy);
+                }
+            }
+        }
+        for asset in &mut self.media_pool {
+            relativize(&mut asset.path);
+            if let Some(proxy) = &mut asset.proxy_path {
+                relativize(proxy);
+            }
+        }
     }
 }
 
