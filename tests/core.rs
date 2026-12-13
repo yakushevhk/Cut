@@ -5703,3 +5703,52 @@ fn export_lottie_overlay_composites_with_alpha() {
     let _ = std::fs::remove_file(media);
     let _ = std::fs::remove_file(output);
 }
+
+#[test]
+fn reframe_tracks_moving_subject() {
+    let media = std::env::temp_dir().join(format!("rustcut-reframe-{}.mp4", std::process::id()));
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i",
+            "color=black:size=320x180:rate=10:duration=4[d];color=white:size=20x20:rate=10:duration=4[w];[d][w]overlay=x='20+70*t':y=80",
+            "-pix_fmt", "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut c = clip("moving", 0.0, 4.0);
+    c.asset.path = media.to_string_lossy().into_owned();
+    let centers = rustcut::reframe::analyze_motion_centers(&c, 10.0).unwrap();
+    assert!(centers.len() > 10, "need dense center samples");
+    // the dot sweeps left to right over 4 seconds — early centroid left of
+    // center, late centroid right of center, monotonic-ish overall drift
+    let early = centers[1].1;
+    let late = centers[centers.len() - 1].1;
+    assert!(
+        late > early + 0.2,
+        "centroid must follow the dot rightward: early={early:.3} late={late:.3}"
+    );
+    let tracks = rustcut::reframe::reframe_keyframes(&centers, 320, 180, 9.0 / 16.0).unwrap();
+    assert_eq!(tracks.len(), 2);
+    let left = &tracks[0];
+    assert_eq!(left.property, "crop.left");
+    let first = left.points.first().unwrap().value;
+    let lastpt = left.points.last().unwrap().value;
+    assert!(
+        lastpt > first + 0.1,
+        "crop window must slide right: first={first:.3} last={lastpt:.3}"
+    );
+    // window width constant: left + right equal at both ends
+    let right = &tracks[1];
+    let sum_first = first + right.points.first().unwrap().value;
+    let sum_last = lastpt + right.points.last().unwrap().value;
+    assert!(
+        (sum_first - sum_last).abs() < 0.02,
+        "crop window width must stay constant: {sum_first:.3} vs {sum_last:.3}"
+    );
+    let _ = std::fs::remove_file(media);
+}

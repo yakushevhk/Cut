@@ -2483,6 +2483,85 @@ impl Studio {
         cx.notify();
     }
 
+    fn auto_reframe_selected(&mut self, cx: &mut Context<Self>) {
+        // CapCut-style auto reframe: track the action and animate the crop
+        // window so it stays centered in the current canvas aspect — the
+        // vertical-conversion workflow without hand-keyframing
+        let Some(selected) = self.selected_clip.clone() else {
+            self.status = "select a clip to auto-reframe".into();
+            cx.notify();
+            return;
+        };
+        let project = self.project().clone();
+        let Some((_track, clip)) = project.find_clip(&selected).map(|(t, c)| (t.clone(), c.clone()))
+        else {
+            return;
+        };
+        if clip.asset.media_type != AssetType::Video {
+            self.status = "auto-reframe needs a video clip".into();
+            cx.notify();
+            return;
+        }
+        let canvas = project.canvas.clone();
+        let target_aspect = canvas.width as f64 / canvas.height.max(1) as f64;
+        if target_aspect >= 1.7 {
+            self.status = "auto-reframe pays off on vertical/square canvases".into();
+            cx.notify();
+            return;
+        }
+        let frame_rate = project.frame_rate;
+        self.status = "analyzing motion for reframe...".into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let analyzed = cx
+                .background_executor()
+                .spawn(async move {
+                    rustcut::reframe::analyze_motion_centers(&clip, frame_rate)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match analyzed {
+                    Ok(centers) => {
+                        let Some((_, live)) = this.project().find_clip(&selected).map(|(t, c)| (t.clone(), c.clone())) else {
+                            return;
+                        };
+                        let info = rustcut::media::probe_media_lenient(std::path::Path::new(&live.asset.path)).ok();
+                        let (Some(width), Some(height)) = info.as_ref().map(|i| (i.width, i.height)).unwrap_or((None, None)) else {
+                            this.status = "reframe needs probed source dimensions".into();
+                            cx.notify();
+                            return;
+                        };
+                        let Some(tracks) = rustcut::reframe::reframe_keyframes(
+                            &centers, width, height, target_aspect,
+                        ) else {
+                            this.status = "canvas is not narrower than the source".into();
+                            cx.notify();
+                            return;
+                        };
+                        let mut keyframes = live.keyframes.clone();
+                        keyframes.retain(|track| !track.property.starts_with("crop."));
+                        keyframes.extend(tracks);
+                        this.execute(
+                            Command::SetKeyframes {
+                                clip_id: selected.clone(),
+                                keyframes,
+                            },
+                            cx,
+                        );
+                        this.status = format!("auto-reframed from {} motion samples", centers.len()).into();
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        this.status = format!("reframe analysis failed: {error}").into();
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn cut_silence_selected(&mut self, cx: &mut Context<Self>) {
         // podcast/talking-head workflow: analyze loudness, remove silent
         // ranges and ripple the timeline closed — one undoable step
@@ -3825,6 +3904,7 @@ impl Studio {
             }
             "zoomout" => self.px_per_second = (self.px_per_second / 1.25).max(10.0),
             "zoomfit" => self.zoom_timeline_to_fit(),
+            "reframe" => self.auto_reframe_selected(cx),
             "recordscreen" => self.toggle_screen_recording(cx),
             "importurl" => {
                 if let Some(url) = parts.next() {
@@ -6655,6 +6735,16 @@ impl Studio {
                                     .xsmall()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.cut_silence_selected(cx);
+                                    }))
+                            })
+                        })
+                        .when(!is_audio_clip, |row| {
+                            row.child({
+                                Button::new("auto-reframe")
+                                    .label("auto reframe")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.auto_reframe_selected(cx);
                                     }))
                             })
                         })

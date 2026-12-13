@@ -310,6 +310,17 @@ seeks to the nearest keyframe before the cut point); anything beyond a plain
 trim silently falls back to the full re-encode pipeline. Export ranges
 disable passthrough.
 
+## Auto-reframe
+
+CapCut-style vertical conversion: the inspector's **auto reframe** button
+(on a video clip, vertical/square canvases) analyzes motion frame-by-frame,
+finds the action's horizontal center, and writes animated `crop.left` /
+`crop.right` keyframes that keep the action centered in the narrower
+canvas — no manual keyframing. Positions are exponentially smoothed so
+noise never yanks the window, static frames hold the last position, and the
+window clamps inside the frame edges instead of showing black. Control
+channel: `reframe` with a clip selected.
+
 ## Lottie animations
 
 Lottie vector animations (`.json` in the format lottie-web popularized)
