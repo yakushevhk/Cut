@@ -161,6 +161,7 @@ struct Studio {
     waveform_pending: std::collections::HashSet<String>,
     proxy_pending: std::collections::HashSet<String>,
     dirty_since: Option<std::time::Instant>,
+    new_project_confirm_until: Option<std::time::Instant>,
     last_autosave: std::time::Instant,
     offline_media: std::collections::HashSet<String>,
     text_input: Entity<InputState>,
@@ -311,6 +312,7 @@ impl Studio {
             waveform_pending: std::collections::HashSet::new(),
             proxy_pending: std::collections::HashSet::new(),
             dirty_since: None,
+            new_project_confirm_until: None,
             last_autosave: std::time::Instant::now(),
             offline_media: std::collections::HashSet::new(),
             text_input,
@@ -4515,6 +4517,22 @@ impl Studio {
     }
 
     fn new_project(&mut self, cx: &mut Context<Self>) {
+        // discarding a dirty project needs a second click within three
+        // seconds — every other NLE blocks this behind a modal, the
+        // double-click pattern gives the same protection without one
+        if self.dirty_since.is_some() {
+            let confirmed = self
+                .new_project_confirm_until
+                .is_some_and(|deadline| std::time::Instant::now() < deadline);
+            if !confirmed {
+                self.new_project_confirm_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
+                self.status = "unsaved changes — click New again within 3s to discard".into();
+                cx.notify();
+                return;
+            }
+        }
+        self.new_project_confirm_until = None;
         let mut project = Project::new("untitled", "Untitled project", 1920, 1080, 30.0);
         project.tracks.push(rustcut::model::Track {
             id: "track-v1".into(),
