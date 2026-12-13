@@ -8948,6 +8948,12 @@ impl Render for Studio {
                         let preview_h = (center_h - timeline_h).max(160.0);
                         v_flex()
                             .flex_1()
+                            // let the column shrink below its content width —
+                            // without this the widest child (transport row,
+                            // preview) pushes the inspector offscreen in
+                            // narrow windows
+                            .min_w(px(0.0))
+                            .overflow_hidden()
                             .h_full()
                             .child(div().h(px(preview_h)).w_full().child(self.preview_panel(cx)))
                             .child(div().h(px(timeline_h)).w_full().child(self.timeline(cx)))

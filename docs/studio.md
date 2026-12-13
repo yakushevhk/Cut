@@ -14,6 +14,11 @@ The interface adapts when the window narrows:
 - the transport bar wraps onto multiple rows instead of pushing the
   inspector offscreen
 - the timeline viewport always keeps at least 160px of visible width
+- the center column is allowed to shrink below its content width, so the
+  inspector never gets pushed offscreen; at 700px the transport wraps
+  into four compact rows with every control still reachable
+
+![responsive at 700px](screenshots/responsive-700px.png)
 
 ![responsive at 900px](screenshots/responsive-900px.png)
 
