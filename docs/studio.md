@@ -46,6 +46,9 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
   relative timing across tracks.
 - **Context menu** — right-click any clip: split/copy/duplicate/
   delete/ripple-delete/reverse/enable-disable at the cursor.
+- **Editing proxies** — imported video above 1280px wide gets a
+  lightweight 640px proxy transcoded in the background (content-keyed
+  cache); preview decode uses it, export always uses the original.
 - **Autosave + crash recovery** — edits mark the project dirty; five
   seconds later it is written to `<project>.autosave.json` (at most every
   10s). Opening a project with a newer autosave transparently recovers it,

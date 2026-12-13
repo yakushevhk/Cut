@@ -111,6 +111,7 @@ struct Studio {
     filmstrips: std::collections::HashMap<String, Option<(f64, Vec<ImageSource>)>>,
     filmstrip_pending: std::collections::HashSet<String>,
     waveform_pending: std::collections::HashSet<String>,
+    proxy_pending: std::collections::HashSet<String>,
     dirty_since: Option<std::time::Instant>,
     last_autosave: std::time::Instant,
     offline_media: std::collections::HashSet<String>,
@@ -132,6 +133,19 @@ struct Studio {
     opacity_slider: Entity<SliderState>,
     volume_slider: Entity<SliderState>,
     _slider_subs: Vec<Subscription>,
+}
+
+/// Cache path for a media proxy, keyed by content identity so stale proxies
+/// are never reused after the source file changes.
+fn proxy_cache_path(path: &str) -> std::path::PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    if let Ok(meta) = std::fs::metadata(path) {
+        meta.modified().ok().hash(&mut hasher);
+        meta.len().hash(&mut hasher);
+    }
+    std::env::temp_dir().join(format!("rustcut-proxy-{:x}.mp4", hasher.finish()))
 }
 
 fn is_still_image_codec(codec: Option<&str>) -> bool {
@@ -218,6 +232,7 @@ impl Studio {
             filmstrips: std::collections::HashMap::new(),
             filmstrip_pending: std::collections::HashSet::new(),
             waveform_pending: std::collections::HashSet::new(),
+            proxy_pending: std::collections::HashSet::new(),
             dirty_since: None,
             last_autosave: std::time::Instant::now(),
             offline_media: std::collections::HashSet::new(),
@@ -849,15 +864,116 @@ impl Studio {
         self.execute(
             Command::AddToMediaPool {
                 asset: rustcut::model::AssetRef {
-                    path: media_path,
+                    path: media_path.clone(),
                     proxy_path: None,
                     media_type,
                 },
             },
             cx,
         );
+        self.schedule_proxy_generation(&media_path, cx);
         self.status = format!("imported {}", path.display()).into();
         cx.notify();
+    }
+
+    fn schedule_pool_proxies(&mut self, cx: &mut Context<Self>) {
+        let paths: Vec<String> = self
+            .project()
+            .media_pool
+            .iter()
+            .map(|asset| asset.path.clone())
+            .chain(
+                self.project()
+                    .tracks
+                    .iter()
+                    .flat_map(|track| track.clips.iter().map(|clip| clip.asset.path.clone())),
+            )
+            .collect();
+        for path in paths {
+            self.schedule_proxy_generation(&path, cx);
+        }
+    }
+
+    /// Generate a lightweight editing proxy in the background for heavy
+    /// media (the way CapCut/FCP keep 4K+ timelines fluid). Export keeps
+    /// using the original; only preview decode picks the proxy up.
+    fn schedule_proxy_generation(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Ok(info) = rustcut::media::probe_media_lenient(std::path::Path::new(path)) else {
+            return;
+        };
+        if is_still_image_codec(info.video_codec.as_deref()) || info.video_codec.is_none() {
+            return;
+        }
+        if info.width.unwrap_or(0) <= 1280 {
+            return;
+        }
+        let cache = proxy_cache_path(path);
+        if cache.exists() {
+            self.attach_proxy(path, &cache, cx);
+            return;
+        }
+        if self.proxy_pending.contains(path) {
+            return;
+        }
+        self.proxy_pending.insert(path.to_string());
+        let source = path.to_string();
+        cx.spawn(async move |this, cx| {
+            let cache = proxy_cache_path(&source);
+            let cache_for_work = cache.clone();
+            let source_for_work = source.clone();
+            let ok = cx
+                .background_executor()
+                .spawn(async move {
+                    std::process::Command::new("ffmpeg")
+                        .args([
+                            "-hide_banner", "-loglevel", "error", "-y",
+                            "-i", &source_for_work,
+                            "-vf", "scale=640:-2",
+                            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+                            "-c:a", "aac", "-b:a", "64k",
+                            cache_for_work.to_str().unwrap_or_default(),
+                        ])
+                        .status()
+                        .map(|status| status.success())
+                        .unwrap_or(false)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.proxy_pending.remove(&source);
+                if ok && cache.exists() {
+                    this.attach_proxy(&source, &cache, cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Point pool assets and clips at a generated proxy. Not an undoable
+    /// edit — proxies are a cache detail, not project content.
+    fn attach_proxy(&mut self, source: &str, proxy: &std::path::Path, cx: &mut Context<Self>) {
+        let proxy = proxy.to_string_lossy().into_owned();
+        let project = self.engine.project_mut_for_batch();
+        let mut touched = false;
+        for asset in project.media_pool.iter_mut() {
+            if asset.path == source && asset.proxy_path.is_none() {
+                asset.proxy_path = Some(proxy.clone());
+                touched = true;
+            }
+        }
+        for track in project.tracks.iter_mut() {
+            for clip in track.clips.iter_mut() {
+                if clip.asset.path == source && clip.asset.proxy_path.is_none() {
+                    clip.asset.proxy_path = Some(proxy.clone());
+                    touched = true;
+                }
+            }
+        }
+        if touched {
+            self.preview_at = -1.0;
+            cx.notify();
+        }
     }
 
     fn add_media_to_timeline(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
@@ -1177,6 +1293,7 @@ impl Studio {
                             self.audio_mix_dirty = true;
                             self.audio_mix_ready = false;
                             self.dirty_since = None;
+                            self.schedule_pool_proxies(cx);
                             self.status = if recovered {
                                 format!("recovered autosave of {path}").into()
                             } else {
