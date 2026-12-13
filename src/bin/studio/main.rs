@@ -110,6 +110,7 @@ struct Studio {
     waveforms: std::collections::HashMap<String, Option<ImageSource>>,
     filmstrips: std::collections::HashMap<String, Option<(f64, Vec<ImageSource>)>>,
     filmstrip_pending: std::collections::HashSet<String>,
+    waveform_pending: std::collections::HashSet<String>,
     offline_media: std::collections::HashSet<String>,
     text_input: Entity<InputState>,
     text_input_clip: Option<String>,
@@ -204,6 +205,7 @@ impl Studio {
             waveforms: std::collections::HashMap::new(),
             filmstrips: std::collections::HashMap::new(),
             filmstrip_pending: std::collections::HashSet::new(),
+            waveform_pending: std::collections::HashSet::new(),
             offline_media: std::collections::HashSet::new(),
             text_input,
             text_input_clip: None,
@@ -4160,9 +4162,30 @@ impl Render for Studio {
             .detach();
         }
         for path in missing {
-            let source = waveform_png(&path, 512, 36)
-                .map(|bytes| Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)).into());
-            self.waveforms.insert(path, source);
+            // waveform extraction decodes the whole audio stream — never
+            // inside the render pass; generate on the background executor
+            if self.waveform_pending.contains(&path) {
+                continue;
+            }
+            self.waveform_pending.insert(path.clone());
+            let pending_path = path.clone();
+            cx.spawn(async move |this, cx| {
+                let path_for_work = pending_path.clone();
+                let generated = cx
+                    .background_executor()
+                    .spawn(async move { waveform_png(&path_for_work, 512, 36) })
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.waveform_pending.remove(&pending_path);
+                    let source = generated.map(|bytes| {
+                        Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)).into()
+                    });
+                    this.waveforms.insert(pending_path.clone(), source);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
         }
         v_flex()
             .id("studio-root")
