@@ -3482,6 +3482,88 @@ impl Studio {
                         .gap_1()
                         .items_center()
                         .child({
+                            let fit = clip.fit_mode;
+                            let clip_id_fit = clip_id.clone();
+                            Button::new("clip-fit")
+                                .label(match fit {
+                                    rustcut::model::FitMode::Fit => "fit",
+                                    rustcut::model::FitMode::Fill => "fill",
+                                    rustcut::model::FitMode::Stretch => "stretch",
+                                    rustcut::model::FitMode::BlurFill => "blur fill",
+                                })
+                                .xsmall()
+                                .when(fit != rustcut::model::FitMode::Fit, |b| b.primary())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some((_, clip)) =
+                                        this.project().find_clip(&clip_id_fit).map(|(t, c)| (t, c.clone()))
+                                    {
+                                        let next = match clip.fit_mode {
+                                            rustcut::model::FitMode::Fit => rustcut::model::FitMode::Fill,
+                                            rustcut::model::FitMode::Fill => rustcut::model::FitMode::BlurFill,
+                                            rustcut::model::FitMode::BlurFill => rustcut::model::FitMode::Stretch,
+                                            rustcut::model::FitMode::Stretch => rustcut::model::FitMode::Fit,
+                                        };
+                                        this.execute(
+                                            Command::SetFitMode {
+                                                clip_id: clip_id_fit.clone(),
+                                                fit_mode: next,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                }))
+                        })
+                        .child({
+                            let flow = clip.optical_flow;
+                            let clip_id_of = clip_id.clone();
+                            Button::new("clip-optical-flow")
+                                .label(if flow { "flow ✓" } else { "flow" })
+                                .xsmall()
+                                .when(flow, |b| b.primary())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some((_, clip)) =
+                                        this.project().find_clip(&clip_id_of).map(|(t, c)| (t, c.clone()))
+                                    {
+                                        this.execute(
+                                            Command::SetOpticalFlow {
+                                                clip_id: clip_id_of.clone(),
+                                                optical_flow: !clip.optical_flow,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                }))
+                        })
+                        .child({
+                            let flipped = clip.transform.flip_horizontal;
+                            let clip_id_fh = clip_id.clone();
+                            Button::new("clip-flip-h")
+                                .label(if flipped { "flip ✓" } else { "flip" })
+                                .xsmall()
+                                .when(flipped, |b| b.primary())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some((_, clip)) =
+                                        this.project().find_clip(&clip_id_fh).map(|(t, c)| (t, c.clone()))
+                                    {
+                                        let mut transform = clip.transform.clone();
+                                        transform.flip_horizontal = !transform.flip_horizontal;
+                                        this.execute(
+                                            Command::SetTransform {
+                                                clip_id: clip_id_fh.clone(),
+                                                transform,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                }))
+                        })
+
+                )
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .child({
                             let clip_id_tr = clip_id.clone();
                             Button::new("clip-transcribe")
                                 .label("transcribe")

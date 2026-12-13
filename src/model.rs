@@ -728,6 +728,22 @@ impl EffectKind {
             EffectKind::Dehaze,
             EffectKind::DropShadow,
             EffectKind::CornerRadius,
+            EffectKind::CameraShake,
+            EffectKind::Deflicker,
+            EffectKind::Deinterlace,
+            EffectKind::EdgeDetect,
+            EffectKind::Emboss,
+            EffectKind::Glitch,
+            EffectKind::LensDistortion,
+            EffectKind::Levels,
+            EffectKind::LiftGammaGain,
+            EffectKind::OldFilm,
+            EffectKind::Posterize,
+            EffectKind::Scanlines,
+            EffectKind::SkinSmooth,
+            EffectKind::Stroke,
+            EffectKind::Vhs,
+            EffectKind::Vibrance,
         ]
     }
 
