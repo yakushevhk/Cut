@@ -4441,8 +4441,11 @@ fn render_clip(
             format_number(style.box_padding),
             format_number(style.line_spacing),
             text_align_x_base(style.align),
-            format_number(clip.transform.x),
-            format_number(clip.transform.y)
+            // no transform.x/y here — inline primary clips get their
+            // geometric transform applied by the segment transform chain,
+            // adding the offsets in drawtext as well shifted them twice
+            format_number(0.0),
+            format_number(0.0)
         ));
     }
     let mut audio_filter = audio_filter_chain(clip);
