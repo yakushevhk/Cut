@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Clean-room open-source Rust video editor — a full nonlinear editor with live preview, multitrack timeline, keyframes, effects, transitions, motion tracking, multicam, and auto-captions. Inspired by the architecture reverse-engineered from CapCut. inspired by the architecture reverse-engineered from CapCut. It does not contain or copy ByteDance proprietary code, assets, telemetry, ads, account enforcement, signing keys, or server logic.
+Clean-room open-source Rust video editor — a full nonlinear editor with live preview, multitrack timeline, keyframes, effects, transitions, motion tracking, multicam, and auto-captions. Inspired by the architecture reverse-engineered from CapCut. It does not contain or copy ByteDance proprietary code, assets, telemetry, ads, account enforcement, signing keys, or server logic.
 
 ## Rustcut Studio (gpui-kit UI)
 
@@ -16,6 +16,14 @@ Timeline zoomed in with the playhead mid-project:
 ![Timeline zoom](docs/screenshots/studio-zoomed.png)
 
 ![Clip context menu and text inspector](docs/screenshots/studio-contextmenu.png)
+
+Settings overlay — canvas presets for social platforms, frame rate, snapping and guides:
+
+![Settings overlay](docs/screenshots/studio-settings.png)
+
+Keyboard shortcut cheat sheet (`?`):
+
+![Keyboard help overlay](docs/screenshots/studio-help.png)
 
 Run it with:
 
