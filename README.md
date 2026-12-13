@@ -57,6 +57,10 @@ Run it with:
 cargo run --bin studio -- examples/demo/demo.project.json
 ```
 
+The exported result of the demo project is checked in at
+[`examples/demo/demo-export.mp4`](examples/demo/demo-export.mp4) —
+download it to see exactly what the FFmpeg pipeline produces.
+
 An older generated-fractal showcase project lives at
 `examples/showcase/showcase.project.json`; it exercises speed ramps and
 heavier effect chains and is used in the benchmarks below.
