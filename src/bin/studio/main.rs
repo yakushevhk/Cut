@@ -414,8 +414,7 @@ impl Studio {
                                     && let (Some(in_point), Some(out_point)) =
                                         (this.export_in, this.export_out)
                                     && out_point > in_point
-                                {
-                                    if raw >= out_point {
+                                    && raw >= out_point {
                                         this.playback_anchor = Some((
                                             std::time::Instant::now(),
                                             in_point,
@@ -425,7 +424,6 @@ impl Studio {
                                         cx.notify();
                                         return;
                                     }
-                                }
                                 if raw >= duration {
                                     // CapCut stops at the end of the timeline instead of looping
                                     this.playhead = duration;
@@ -549,7 +547,7 @@ impl Studio {
                     new_start: clip.timeline_start,
                 });
             }
-            let ripple_point = if start_side { clip_end } else { clip_end };
+            let ripple_point = clip_end;
             // capture follower positions BEFORE the trim is applied
             let followers: Vec<(String, f64)> = project
                 .tracks
@@ -1675,11 +1673,10 @@ impl Studio {
         let mut additions = Vec::new();
         for track in &project.tracks {
             for clip in &track.clips {
-                if let Some(group) = &clip.group_id {
-                    if group_ids.contains(group) && !self.multi_selection.contains(&clip.id) {
+                if let Some(group) = &clip.group_id
+                    && group_ids.contains(group) && !self.multi_selection.contains(&clip.id) {
                         additions.push(clip.id.clone());
                     }
-                }
             }
         }
         self.multi_selection.extend(additions);
@@ -1804,7 +1801,7 @@ impl Studio {
                             nested_track.clips.push(nested_clip);
                         }
                     }
-                    if let Err(error) = nested_project.save_json(&path) {
+                    if let Err(error) = nested_project.save_json(path) {
                         self.status = format!("compound save failed: {error}").into();
                         cx.notify();
                         return;
@@ -2415,7 +2412,7 @@ impl Studio {
             return;
         };
         let project = self.project().clone();
-        let Some((track, clip)) = project.find_clip(&selected).map(|(t, c)| (t.clone(), c.clone()))
+        let Some((_track, clip)) = project.find_clip(&selected).map(|(t, c)| (t.clone(), c.clone()))
         else {
             return;
         };
@@ -2842,15 +2839,13 @@ impl Studio {
                                 .project()
                                 .find_clip(&clip_id)
                                 .map(|(t, c)| (t.clone(), c.clone()))
-                            {
-                                if (clip.timeline_start - new_start).abs() > 0.000_001 {
+                                && (clip.timeline_start - new_start).abs() > 0.000_001 {
                                     commands.push(Command::MoveClip {
                                         clip_id: clip_id.clone(),
                                         new_start: new_start.max(0.0),
                                         target_track_id: track.id.clone(),
                                     });
                                 }
-                            }
                         }
                         if commands.is_empty() {
                             this.status = "angles already aligned".into();
@@ -4051,14 +4046,6 @@ impl Studio {
                     let fade_in = parts.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.5);
                     let fade_out = parts.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.5);
                     self.execute(Command::ApplyAudioFades { clip_id, fade_in, fade_out }, cx);
-                }
-            }
-            "animate" => {
-                if let Some(clip_id) = self.selected_clip.clone() {
-                    let name = parts.next().unwrap_or("ken_burns");
-                    if let Some(preset) = rustcut::commands::ClipAnimationPreset::from_name(name) {
-                        self.execute(Command::ApplyClipAnimation { clip_id, preset }, cx);
-                    }
                 }
             }
             "settext" => {
@@ -5270,7 +5257,6 @@ impl Studio {
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| path.clone());
                     let path = path.clone();
-                    let media_type = media_type;
                     let poster = if matches!(media_type, rustcut::model::AssetType::Video | rustcut::model::AssetType::Image) {
                         self.filmstrips
                             .get(&path)
@@ -6395,7 +6381,7 @@ impl Studio {
                 // either stabilize this clip (when it is the primary) or
                 // attach an overlay to the background motion
                 {
-                    let clip_id_mt = clip_id.clone();
+                    let _clip_id_mt = clip_id.clone();
                     column = column.child(
                         h_flex()
                             .flex_wrap()
@@ -7891,15 +7877,14 @@ impl Studio {
                                         .map(|(id, at)| id == &clip_id && now.duration_since(*at).as_millis() < 450)
                                         .unwrap_or(false);
                                     this.last_clip_click = Some((clip_id.clone(), now));
-                                    if double {
-                                        if let Some((_, clip)) = this.project().find_clip(&clip_id) {
+                                    if double
+                                        && let Some((_, clip)) = this.project().find_clip(&clip_id) {
                                             let nested = clip.asset.path.clone();
                                             this.last_clip_click = None;
                                             this.open_project_path(&nested, cx);
                                             cx.stop_propagation();
                                             return;
                                         }
-                                    }
                                 }
                                 if let Some(bounds) = this.timeline_bounds {
                                     let local_x: f32 = (event.position.x - bounds.origin.x).into();
@@ -8239,7 +8224,7 @@ impl Studio {
                     .flex_1()
                     .w_full()
                     .overflow_y_scroll()
-                    .on_scroll_wheel(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                    .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
                         let delta = event.delta.pixel_delta(px(20.0));
                         let dy: f32 = delta.y.into();
                         let dx: f32 = delta.x.into();

@@ -43,11 +43,10 @@ pub fn detect_silence_intervals(
                 .split_whitespace()
                 .next()
                 .and_then(|value| value.parse::<f64>().ok());
-            if let (Some(start), Some(end)) = (current_start.take(), value) {
-                if end > start {
+            if let (Some(start), Some(end)) = (current_start.take(), value)
+                && end > start {
                     intervals.push((start, end));
                 }
-            }
         }
     }
     if !output.status.success() {
