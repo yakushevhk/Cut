@@ -5942,6 +5942,7 @@ impl Studio {
                                     .label("●")
                                     .xsmall()
                                     .ghost()
+                                    .text_color(ui_color(color))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if let Some((_, clip)) = this
                                             .project()
@@ -6305,6 +6306,7 @@ impl Studio {
                                 .label(if active { "◉" } else { "●" })
                                 .xsmall()
                                 .ghost()
+                                .text_color(ui_color(hex))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if let Some((_, clip)) = this
                                         .project()
@@ -8965,6 +8967,24 @@ impl Render for Studio {
             .child(self.render_help_overlay(cx))
             .child(self.render_settings_overlay(cx))
     }
+}
+
+
+// parse a css-ish color (named basic colors or #rrggbb) for UI tinting
+fn ui_color(color: &str) -> gpui::Rgba {
+    let hex = match color {
+        "white" => 0xffffff,
+        "black" => 0x111111,
+        "red" => 0xee4444,
+        "yellow" => 0xeedd33,
+        "green" => 0x44cc66,
+        "blue" => 0x4488ee,
+        other => {
+            let trimmed = other.trim_start_matches('#');
+            u32::from_str_radix(trimmed, 16).unwrap_or(0xffffff)
+        }
+    };
+    gpui::rgb(hex).into()
 }
 
 fn spawn_control_listener() -> std::sync::mpsc::Receiver<String> {
