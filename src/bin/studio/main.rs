@@ -9026,10 +9026,22 @@ impl Render for Studio {
                     .child(self.media_bin(cx))
                     .child({
                         let track_count = self.project().tracks.len().max(1) as f32;
-                        let chrome = 30.0 + 24.0 + 38.0 + 30.0; // title+status+transport+zoombar
+                        // the transport row renders inside the timeline
+                        // element, so it is part of the timeline's height
+                        // budget — not external chrome. counting it outside
+                        // (the old math) left the bottom track clipped by
+                        // exactly one transport-row height
+                        // +8 covers the cumulative 1px borders between the
+                        // sections (transport/timeline/status each draw a
+                        // top border) — at an exact fit they push the status
+                        // bar offscreen
+                        let chrome = 30.0 + 24.0 + 8.0; // title+status+borders
+                        let transport = 38.0;
                         let ruler = 26.0;
                         let center_h = (self.window_height - chrome).max(300.0);
-                        let timeline_h = ((ruler + track_count * 44.0 + 8.0).min(center_h * 0.5)).max(120.0);
+                        let timeline_h = ((transport + ruler + track_count * 44.0 + 8.0)
+                            .min(center_h * 0.55))
+                        .max(160.0);
                         let preview_h = (center_h - timeline_h).max(160.0);
                         v_flex()
                             .flex_1()
