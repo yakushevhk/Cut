@@ -892,7 +892,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 12;
+const CACHE_SCHEMA_VERSION: u32 = 13;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -2305,11 +2305,10 @@ fn primary_transform_graph(
         "min(max({},0),1)",
         keyframed_time_expression_with_var(clip, "opacity", clip.opacity, time_origin, "T")
     );
-    let flips = format!(
-        "{}{}",
-        if clip.transform.flip_horizontal { ",hflip" } else { "" },
-        if clip.transform.flip_vertical { ",vflip" } else { "" }
-    );
+    // no flip handling here on purpose: the input segment already went
+    // through video_filter_chain_impl, which applies hflip/vflip exactly
+    // once — flipping here again cancelled the transform out entirely
+    // (measured: flipped export pixel-identical to unflipped)
     let exact_duration = ((clip.duration + pre_extension) * project.frame_rate).round().max(1.0)
         / project.frame_rate;
     format!(
@@ -2317,12 +2316,11 @@ fn primary_transform_graph(
         // before the animated scale. ffmpeg freezes per-frame scale
         // re-evaluation when rotate sits downstream of changing frame
         // sizes, and geq outright segfaults there.
-        "[{input}]format=rgba,rotate='{rot}*PI/180':c=none,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({opa})'{flips},scale=w='max(2,trunc(iw*({sx})/2)*2)':h='max(2,trunc(ih*({sy})/2)*2)':eval=frame[ptfg];color=c={bg}:size={w}x{h}:rate={fps},format=rgba,trim=end={dur},setpts=PTS-STARTPTS[ptbg];[ptbg][ptfg]overlay=x='(W-w)/2+({xexpr})':y='(H-h)/2+({yexpr})'[{output}]",
+        "[{input}]format=rgba,rotate='{rot}*PI/180':c=none,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({opa})',scale=w='max(2,trunc(iw*({sx})/2)*2)':h='max(2,trunc(ih*({sy})/2)*2)':eval=frame[ptfg];color=c={bg}:size={w}x{h}:rate={fps},format=rgba,trim=end={dur},setpts=PTS-STARTPTS[ptbg];[ptbg][ptfg]overlay=x='(W-w)/2+({xexpr})':y='(H-h)/2+({yexpr})'[{output}]",
         input = input_label,
         sx = scale_x,
         sy = scale_y,
         rot = rotation,
-        flips = flips,
         bg = sanitize_color(&project.canvas.background, "black"),
         w = project.canvas.width,
         h = project.canvas.height,

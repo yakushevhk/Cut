@@ -4267,6 +4267,68 @@ fn export_speed_ramp_is_frame_exact() {
 }
 
 #[test]
+fn export_flip_horizontal_actually_mirrors() {
+    // the primary transform graph used to apply hflip on top of the clip
+    // filter chain that had already flipped — the two canceled and the
+    // export was pixel-identical to the unflipped original
+    let unique = format!("rustcut-flip-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=red:size=32x64:rate=10:duration=1",
+            "-f", "lavfi", "-i", "color=blue:size=32x64:rate=10:duration=1",
+            "-filter_complex", "[0][1]hstack",
+            "-pix_fmt", "yuv420p",
+        ])
+        .arg(&media)
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let left_right = |flip: bool| -> (u16, u16) {
+        let mut project = matrix_project_with_media(&media);
+        project.tracks[0].clips[0].transform.flip_horizontal = flip;
+        let output = std::env::temp_dir()
+            .join(format!("{unique}-flipout-{flip}"))
+            .with_extension("mp4");
+        rustcut::render::export_project(&project, &output).unwrap();
+        let frame = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner", "-loglevel", "error",
+                "-ss", "0.5", "-i", output.to_str().unwrap(),
+                "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+            ])
+            .output()
+            .unwrap();
+        assert!(frame.status.success());
+        let width = project.canvas.width as usize;
+        let height = project.canvas.height as usize;
+        assert_eq!(frame.stdout.len(), width * height * 3);
+        let pixel = |x: usize| -> (u16, u16) {
+            let offset = ((height / 2) * width + x) * 3;
+            (
+                frame.stdout[offset] as u16,
+                frame.stdout[offset + 2] as u16,
+            )
+        };
+        // sample inside the scaled centered content
+        (pixel(width / 2 - width / 8).0, pixel(width / 2 + width / 8).1)
+        // .0 = red channel of left sample, .2 = blue channel of right sample
+    };
+    let normal = left_right(false);
+    let flipped = left_right(true);
+    assert!(
+        normal.0 > 150 && normal.1 > 150,
+        "unflipped: left should be red, right blue — got {normal:?}"
+    );
+    assert!(
+        flipped.0 < 100 && flipped.1 < 100,
+        "flipped: left should now be blue (low red) and right red (low blue) — got {flipped:?}"
+    );
+    let _ = std::fs::remove_file(media);
+}
+
+#[test]
 fn export_reverse_speed_ramp_does_not_deadlock() {
     // reverse ramps render the reversed intermediate cut to exactly the used
     // source window; the ramp integral can consume past that window, which
