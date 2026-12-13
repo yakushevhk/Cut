@@ -4421,15 +4421,26 @@ fn render_clip(
             .font_file
             .as_deref()
             .unwrap_or("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+        // same drawtext feature set as overlay text layers — primary-track
+        // titles otherwise silently lose shadow/background/alignment
+        let shadow_color = sanitize_color(&style.shadow_color, "black@0.6");
+        let background_color = sanitize_color(&style.background_color, "black@0");
         video_filter.push_str(&format!(
-            ",drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:line_spacing={}:x=(w-text_w)/2+{}:y=(h-text_h)/2+{}",
+            ",drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:x={}+{}:y=(h-text_h)/2+{}",
             escape_drawtext(font_file),
             escape_drawtext(content),
             format_number(style.font_size.clamp(8.0, 400.0)),
             sanitize_color(&style.color, "white"),
             format_number(style.border_width),
             sanitize_color(&style.border_color, "black@0.75"),
+            format_number(style.shadow_x),
+            format_number(style.shadow_y),
+            shadow_color,
+            if style.box_padding > 0.0 { 1 } else { 0 },
+            background_color,
+            format_number(style.box_padding),
             format_number(style.line_spacing),
+            text_align_x_base(style.align),
             format_number(clip.transform.x),
             format_number(clip.transform.y)
         ));

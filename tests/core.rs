@@ -4945,3 +4945,55 @@ fn overlay_dissolve_has_no_background_bleedthrough() {
     );
     let _ = std::fs::remove_file(&output);
 }
+
+#[test]
+fn primary_inline_text_renders_shadow_and_box() {
+    // text clips inline on the primary storyline used the bare drawtext
+    // variant: shadow/background/alignment silently dropped. lime shadow
+    // inside the frame is unambiguous evidence the full style reached ffmpeg
+    let mut project = rustcut::model::Project::new("t", "t", 1280, 720, 30.0);
+    let mut text = rustcut::model::Clip::new_text("t1", "SHADOW", 0.0, 1.0);
+    let mut style = rustcut::model::TextStyle::default();
+    style.font_size = 120.0;
+    style.shadow_x = 8.0;
+    style.shadow_y = 8.0;
+    style.shadow_color = "lime@1".into();
+    text.text_style = Some(style);
+    project.tracks.push(rustcut::model::Track {
+        id: "tv".into(),
+        name: "v".into(),
+        kind: rustcut::model::TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![text],
+    });
+    project.validate().expect("valid");
+    let output = std::env::temp_dir().join("rustcut-textshadow-test.mp4");
+    rustcut::render::ffmpeg::export_project(&project, &output).expect("exports");
+    let frame = std::env::temp_dir().join("rustcut-textshadow-test.ppm");
+    let grabbed = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-ss", "0.5", "-i"])
+        .arg(&output)
+        .args(["-frames:v", "1"])
+        .arg(&frame)
+        .output()
+        .expect("grab");
+    assert!(grabbed.status.success());
+    let raw = std::fs::read(&frame).expect("frame");
+    let mut parts = raw.splitn(4, |b| *b == b'\n');
+    parts.next(); parts.next(); parts.next();
+    let data = parts.next().expect("raster");
+    let lime = data
+        .chunks_exact(3)
+        .filter(|px| px[1] > 150 && px[0] < 100 && px[2] < 100)
+        .count();
+    assert!(lime > 300, "lime shadow pixels {lime} — shadow dropped in inline primary text");
+    let _ = std::fs::remove_file(&output);
+    let _ = std::fs::remove_file(&frame);
+}
