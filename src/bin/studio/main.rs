@@ -8818,7 +8818,10 @@ impl Render for Studio {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &EscapeBack, _, cx| {
-                if this.context_menu.is_some() {
+                if this.show_settings || this.show_help {
+                    this.show_settings = false;
+                    this.show_help = false;
+                } else if this.context_menu.is_some() {
                     this.context_menu = None;
                 } else {
                     this.selected_clip = None;
