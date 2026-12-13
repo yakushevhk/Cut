@@ -3841,8 +3841,15 @@ fn apply_composite_pass(
             ));
             let ratio = 2.0 + ducking_amount * 18.0;
             let threshold = 0.08 - ducking_amount * 0.055;
+            // normalize the sidechain key the same way render_audio_mix does:
+            // compression depth collapses when mix scaling drops the key near
+            // the threshold — hot limited key keeps ducking consistent
+            parts.push(
+                "[duckside]volume=8,alimiter=limit=0.9,aformat=sample_rates=48000:channel_layouts=stereo[duckkey];[duckpre]aformat=sample_rates=48000:channel_layouts=stereo[duckprest]"
+                    .to_string(),
+            );
             parts.push(format!(
-                "[duckpre][duckside]sidechaincompress=threshold={}:ratio={}:attack=20:release=450:makeup=1[duckedout]",
+                "[duckprest][duckkey]sidechaincompress=threshold={}:ratio={}:attack=20:release=450:makeup=1[duckedout]",
                 format_number(threshold.max(0.005)),
                 format_number(ratio)
             ));

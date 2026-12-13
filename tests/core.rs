@@ -4724,3 +4724,98 @@ fn export_speed_on_silent_source_is_frame_exact() {
     let _ = std::fs::remove_file(&output);
     let _ = std::fs::remove_file(&source);
 }
+
+
+#[test]
+fn export_ducking_attenuates_music_under_voice() {
+    // intermittent voice (silence, then a 300Hz burst) + constant 800Hz music
+    // with ducking=0.8: the music band must drop audibly while voice plays
+    let tmp = std::env::temp_dir();
+    let voice = tmp.join("rustcut-duck-voice.wav");
+    let music = tmp.join("rustcut-duck-music.wav");
+    let gen_voice = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("sine=frequency=300:duration=1")
+        .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-filter_complex"])
+        .arg("[1]atrim=0:0.5[sil];[0:a]atrim=0:1[v];[sil][v]concat=n=2:v=0:a=1[p1];[p1]apad=pad_dur=1,atrim=0:3[out]")
+        .args(["-map", "[out]"])
+        .arg(&voice)
+        .output()
+        .expect("gen voice");
+    assert!(gen_voice.status.success());
+    let gen_music = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("sine=frequency=800:duration=4")
+        .arg(&music)
+        .output()
+        .expect("gen music");
+    assert!(gen_music.status.success());
+    let mut project = rustcut::model::Project::new("t", "t", 640, 360, 30.0);
+    let music_clip = rustcut::model::Clip::new_media(
+        "music",
+        music.to_string_lossy().into_owned(),
+        rustcut::model::AssetType::Audio,
+        0.0,
+        3.5,
+    );
+    let voice_clip = rustcut::model::Clip::new_media(
+        "voice",
+        voice.to_string_lossy().into_owned(),
+        rustcut::model::AssetType::Audio,
+        0.0,
+        3.0,
+    );
+    let mut music_track = rustcut::model::Track {
+        id: "tm".into(),
+        name: "music".into(),
+        kind: rustcut::model::TrackKind::Audio,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.8,
+        height: 42.0,
+        clips: vec![music_clip],
+    };
+    let mut voice_track = music_track.clone();
+    voice_track.id = "tv".into();
+    voice_track.ducking = 0.0;
+    voice_track.clips = vec![voice_clip];
+    music_track.ducking = 0.8;
+    project.tracks.push(music_track);
+    project.tracks.push(voice_track);
+    project.validate().expect("valid");
+    let output = tmp.join("rustcut-duck-test.mp4");
+    rustcut::render::ffmpeg::export_project(&project, &output).expect("exports");
+    fn band_level(path: &std::path::Path, at: f64) -> f64 {
+        let probe = std::process::Command::new("ffmpeg")
+            .args(["-v", "info", "-ss"])
+            .arg(format!("{at}"))
+            .args(["-t", "0.3", "-i"])
+            .arg(path)
+            .args(["-map", "0:a", "-af", "highpass=f=700,lowpass=f=900,volumedetect", "-f", "null", "-"])
+            .output()
+            .expect("probe");
+        let stderr = String::from_utf8_lossy(&probe.stderr);
+        let line = stderr
+            .lines()
+            .rev()
+            .find(|line| line.contains("mean_volume"))
+            .unwrap_or("");
+        line.split_whitespace()
+            .nth(4)
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(-99.0)
+    }
+    // voice burst occupies 0.5-1.5s; compare music band inside the burst vs
+    // the silent tail (compressor release 450ms, so measure well clear of it)
+    let during_voice = band_level(&output, 0.9);
+    let after_voice = band_level(&output, 2.6);
+    assert!(
+        during_voice < after_voice - 8.0,
+        "music during voice {during_voice}dB should be ≥8dB below silent-tail level {after_voice}dB"
+    );
+    let _ = std::fs::remove_file(&output);
+}

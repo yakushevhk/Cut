@@ -27,10 +27,15 @@ pub fn project_revision(project: &Project) -> u64 {
     hasher.finish()
 }
 
+/// Cache-format version: bump when the mix pipeline changes so stale mixes
+/// rendered with older filter construction never survive a binary update.
+const AUDIO_CACHE_VERSION: u64 = 2;
+
 pub fn audio_cache_path(project: &Project, cache_dir: impl AsRef<Path>) -> PathBuf {
-    cache_dir
-        .as_ref()
-        .join(format!("audio-{:016x}.wav", project_revision(project)))
+    cache_dir.as_ref().join(format!(
+        "audio-{:016x}.wav",
+        project_revision(project) ^ (AUDIO_CACHE_VERSION.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+    ))
 }
 
 fn audio_effect_instance_name(effect: &crate::model::Effect) -> String {
@@ -666,8 +671,12 @@ pub fn render_audio_mix(
             parts.push("[npre]asplit=2[nfinal][duckside]".into());
             let ratio = 2.0 + ducking_amount * 18.0;
             let threshold = 0.08 - ducking_amount * 0.055;
+            // normalize the sidechain key hard: amix scaling and clip volumes
+            // attenuate it unpredictably, and compression depth collapses when
+            // the key barely clears the threshold — gain + limiter makes the
+            // key sit well above threshold whenever the program material plays
             parts.push(format!(
-                "[dpre][duckside]sidechaincompress=threshold={}:ratio={}:attack=20:release=450:makeup=1[ducked]",
+                "[duckside]volume=8,alimiter=limit=0.9,aformat=sample_rates=48000:channel_layouts=stereo[duckkey];[dpre]aformat=sample_rates=48000:channel_layouts=stereo[dprest];[dprest][duckkey]sidechaincompress=threshold={}:ratio={}:attack=20:release=450:makeup=1[ducked]",
                 format_number(threshold.max(0.005)),
                 format_number(ratio)
             ));
