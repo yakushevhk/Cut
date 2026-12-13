@@ -9019,7 +9019,11 @@ impl Render for Studio {
                             .min_w(px(0.0))
                             .overflow_hidden()
                             .h_full()
-                            .child(div().h(px(preview_h)).w_full().child(self.preview_panel(cx)))
+                            // preview flexes to absorb whatever vertical space
+                            // the timeline does not use — fixed heights alone
+                            // leave a black void at the bottom whenever the
+                            // window is taller than the estimate
+                            .child(div().flex_1().min_h(px(preview_h * 0.5)).w_full().child(self.preview_panel(cx)))
                             .child(div().h(px(timeline_h)).w_full().child(self.timeline(cx)))
                     })
                     .child(self.inspector(cx)),
