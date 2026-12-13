@@ -1300,6 +1300,287 @@ impl Studio {
         }
     }
 
+    fn detect_beats_to_markers(&mut self, cx: &mut Context<Self>) {
+        // music-video workflow: detect beats in the audio clip under the
+        // playhead and drop markers, so cuts can be snapped to the beat
+        let project = self.project().clone();
+        let found = project
+            .tracks
+            .iter()
+            .filter(|track| track.kind == rustcut::model::TrackKind::Audio)
+            .flat_map(|track| track.clips.iter().map(move |clip| (track, clip)))
+            .find(|(_, clip)| {
+                clip.asset.media_type == AssetType::Audio
+                    && clip.timeline_start <= self.playhead
+                    && self.playhead < clip.end()
+            })
+            .or_else(|| {
+                project
+                    .tracks
+                    .iter()
+                    .filter(|track| track.kind == rustcut::model::TrackKind::Audio)
+                    .flat_map(|track| track.clips.iter().map(move |clip| (track, clip)))
+                    .find(|(_, clip)| clip.asset.media_type == AssetType::Audio)
+            });
+        let Some((_, clip)) = found else {
+            self.status = "no audio clip available for beat detection".into();
+            cx.notify();
+            return;
+        };
+        let clip = clip.clone();
+        let path = clip.asset.path.clone();
+        self.status = "detecting beats...".into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { rustcut::editing::detect_beat_times(&path) })
+                .await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(times) => {
+                        let speed = clip.speed.max(0.000_001);
+                        let mut commands = Vec::new();
+                        let mut count = 0usize;
+                        for source_time in times {
+                            let local_time = if clip.reverse {
+                                (clip.source_out() - source_time) / speed
+                            } else {
+                                (source_time - clip.source_in) / speed
+                            };
+                            if !(0.0..clip.duration).contains(&local_time) {
+                                continue;
+                            }
+                            count += 1;
+                            commands.push(Command::AddMarker {
+                                marker: rustcut::model::Marker {
+                                    id: format!("beat-{}", uuid_like()),
+                                    name: format!("B{count}"),
+                                    time: clip.timeline_start + local_time,
+                                    color: "#22d3ee".into(),
+                                },
+                            });
+                            if count >= 200 {
+                                break;
+                            }
+                        }
+                        if commands.is_empty() {
+                            this.status = "no beats detected in clip range".into();
+                        } else {
+                            this.execute(Command::Batch { commands }, cx);
+                            this.status = format!("{count} beat markers added").into();
+                        }
+                    }
+                    Err(error) => {
+                        this.status = format!("beat detection failed: {error}").into();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn detach_selected_audio(&mut self, cx: &mut Context<Self>) {
+        // classic NLE detach: the video clip's audio becomes an independent
+        // clip on an audio track so it can be moved, faded and mixed on its
+        // own; the original video goes silent
+        let Some(selected) = self.selected_clip.clone() else {
+            return;
+        };
+        let project = self.project().clone();
+        let Some((_, clip)) = project.find_clip(&selected).map(|(t, c)| (t.clone(), c.clone()))
+        else {
+            return;
+        };
+        if clip.asset.media_type != AssetType::Video {
+            self.status = "select a video clip to detach audio".into();
+            cx.notify();
+            return;
+        }
+        let mut commands = Vec::new();
+        let track_id = if let Some(track) = project
+            .tracks
+            .iter()
+            .find(|track| track.kind == rustcut::model::TrackKind::Audio && !track.locked)
+        {
+            track.id.clone()
+        } else {
+            let track_id = format!("detached-audio-track-{}", uuid_like());
+            commands.push(Command::AddTrack {
+                track: rustcut::model::Track {
+                    id: track_id.clone(),
+                    name: "Detached audio".into(),
+                    kind: rustcut::model::TrackKind::Audio,
+                    muted: false,
+                    visible: true,
+                    solo: false,
+                    locked: false,
+                    volume: 1.0,
+                    volume_keyframes: Vec::new(),
+                    ducking: 0.0,
+                    height: 42.0,
+                    clips: Vec::new(),
+                },
+                index: None,
+            });
+            track_id
+        };
+        let mut audio_clip = clip.clone();
+        audio_clip.id = format!("detached-audio-{}", uuid_like());
+        audio_clip.name = format!("{} audio", clip.name);
+        audio_clip.transform = rustcut::model::Transform::default();
+        audio_clip.mask = None;
+        audio_clip.transition_out = None;
+        commands.push(Command::AddClip {
+            track_id,
+            clip: audio_clip,
+        });
+        commands.push(Command::SetVolume {
+            clip_id: selected,
+            volume: 0.0,
+        });
+        self.execute(Command::Batch { commands }, cx);
+        self.status = "audio detached to audio track".into();
+        cx.notify();
+    }
+
+    fn cut_silence_selected(&mut self, cx: &mut Context<Self>) {
+        // podcast/talking-head workflow: analyze loudness, remove silent
+        // ranges and ripple the timeline closed — one undoable step
+        let Some(selected) = self.selected_clip.clone() else {
+            self.status = "select a clip to cut silence".into();
+            cx.notify();
+            return;
+        };
+        let project = self.project().clone();
+        let Some((track, clip)) = project.find_clip(&selected).map(|(t, c)| (t.clone(), c.clone()))
+        else {
+            return;
+        };
+        if !matches!(clip.asset.media_type, AssetType::Video | AssetType::Audio) {
+            self.status = "select a video or audio clip to cut silence".into();
+            cx.notify();
+            return;
+        }
+        if clip.reverse || clip.keyframes.iter().any(|track| track.property == "speed") {
+            self.status = "silence cutting requires forward constant-speed media".into();
+            cx.notify();
+            return;
+        }
+        let source_duration = clip.source_out() - clip.source_in;
+        if source_duration <= 0.2 {
+            self.status = "clip is too short for silence cutting".into();
+            cx.notify();
+            return;
+        }
+        let path = clip.asset.path.clone();
+        let source_in = clip.source_in;
+        let source_out = clip.source_out();
+        self.status = "analyzing silence...".into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    rustcut::editing::detect_silence_intervals(
+                        &path, source_in, source_out, -35.0, 0.4,
+                    )
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(silences) => {
+                        if silences.is_empty() {
+                            this.status = "no silence detected".into();
+                            cx.notify();
+                            return;
+                        }
+                        let Some((track, clip)) = this
+                            .project()
+                            .find_clip(&selected)
+                            .map(|(t, c)| (t.clone(), c.clone()))
+                        else {
+                            return;
+                        };
+                        let source_duration = clip.source_out() - clip.source_in;
+                        let speed = clip.speed.max(0.000_001);
+                        let mut audible = Vec::new();
+                        let mut cursor = 0.0f64;
+                        for (start, end) in silences {
+                            let start = start.clamp(0.0, source_duration);
+                            let end = end.clamp(0.0, source_duration);
+                            if start > cursor + 0.08 {
+                                audible.push((cursor, start));
+                            }
+                            cursor = cursor.max(end);
+                        }
+                        if cursor < source_duration - 0.08 {
+                            audible.push((cursor, source_duration));
+                        }
+                        if audible.is_empty() {
+                            this.status = "the whole clip is silent".into();
+                            cx.notify();
+                            return;
+                        }
+                        let mut commands = vec![Command::RemoveClip {
+                            clip_id: selected.clone(),
+                        }];
+                        let mut timeline_cursor = clip.timeline_start;
+                        for (index, (start, end)) in audible.iter().enumerate() {
+                            let mut segment = clip.clone();
+                            segment.id = format!("silence-cut-{index}-{}", uuid_like());
+                            segment.name = format!("{} · {}", clip.name, index + 1);
+                            segment.timeline_start = timeline_cursor;
+                            segment.duration = (end - start) / speed;
+                            segment.source_in = clip.source_in + start;
+                            segment.keyframes = rustcut::editing::slice_constant_speed_keyframes(
+                                &clip.keyframes,
+                                *start,
+                                *end,
+                                speed,
+                            );
+                            segment.transition_out = None;
+                            timeline_cursor += segment.duration;
+                            commands.push(Command::AddClip {
+                                track_id: track.id.clone(),
+                                clip: segment,
+                            });
+                        }
+                        let removed_duration = (clip.duration
+                            - audible
+                                .iter()
+                                .map(|(start, end)| (end - start) / speed)
+                                .sum::<f64>())
+                        .max(0.0);
+                        if removed_duration > 0.000_001 {
+                            commands.push(Command::RippleShiftAfter {
+                                at: clip.end(),
+                                delta: -removed_duration,
+                            });
+                        }
+                        this.execute(Command::Batch { commands }, cx);
+                        this.selected_clip = None;
+                        this.multi_selection.clear();
+                        this.status = format!(
+                            "silence removed into {} segments, rippled {:.2}s",
+                            audible.len(),
+                            removed_duration
+                        )
+                        .into();
+                    }
+                    Err(error) => {
+                        this.status = format!("silence analysis failed: {error}").into();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn start_face_blur(&mut self, cx: &mut Context<Self>) {
         // privacy workflow: duplicate the primary clip onto an overlay with
         // an ellipse mask + pixelate, then face-track the mask position so
@@ -2489,6 +2770,15 @@ impl Studio {
             }
             "track" => {
                 self.start_motion_tracking(cx);
+            }
+            "beats" => {
+                self.detect_beats_to_markers(cx);
+            }
+            "detach" => {
+                self.detach_selected_audio(cx);
+            }
+            "cutsilence" => {
+                self.cut_silence_selected(cx);
             }
             "faceblur" => {
                 self.start_face_blur(cx);
@@ -5039,6 +5329,22 @@ impl Studio {
                                     .xsmall()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.start_face_blur(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("detach-audio")
+                                    .label("detach audio")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.detach_selected_audio(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("cut-silence")
+                                    .label("cut silence")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.cut_silence_selected(cx);
                                     })),
                             )
                             .child(

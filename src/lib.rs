@@ -11,6 +11,7 @@ pub mod graph;
 pub mod media;
 pub mod model;
 pub mod multicam;
+pub mod editing;
 pub mod tracking;
 pub mod otio;
 pub mod render;
