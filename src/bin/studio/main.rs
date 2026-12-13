@@ -128,7 +128,7 @@ struct Studio {
     preview_at: f64,
     preview_cache: std::collections::HashMap<u32, std::sync::Arc<gpui::Image>>,
     preview_cache_order: std::collections::VecDeque<u32>,
-    prefetch_in_flight: bool,
+    prefetch_in_flight: std::collections::HashSet<u32>,
     snapping_enabled: bool,
     show_help: bool,
     show_settings: bool,
@@ -283,7 +283,7 @@ impl Studio {
             preview_at: -1.0,
             preview_cache: std::collections::HashMap::new(),
             preview_cache_order: std::collections::VecDeque::new(),
-            prefetch_in_flight: false,
+            prefetch_in_flight: std::collections::HashSet::new(),
             snapping_enabled: true,
             show_help: false,
             show_settings: false,
@@ -636,69 +636,73 @@ impl Studio {
         // sequential playback means the future frames are perfectly
         // predictable, so hiding the ffmpeg latency behind pipelining is the
         // difference between a slideshow and a watchable preview
-        if self.prefetch_in_flight {
-            return;
-        }
+        // pipeline up to three concurrent frame renders — one-at-a-time
+        // prefetch tops out at a few fps because each render costs
+        // 100-700ms while playback needs a frame every 33ms; the cores are
+        // idle either way, so overlapping the ffmpeg spawns is nearly free
+        // throughput
+        const MAX_CONCURRENT: usize = 3;
         let duration = self.duration();
-        let mut target = None;
-        for ahead in [0.15f64, 0.3, 0.45] {
+        for ahead in [0.1f64, 0.2, 0.3, 0.45, 0.6, 0.75] {
+            if self.prefetch_in_flight.len() >= MAX_CONCURRENT {
+                break;
+            }
             let t = self.playhead + ahead;
             if t >= duration {
                 continue;
             }
             let key = (t * 30.0).round() as u32;
-            if !self.preview_cache.contains_key(&key) {
-                target = Some(t);
-                break;
+            if self.preview_cache.contains_key(&key) || self.prefetch_in_flight.contains(&key) {
+                continue;
             }
-        }
-        let Some(time) = target else {
-            return;
-        };
-        self.prefetch_in_flight = true;
-        let project = self.project().clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let config = ExportConfig {
-                        preview_scale: 0.5,
-                        ..ExportConfig::default()
-                    };
-                    render_preview_ppm(&project, time, &config)
-                        .ok()
-                        .and_then(|ppm| parse_ppm_rgba(&ppm))
-                        .and_then(|(width, height, rgba)| {
-                            let buffer = image::RgbaImage::from_raw(width, height, rgba)?;
-                            let mut png = std::io::Cursor::new(Vec::new());
-                            image::DynamicImage::ImageRgba8(buffer)
-                                .write_to(&mut png, image::ImageFormat::Png)
-                                .ok()?;
-                            Some((png.into_inner(), time))
-                        })
-                })
-                .await;
-            this.update(cx, |this, cx| {
-                this.prefetch_in_flight = false;
-                if let Some((bytes, rendered_time)) = result {
-                    let key = (rendered_time * 30.0).round() as u32;
-                    let image =
-                        std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes));
-                    this.preview_cache.insert(key, image);
-                    this.preview_cache_order.push_back(key);
-                    while this.preview_cache_order.len() > 48 {
-                        if let Some(evict) = this.preview_cache_order.pop_front() {
-                            this.preview_cache.remove(&evict);
+            self.prefetch_in_flight.insert(key);
+            let project = self.project().clone();
+            let time = t;
+            cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let config = ExportConfig {
+                            preview_scale: 0.5,
+                            ..ExportConfig::default()
+                        };
+                        render_preview_ppm(&project, time, &config)
+                            .ok()
+                            .and_then(|ppm| parse_ppm_rgba(&ppm))
+                            .and_then(|(width, height, rgba)| {
+                                let buffer = image::RgbaImage::from_raw(width, height, rgba)?;
+                                let mut png = std::io::Cursor::new(Vec::new());
+                                image::DynamicImage::ImageRgba8(buffer)
+                                    .write_to(&mut png, image::ImageFormat::Png)
+                                    .ok()?;
+                                Some((png.into_inner(), time))
+                            })
+                    })
+                    .await;
+                this.update(cx, |this, cx| {
+                    let key = (time * 30.0).round() as u32;
+                    this.prefetch_in_flight.remove(&key);
+                    if let Some((bytes, rendered_time)) = result {
+                        let image = std::sync::Arc::new(gpui::Image::from_bytes(
+                            gpui::ImageFormat::Png,
+                            bytes,
+                        ));
+                        this.preview_cache.insert(key, image);
+                        this.preview_cache_order.push_back(key);
+                        while this.preview_cache_order.len() > 48 {
+                            if let Some(evict) = this.preview_cache_order.pop_front() {
+                                this.preview_cache.remove(&evict);
+                            }
                         }
                     }
-                }
-                if this.playing {
-                    this.prefetch_preview_frames(cx);
-                }
+                    if this.playing {
+                        this.prefetch_preview_frames(cx);
+                    }
+                })
+                .ok();
             })
-            .ok();
-        })
-        .detach();
+            .detach();
+        }
     }
 
     fn render_preview_frame(&mut self, cx: &mut Context<Self>) {
