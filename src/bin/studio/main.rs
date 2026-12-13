@@ -24,7 +24,7 @@ use std::time::Duration;
 const TRACK_HEADER_WIDTH: f32 = 165.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
-actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, EscapeBack,
+actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, SlipLeft, SlipRight, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, EscapeBack,
     SetExportIn,
     SetExportOut,
     ClearExportRange,
@@ -68,6 +68,8 @@ fn main() {
                 KeyBinding::new("shift-backspace", RippleDelete, None),
                 KeyBinding::new("ctrl-d", DuplicateClip, None),
                 KeyBinding::new("ctrl-left", NudgeLeft, None),
+                KeyBinding::new("alt-left", SlipLeft, None),
+                KeyBinding::new("alt-right", SlipRight, None),
                 KeyBinding::new("ctrl-right", NudgeRight, None),
                 KeyBinding::new("ctrl-m", NextMarker, None),
                 KeyBinding::new("ctrl-shift-m", PrevMarker, None),
@@ -1419,6 +1421,11 @@ impl Studio {
                     self.tts_clip(&clip_id, cx);
                 }
             }
+            "slip" => {
+                if let Some(frames) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
+                    self.slip_selected(frames / self.project().frame_rate.max(1.0), cx);
+                }
+            }
             "ctrlselect" => {
                 if let Some(time) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
                     // prefer the topmost visual clip at this time; audio
@@ -1968,6 +1975,13 @@ impl Studio {
             },
             cx,
         );
+    }
+
+    fn slip_selected(&mut self, delta: f64, cx: &mut Context<Self>) {
+        // pro-NLE slip: shift the source window inside a fixed timeline
+        // span — the clip stays put, its content moves (alt+arrows)
+        let Some(clip_id) = self.selected_clip.clone() else { return };
+        self.execute(Command::SlipClip { clip_id, source_delta: delta }, cx);
     }
 
     fn jump_marker(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -5722,6 +5736,12 @@ impl Render for Studio {
             }))
             .on_action(cx.listener(|this, _: &NudgeRight, _, cx| {
                 this.nudge_selected(1.0 / this.project().frame_rate.max(1.0), cx);
+            }))
+            .on_action(cx.listener(|this, _: &SlipLeft, _, cx| {
+                this.slip_selected(-1.0 / this.project().frame_rate.max(1.0), cx);
+            }))
+            .on_action(cx.listener(|this, _: &SlipRight, _, cx| {
+                this.slip_selected(1.0 / this.project().frame_rate.max(1.0), cx);
             }))
             .on_action(cx.listener(|this, _: &NextMarker, _, cx| {
                 this.jump_marker(true, cx);
