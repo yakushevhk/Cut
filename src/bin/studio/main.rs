@@ -4172,6 +4172,7 @@ impl Studio {
                                     .flex_1()
                                     .text_xs()
                                     .text_color(theme.foreground)
+                                    .whitespace_nowrap()
                                     .overflow_hidden()
                                     .child(track.name.clone()),
                             )
