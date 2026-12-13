@@ -84,6 +84,12 @@ The interface adapts when the window narrows:
 - **Editing proxies** — imported video above 1280px wide gets a
   lightweight 640px proxy transcoded in the background (content-keyed
   cache); preview decode uses it, export always uses the original.
+- **Offline media + relink** — clips whose source files were moved or
+  deleted render as red placeholders labelled «(offline)» in the
+  timeline, with a status-bar count on project open. The inspector
+  offers a relink action to point the clip at the file's new location;
+  every clip referencing the same path is repaired at once.
+  ![offline media](screenshots/studio-offline-media.png)
 - **Autosave + crash recovery** — edits mark the project dirty; five
   seconds later it is written to `<project>.autosave.json` (at most every
   10s). Opening a project with a newer autosave transparently recovers it,
