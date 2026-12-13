@@ -5447,6 +5447,34 @@ impl Studio {
                     .items_center()
                     .justify_center()
                     .overflow_hidden()
+                    // first-run guidance: with no media the preview is a
+                    // black void — tell the user what to do instead
+                    .when(self.preview.is_none(), |el| {
+                        let empty = self.project().tracks.iter().all(|t| t.clips.is_empty());
+                        el.child(
+                            v_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(theme.muted_foreground)
+                                        .child(if empty {
+                                            "import media or press +text to start cutting"
+                                        } else {
+                                            "no frame — scrub the playhead"
+                                        }),
+                                )
+                                .when(empty, |col| {
+                                    col.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground.opacity(0.6))
+                                            .child("drop files anywhere on the window"),
+                                    )
+                                }),
+                        )
+                    })
                     .when_some(self.preview.clone(), |el, image| {
                         let img_entity = cx.entity();
                         let canvas_w2 = canvas_w;
