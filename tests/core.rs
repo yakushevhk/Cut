@@ -4997,3 +4997,74 @@ fn primary_inline_text_renders_shadow_and_box() {
     let _ = std::fs::remove_file(&output);
     let _ = std::fs::remove_file(&frame);
 }
+
+#[test]
+fn preview_renders_rotated_overlay_text() {
+    // drawtext cannot rotate, so rotated text previously previewed upright
+    // while export rotated it. The preview must match: 45° rotation turns the
+    // wide text bbox into a square-ish one
+    let mut project = rustcut::model::Project::new("t", "t", 1280, 720, 30.0);
+    let mut text = rustcut::model::Clip::new_text("t1", "ROTATED", 0.0, 2.0);
+    text.transform.rotation_degrees = 45.0;
+    let mut style = rustcut::model::TextStyle::default();
+    style.font_size = 100.0;
+    text.text_style = Some(style);
+    let mut track = rustcut::model::Track {
+        id: "tv".into(),
+        name: "v".into(),
+        kind: rustcut::model::TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![rustcut::model::Clip::new_media(
+            "base",
+            "",
+            rustcut::model::AssetType::Generated,
+            0.0,
+            2.0,
+        )],
+    };
+    track.clips[0].color = Some("red".into());
+    let mut text_track = track.clone();
+    text_track.id = "tt".into();
+    text_track.kind = rustcut::model::TrackKind::Text;
+    text_track.clips = vec![text];
+    project.tracks.push(track);
+    project.tracks.push(text_track);
+    let ppm = rustcut::render::render_preview_ppm(
+        &project,
+        1.0,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .expect("preview renders");
+    // parse ppm raster
+    let mut parts = ppm.splitn(4, |b| *b == b'\n');
+    parts.next(); parts.next(); parts.next();
+    let data = parts.next().expect("raster");
+    let mut min_x = usize::MAX;
+    let mut max_x = 0usize;
+    let mut min_y = usize::MAX;
+    let mut max_y = 0usize;
+    let width = 1280usize;
+    for (i, px) in data.chunks_exact(3).enumerate() {
+        if px[0] > 200 && px[1] > 200 && px[2] > 200 {
+            let x = i % width;
+            let y = i / width;
+            min_x = min_x.min(x); max_x = max_x.max(x);
+            min_y = min_y.min(y); max_y = max_y.max(y);
+        }
+    }
+    assert!(max_x > min_x && max_y > min_y, "no white text pixels found");
+    let w = max_x - min_x;
+    let h = max_y - min_y;
+    let aspect = w as f64 / h.max(1) as f64;
+    assert!(
+        aspect < 2.5,
+        "rotated text bbox {w}x{h} aspect {aspect:.2} — still upright in preview"
+    );
+}

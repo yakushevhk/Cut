@@ -2791,6 +2791,24 @@ pub fn render_preview_ppm(
     }
     for (clip, _) in &media_inputs {
         match clip.asset.media_type {
+            crate::model::AssetType::Generated => {
+                // solid-color clips have no file to open — synthesize the
+                // frame source or ffmpeg fails on the empty path
+                args.extend([
+                    "-f".into(),
+                    "lavfi".into(),
+                    "-t".into(),
+                    "0.2".into(),
+                    "-i".into(),
+                    format!(
+                        "color=c={}:s={}x{}:r={}",
+                        sanitize_color(clip.color.as_deref().unwrap_or("black"), "black"),
+                        project.canvas.width,
+                        project.canvas.height,
+                        format_number(project.frame_rate)
+                    ),
+                ]);
+            }
             crate::model::AssetType::Image => {
                 args.extend([
                     "-loop".into(),
@@ -2888,7 +2906,7 @@ pub fn render_preview_ppm(
                 );
             }
             VisualLayerKind::Text => {
-                push_preview_text_layer(time, &mut parts, &mut current, visual_index, clip);
+                push_preview_text_layer(project, time, &mut parts, &mut current, visual_index, clip);
             }
             VisualLayerKind::Adjustment => {
                 push_preview_adjustment_layer(
@@ -3130,12 +3148,94 @@ fn push_preview_media_layer(
 }
 
 fn push_preview_text_layer(
+    project: &Project,
     time: f64,
     parts: &mut Vec<String>,
     current: &mut String,
     index: usize,
     clip: &Clip,
 ) {
+    let local_time_for_rotation = time - clip.timeline_start;
+    let rotation = animated_property(
+        clip,
+        "transform.rotation_degrees",
+        local_time_for_rotation,
+        clip.transform.rotation_degrees,
+    );
+    if rotation.abs() > 0.000_001 {
+        // drawtext cannot rotate: rasterize the text centered onto a
+        // transparent canvas, then rotate/scale/position it like any
+        // other overlay layer so preview matches export
+        let output_label = format!("pvtext{index}");
+        let style = clip.text_style.clone().unwrap_or_default();
+        let x = animated_property(clip, "transform.x", local_time_for_rotation, clip.transform.x);
+        let y = animated_property(clip, "transform.y", local_time_for_rotation, clip.transform.y);
+        let scale_x = animated_property(
+            clip,
+            "transform.scale_x",
+            local_time_for_rotation,
+            clip.transform.scale_x,
+        )
+        .max(0.01);
+        let scale_y = animated_property(
+            clip,
+            "transform.scale_y",
+            local_time_for_rotation,
+            clip.transform.scale_y,
+        )
+        .max(0.01);
+        let opacity = animated_property(clip, "opacity", local_time_for_rotation, clip.opacity)
+            .clamp(0.0, 1.0);
+        let content = clip
+            .text_content
+            .as_deref()
+            .unwrap_or(clip.asset.path.as_str());
+        let font_file = style
+            .font_file
+            .as_deref()
+            .unwrap_or("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
+        let src = format!("pvtsrc{index}");
+        let fg = format!("pvtfg{index}");
+        parts.push(format!(
+            "color=c=black@0:size={}x{}:rate={},format=rgba,drawtext=fontfile={}:text='{}':fontsize={}:fontcolor={}:borderw={}:bordercolor={}:shadowx={}:shadowy={}:shadowcolor={}:box={}:boxcolor={}:boxborderw={}:line_spacing={}:x={}:y=(h-text_h)/2[{}]",
+            project.canvas.width,
+            project.canvas.height,
+            format_number(project.frame_rate),
+            escape_drawtext(font_file),
+            escape_drawtext(content),
+            format_number(style.font_size.clamp(8.0, 400.0)),
+            sanitize_color(&style.color, "white"),
+            format_number(style.border_width),
+            sanitize_color(&style.border_color, "black@0.75"),
+            format_number(style.shadow_x),
+            format_number(style.shadow_y),
+            sanitize_color(&style.shadow_color, "black@0.6"),
+            if style.box_padding > 0.0 { 1 } else { 0 },
+            sanitize_color(&style.background_color, "black@0"),
+            format_number(style.box_padding),
+            format_number(style.line_spacing),
+            text_align_x_base(style.align),
+            src
+        ));
+        parts.push(format!(
+            "[{src}]rotate='{}*PI/180':c=none,scale=w='max(2,trunc(iw*({})/2)*2)':h='max(2,trunc(ih*({})/2)*2)':eval=frame,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'[{}]",
+            format_number(rotation),
+            format_number(scale_x),
+            format_number(scale_y),
+            format_number(opacity),
+            fg
+        ));
+        parts.push(format!(
+            "[{}][{}]overlay=x='(W-w)/2+({})':y='(H-h)/2+({})'[{}]",
+            current,
+            fg,
+            format_number(x),
+            format_number(y),
+            output_label
+        ));
+        *current = output_label;
+        return;
+    }
     let output_label = format!("pvtext{index}");
     let style = clip.text_style.clone().unwrap_or_default();
     let local_time = time - clip.timeline_start;
