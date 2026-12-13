@@ -4267,6 +4267,49 @@ fn export_speed_ramp_is_frame_exact() {
 }
 
 #[test]
+fn export_reverse_speed_ramp_does_not_deadlock() {
+    // reverse ramps render the reversed intermediate cut to exactly the used
+    // source window; the ramp integral can consume past that window, which
+    // used to seek chunks past EOF — zero frames, concat deadlock. The fix
+    // clamps reads to the probed media end so the export completes.
+    let unique = format!("rustcut-revramp-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].clips[0].duration = 1.0;
+    project.tracks[0].clips[0].reverse = true;
+    project.tracks[0].clips[0].keyframes.push(KeyframeTrack {
+        property: "speed".into(),
+        points: vec![
+            Keyframe {
+                time: 0.0,
+                value: 0.5,
+                easing: Easing::Linear,
+                bezier: None,
+            },
+            Keyframe {
+                time: 1.0,
+                value: 2.0,
+                easing: Easing::Linear,
+                bezier: None,
+            },
+        ],
+    });
+    let output =
+        std::env::temp_dir().join(format!("rustcut-revramp-out-{}.mp4", std::process::id()));
+    rustcut::render::export_project_with_config(
+        &project,
+        &output,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap();
+    let duration = probe_duration(&output);
+    assert!(
+        (duration - 1.0).abs() < 0.08,
+        "reverse speed ramp export must complete at the clip duration, got {duration}"
+    );
+}
+
+#[test]
 fn export_audio_only_project_renders_black_canvas_with_audio() {
     let unique = format!("rustcut-audioonly-{}", std::process::id());
     let media = tiny_media(&unique);

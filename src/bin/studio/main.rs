@@ -871,6 +871,14 @@ impl Studio {
             cx.notify();
             return;
         }
+        // speech-to-text times words in source media time; for speed-
+        // changed or reversed clips those timings would land wrong on the
+        // timeline, so refuse clearly instead of misplacing every caption
+        if clip.reverse || (clip.speed - 1.0).abs() > 0.001 {
+            self.status = "transcribe needs speed 1x, non-reversed clips".into();
+            cx.notify();
+            return;
+        }
         self.transcribing = true;
         self.status = "transcribing…".into();
         cx.notify();

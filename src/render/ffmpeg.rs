@@ -892,7 +892,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 11;
+const CACHE_SCHEMA_VERSION: u32 = 12;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -4650,6 +4650,20 @@ fn render_speed_ramp_intermediate(
     let chunk_duration = (extended_duration / 64.0).max(frame_duration * 4.0).min(0.25);
     let chunk_count = ((extended_duration / chunk_duration).ceil() as usize).clamp(1, 128);
     let has_audio = probe_has_audio(&clip.asset.path)?;
+    // The ramp integral can consume more source than the media actually has
+    // — most visibly for reverse ramps, where the reversed intermediate is
+    // exactly the used window long: chunks then seek at or past EOF, decode
+    // zero frames, and the concat deadlocks waiting for streams that never
+    // produce anything. Clamp every read to the probed media end minus one
+    // frame so each chunk yields at least one frame; the tpad clone below
+    // extends that frame across the shortfall, which is the standard NLE
+    // freeze-on-last-frame behavior for over-consumed sources.
+    let media_end = crate::media::probe_media_lenient(&clip.asset.path)
+        .ok()
+        .map(|info| info.duration)
+        .filter(|duration| duration.is_finite() && *duration > 0.0)
+        .unwrap_or(f64::INFINITY)
+        .min(clip.source_out());
 
     struct RampChunk {
         source_start: f64,
@@ -4667,8 +4681,12 @@ fn render_speed_ramp_intermediate(
             clip.source_in + crate::animation::speed_ramp_source_offset(clip, output_start);
         let source_end =
             clip.source_in + crate::animation::speed_ramp_source_offset(clip, output_end);
-        let source_start = source_start.max(0.0);
-        let source_end = source_end.max(source_start + 0.01);
+        let frame_margin = frame_duration + 0.002;
+        let latest_start = (media_end - frame_margin).max(0.0);
+        let source_start = source_start.max(0.0).min(latest_start);
+        let source_end = source_end
+            .max(source_start + 0.01)
+            .min(media_end.max(source_start + 0.01));
         let source_duration = (source_end - source_start).max(0.01);
         let speed = (source_duration / output_duration).clamp(0.1, 10.0);
         // Slow-motion chunks consume very little source time, often less than
