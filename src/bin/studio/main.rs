@@ -118,6 +118,7 @@ struct Studio {
     context_menu: Option<(f32, f32, String)>,
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
+    last_clip_click: Option<(String, std::time::Instant)>,
     trimming_clip: Option<(String, TrimSide)>,
     timeline_scroll: f32,
     window_width: f32,
@@ -260,6 +261,7 @@ impl Studio {
             context_menu: None,
             ruler_bounds: None,
             dragging_clip: None,
+            last_clip_click: None,
             trimming_clip: None,
             timeline_scroll: 0.0,
             window_width: 1500.0,
@@ -1265,6 +1267,38 @@ impl Studio {
         }
     }
 
+    fn open_project_path(&mut self, path: &str, cx: &mut Context<Self>) {
+        match load_project_recovering(std::path::Path::new(path)) {
+            Ok((project, recovered)) => {
+                self.engine = CommandEngine::new(project);
+                self.project_path = Some(std::path::PathBuf::from(path));
+                self.selected_clip = None;
+                self.multi_selection.clear();
+                self.export_in = None;
+                self.export_out = None;
+                self.playhead = 0.0;
+                self.playing = false;
+                self.preview_at = -1.0;
+                self.preview = None;
+                self.waveforms.clear();
+                self.filmstrips.clear();
+                self.audio_mix_dirty = true;
+                self.audio_mix_ready = false;
+                self.dirty_since = None;
+                self.schedule_pool_proxies(cx);
+                self.status = if recovered {
+                    format!("recovered autosave of {path}").into()
+                } else {
+                    format!("opened {path}").into()
+                };
+            }
+            Err(error) => {
+                self.status = format!("open failed: {error}").into();
+            }
+        }
+        cx.notify();
+    }
+
     fn add_media_at_playhead(&mut self, path: &str, media_type: AssetType, cx: &mut Context<Self>) {
         // first compatible track with room at the playhead; if everything
         // is occupied, a fresh track — inserting never fails with overlaps
@@ -1911,27 +1945,8 @@ impl Studio {
                 if let Some(path) = parts.next() {
                     match load_project_recovering(std::path::Path::new(path)) {
                         Ok((project, recovered)) => {
-                            self.engine = CommandEngine::new(project);
-                            self.project_path = Some(std::path::PathBuf::from(path));
-                            self.selected_clip = None;
-                            self.multi_selection.clear();
-                            self.export_in = None;
-                            self.export_out = None;
-                            self.playhead = 0.0;
-                            self.playing = false;
-                            self.preview_at = -1.0;
-                            self.preview = None;
-                            self.waveforms.clear();
-                            self.filmstrips.clear();
-                            self.audio_mix_dirty = true;
-                            self.audio_mix_ready = false;
-                            self.dirty_since = None;
-                            self.schedule_pool_proxies(cx);
-                            self.status = if recovered {
-                                format!("recovered autosave of {path}").into()
-                            } else {
-                                format!("opened {path}").into()
-                            };
+                            drop((project, recovered));
+                            self.open_project_path(path, cx);
                         }
                         Err(error) => self.status = format!("open failed: {error}").into(),
                     }
@@ -5533,6 +5548,31 @@ impl Studio {
                                         }
                                     } else {
                                         this.text_input_clip = None;
+                                    }
+                                }
+                                // double-click a compound clip opens its nested
+                                // project for editing — the way back is ctrl+o
+                                let is_compound = this
+                                    .project()
+                                    .find_clip(&clip_id)
+                                    .map(|(_, c)| c.asset.media_type == AssetType::Compound)
+                                    .unwrap_or(false);
+                                if is_compound {
+                                    let now = std::time::Instant::now();
+                                    let double = this
+                                        .last_clip_click
+                                        .as_ref()
+                                        .map(|(id, at)| id == &clip_id && now.duration_since(*at).as_millis() < 450)
+                                        .unwrap_or(false);
+                                    this.last_clip_click = Some((clip_id.clone(), now));
+                                    if double {
+                                        if let Some((_, clip)) = this.project().find_clip(&clip_id) {
+                                            let nested = clip.asset.path.clone();
+                                            this.last_clip_click = None;
+                                            this.open_project_path(&nested, cx);
+                                            cx.stop_propagation();
+                                            return;
+                                        }
                                     }
                                 }
                                 if let Some(bounds) = this.timeline_bounds {
