@@ -6747,7 +6747,9 @@ fn escape_drawtext(text: &str) -> String {
             '%' => out.push_str("\\%"),
             '[' => out.push_str("\\["),
             ']' => out.push_str("\\]"),
-            '\n' => out.push_str("\\n"),
+            // drawtext treats a literal newline as a line break; the
+            // backslash-n escape renders as a single collapsed line instead
+            '\n' => out.push('\n'),
             _ => out.push(ch),
         }
     }
