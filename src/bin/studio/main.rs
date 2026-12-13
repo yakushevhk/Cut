@@ -1300,6 +1300,94 @@ impl Studio {
         }
     }
 
+    fn start_face_blur(&mut self, cx: &mut Context<Self>) {
+        // privacy workflow: duplicate the primary clip onto an overlay with
+        // an ellipse mask + pixelate, then face-track the mask position so
+        // the blur follows faces through the shot
+        let Some(primary_track) = self.project().primary_video_track().cloned() else {
+            self.status = "face blur requires a primary video track".into();
+            cx.notify();
+            return;
+        };
+        let Some(source_clip) = primary_track
+            .ordered_clips()
+            .into_iter()
+            .find(|clip| clip.enabled && clip.timeline_start <= self.playhead && self.playhead < clip.end())
+            .cloned()
+        else {
+            self.status = "no primary video clip at playhead".into();
+            cx.notify();
+            return;
+        };
+        let overlay_track = self
+            .project()
+            .tracks
+            .iter()
+            .find(|track| {
+                track.id != primary_track.id
+                    && matches!(track.kind, rustcut::model::TrackKind::Video | rustcut::model::TrackKind::Sticker)
+                    && !track.locked
+            })
+            .cloned();
+        let mut commands = Vec::new();
+        let track_id = if let Some(track) = &overlay_track {
+            track.id.clone()
+        } else {
+            let track_id = format!("face-blur-track-{}", uuid_like());
+            commands.push(Command::AddTrack {
+                track: rustcut::model::Track {
+                    id: track_id.clone(),
+                    name: "Face blur".into(),
+                    kind: rustcut::model::TrackKind::Video,
+                    muted: false,
+                    visible: true,
+                    solo: false,
+                    locked: false,
+                    volume: 1.0,
+                    volume_keyframes: Vec::new(),
+                    ducking: 0.0,
+                    height: 42.0,
+                    clips: Vec::new(),
+                },
+                index: None,
+            });
+            track_id
+        };
+        let mut blur_clip = source_clip.clone();
+        blur_clip.id = format!("face-blur-{}", uuid_like());
+        blur_clip.name = "Tracked face blur".into();
+        blur_clip.transition_out = None;
+        blur_clip.volume = 0.0;
+        blur_clip.mask = Some(rustcut::model::Mask {
+            kind: rustcut::model::MaskKind::Ellipse,
+            x: 0.5,
+            y: 0.5,
+            width: 0.16,
+            height: 0.16,
+            feather: 0.04,
+            rotation_degrees: 0.0,
+            points: Vec::new(),
+            invert: false,
+        });
+        blur_clip.effects.clear();
+        blur_clip.effects.push(rustcut::model::Effect {
+            id: format!("fx-{}", uuid_like()),
+            kind: rustcut::model::EffectKind::Pixelate,
+            enabled: true,
+            params: serde_json::json!({"size": 18.0}),
+        });
+        let blur_clip_id = blur_clip.id.clone();
+        commands.push(Command::AddClip {
+            track_id,
+            clip: blur_clip,
+        });
+        self.execute(Command::Batch { commands }, cx);
+        self.selected_clip = Some(blur_clip_id);
+        self.status = "tracking faces for blur...".into();
+        cx.notify();
+        self.start_motion_tracking_mask(cx);
+    }
+
     fn start_planar_tracking(&mut self, cx: &mut Context<Self>) {
         // multi-point planar tracking: follows a textured surface patch
         // through the clip and writes corner-pin keyframes, so overlays can
@@ -2401,6 +2489,9 @@ impl Studio {
             }
             "track" => {
                 self.start_motion_tracking(cx);
+            }
+            "faceblur" => {
+                self.start_face_blur(cx);
             }
             "trackplanar" => {
                 self.start_planar_tracking(cx);
@@ -4940,6 +5031,14 @@ impl Studio {
                                     .xsmall()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.start_planar_tracking(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("face-blur")
+                                    .label("blur faces")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.start_face_blur(cx);
                                     })),
                             )
                             .child(
