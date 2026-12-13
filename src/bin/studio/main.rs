@@ -126,7 +126,7 @@ struct Studio {
     px_per_second: f32,
     preview: Option<ImageSource>,
     preview_at: f64,
-    preview_cache: std::collections::HashMap<u32, std::sync::Arc<gpui::Image>>,
+    preview_cache: std::collections::HashMap<u32, std::sync::Arc<gpui::RenderImage>>,
     preview_cache_order: std::collections::VecDeque<u32>,
     prefetch_in_flight: std::collections::HashSet<u32>,
     snapping_enabled: bool,
@@ -668,25 +668,13 @@ impl Studio {
                         };
                         render_preview_ppm(&project, time, &config)
                             .ok()
-                            .and_then(|ppm| parse_ppm_rgba(&ppm))
-                            .and_then(|(width, height, rgba)| {
-                                let buffer = image::RgbaImage::from_raw(width, height, rgba)?;
-                                let mut png = std::io::Cursor::new(Vec::new());
-                                image::DynamicImage::ImageRgba8(buffer)
-                                    .write_to(&mut png, image::ImageFormat::Png)
-                                    .ok()?;
-                                Some((png.into_inner(), time))
-                            })
+                            .and_then(|ppm| ppm_to_render_image(&ppm).map(|img| (img, time)))
                     })
                     .await;
                 this.update(cx, |this, cx| {
                     let key = (time * 30.0).round() as u32;
                     this.prefetch_in_flight.remove(&key);
-                    if let Some((bytes, rendered_time)) = result {
-                        let image = std::sync::Arc::new(gpui::Image::from_bytes(
-                            gpui::ImageFormat::Png,
-                            bytes,
-                        ));
+                    if let Some((image, _rendered_time)) = result {
                         this.preview_cache.insert(key, image);
                         this.preview_cache_order.push_back(key);
                         while this.preview_cache_order.len() > 48 {
@@ -734,22 +722,12 @@ impl Studio {
                     };
                     render_preview_ppm(&project, time, &config)
                         .ok()
-                        .and_then(|ppm| parse_ppm_rgba(&ppm))
-                        .and_then(|(width, height, rgba)| {
-                            let buffer = image::RgbaImage::from_raw(width, height, rgba)?;
-                            let mut png = std::io::Cursor::new(Vec::new());
-                            image::DynamicImage::ImageRgba8(buffer)
-                                .write_to(&mut png, image::ImageFormat::Png)
-                                .ok()?;
-                            Some((png.into_inner(), time))
-                        })
+                        .and_then(|ppm| ppm_to_render_image(&ppm).map(|img| (img, time)))
                 })
                 .await;
             this.update(cx, |this, cx| {
                 this.render_in_flight = false;
-                if let Some((bytes, rendered_time)) = result {
-                    let image =
-                        std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes));
+                if let Some((image, rendered_time)) = result {
                     let key = (rendered_time * 30.0).round() as u32;
                     this.preview_cache.insert(key, image.clone());
                     this.preview_cache_order.push_back(key);
@@ -758,7 +736,7 @@ impl Studio {
                             this.preview_cache.remove(&evict);
                         }
                     }
-                    this.preview = Some(image.into());
+                    this.preview = Some(gpui::ImageSource::Render(image));
                     this.preview_at = rendered_time;
                     cx.notify();
                 }
@@ -9605,6 +9583,20 @@ fn format_timecode(seconds: f64, frame_rate: f64) -> String {
     let secs = (total % 60.0).floor() as u32;
     let frames = (total.fract() * frame_rate).floor() as u32;
     format!("{hours:02}:{minutes:02}:{secs:02}:{frames:02}")
+}
+
+// zero-copy frame path: build a gpui RenderImage directly in its native
+// BGRA layout instead of encoding PNG and letting gpui decode it back —
+// the roundtrip cost 15-50ms per preview frame for zero benefit
+fn ppm_to_render_image(ppm: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    let (width, height, rgba) = parse_ppm_rgba(ppm)?;
+    let mut data = image::RgbaImage::from_raw(width, height, rgba)?;
+    for pixel in data.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Some(std::sync::Arc::new(gpui::RenderImage::new(
+        smallvec::SmallVec::from_elem(image::Frame::new(data), 1),
+    )))
 }
 
 fn parse_ppm_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
