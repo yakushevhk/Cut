@@ -3503,8 +3503,22 @@ fn append_visual_composite_filters(
                     "[{input_label}]{}[{adjusted_label}]",
                     filters.join(",")
                 ));
+                // blend mis-negotiates when the inputs disagree on pixel
+                // format, and corrupts RGB when the top input carries alpha
+                // — same treatment as the overlay blend path
+                let base_fmt = format!("{base_label}f");
+                let adj_fmt = format!("{adjusted_label}f");
+                parts.push(format!("[{base_label}]format=rgba[{base_fmt}]"));
+                // effects like pixelate run a downscale/upscale roundtrip
+                // whose truncation loses a few pixels (1280 -> 1248); the
+                // blend below demands matching sizes, so snap the adjusted
+                // chain back to the canvas first
                 parts.push(format!(
-                    "[{base_label}][{adjusted_label}]blend=all_mode=normal:all_opacity={}:enable='between(t,{},{})'[{}]",
+                    "[{adjusted_label}]scale={}:{},format=rgba,colorchannelmixer=aa=1[{adj_fmt}]",
+                    project.canvas.width, project.canvas.height
+                ));
+                parts.push(format!(
+                    "[{base_fmt}][{adj_fmt}]blend=all_mode=normal:all_opacity={}:enable='between(t,{},{})'[{}]",
                     format_number(opacity),
                     format_number(clip.timeline_start),
                     format_number(clip.end()),
@@ -5692,7 +5706,40 @@ pub fn adjustment_effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64)
                     filters.push(format!("lut3d=file={}", path));
                 }
             }
-            _ => {}
+            _ => {
+                // Adjustment layers accept the layer-agnostic visual effects
+                // too — dropping them silently makes the layer look applied
+                // in the inspector while the export ignores it. Per-clip
+                // geometry/timing effects (stabilize, fades, chroma key,
+                // corner pin, stroke...) stay meaningless on adjustments.
+                use EffectKind::*;
+                if matches!(
+                    &effect.kind,
+                    Amplify
+                        | ChromaticAberration
+                        | Deflicker
+                        | Dehaze
+                        | Deinterlace
+                        | EdgeDetect
+                        | Emboss
+                        | Glitch
+                        | LensDistortion
+                        | Levels
+                        | LiftGammaGain
+                        | Mirror
+                        | MotionBlur
+                        | OldFilm
+                        | Pixelate
+                        | Posterize
+                        | Scanlines
+                        | SkinSmooth
+                        | Vhs
+                ) {
+                    let mut proxy = clip.clone();
+                    proxy.effects = vec![effect.clone()];
+                    filters.extend(effect_filters(&proxy, time_origin, frame_rate));
+                }
+            }
         }
     }
     filters
