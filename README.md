@@ -124,7 +124,7 @@ Exported result — a frame from the actual H.264 export of the project above (F
 Install FFmpeg plus ALSA development files used by the audio playback backend:
 
 ```bash
-sudo apt-get install -y ffmpeg pkg-config libasound2-dev
+sudo apt-get install -y ffmpeg pkg-config libasound2-dev cmake g++ libclang-dev
 ```
 
 ## Current state
@@ -147,6 +147,7 @@ Implemented:
 - constant-speed rate stretching plus speed ramps with piecewise source-time integration, transition-handle support, and reverse speed-ramp preprocessing/export
 - composited realtime preview using persistent FFmpeg raw-video streaming, adaptive preview scale, safe guides, RGB histogram scopes, filmstrip thumbnails, waveform lanes, in/out range loop playback, JKL shuttle, reverse playback, scrubbing audio snippets, scrubbed-frame preview caching, and cached rodio audio synchronized to transport direction/speed
 - multitrack audio mixing with pan, fades, clip/track/master automation including keyframed pan, waveform synchronization, sidechain ducking, noise gate, deesser, voice enhancement, noise reduction, pitch shift, reverb, chorus/flanger/tremolo/vibrato/distortion, parametric EQ, stereo width, audio echo, bitcrusher, curved audio fades, bass/treble/compressor/loudness effects, overlay-video audio, reverse playback audio, audio-only file export, and black-canvas export of audio-only projects
+- lottie vector animation clips (rlottie-rasterized with alpha), stream-copy passthrough export for pure cuts, screen recording straight into the media bin, network stream (http/rtsp/rtmp) import
 - text titles, captions/SRT/WebVTT import/export plus optional local whisper.cpp auto-caption transcription and optional Piper/espeak text-to-speech, lower thirds, alignment, font selection, border/shadow/background/line spacing, and animated fade/slide/pop presets
 - social canvas presets, project settings, generated stickers/shapes, freeze-frame image assets, PiP position presets, grid arrangement, export watermarks, marker export and CSV/timecode marker import
 - auto-captions from speech (faster-whisper, word-chunked tiktok-style or karaoke one-clip-per-word modes with pop-in animation), ffmpeg-flite text-to-speech narrating text clips onto audio tracks, voice presets (chipmunk/deep/robot/radio), heart/diamond masks, clip color labels, clip rename, duplicate track, relink offline media, loop playback within in/out points, png frame snapshot export, slip editing via alt+arrows, and composition guides with vertical-platform safe zones
