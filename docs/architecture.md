@@ -32,6 +32,26 @@ silently masks pipeline fixes.
 
 ## Editing workflow coverage
 
+- **Word-by-word karaoke captions** — the words button next to transcribe
+  emits one caption clip per spoken word with exact whisper word timings
+  (tiktok-style single-word pop-in captions). Short-word durations are not
+  clamped upward: a 0.3s minimum used to stretch sub-0.3s words into their
+  neighbors, overlap the track, and get the entire caption batch rejected
+  by validation — measured as zero clips added before the fix
+- **Text-to-speech** — see below
+- **Loop playback within in/out points** — ctrl+l toggles looping; the
+  playhead wraps to the in-point when passing the out-point instead of
+  stopping (verified: oscillating playhead samples)
+- **Clip rename** — the inspector name field is editable; renames coalesce
+  into a single undo step per clip and programmatic sync cannot feedback-
+  loop into spurious edits
+- **PNG frame snapshot** — png in the export format cycle renders the
+  exact playhead frame at full canvas resolution
+- **Duplicate track** — ⧉ in the track header clones the lane with all
+  clips (ids remapped) one position down
+
+## Editing workflow coverage
+
 - **Fit modes in the inspector** — fit / fill / blur-fill / stretch cycle
   per clip; blur-fill replaces letterbox black with a blurred copy of the
   video itself (vertical phone footage in landscape timelines)

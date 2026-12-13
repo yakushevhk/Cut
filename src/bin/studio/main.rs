@@ -24,7 +24,7 @@ use std::time::Duration;
 const TRACK_HEADER_WIDTH: f32 = 165.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
-actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, SlipLeft, SlipRight, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, EscapeBack,
+actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, SlipLeft, SlipRight, ToggleLoop, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, EscapeBack,
     SetExportIn,
     SetExportOut,
     ClearExportRange,
@@ -70,6 +70,7 @@ fn main() {
                 KeyBinding::new("ctrl-left", NudgeLeft, None),
                 KeyBinding::new("alt-left", SlipLeft, None),
                 KeyBinding::new("alt-right", SlipRight, None),
+                KeyBinding::new("ctrl-l", ToggleLoop, None),
                 KeyBinding::new("ctrl-right", NudgeRight, None),
                 KeyBinding::new("ctrl-m", NextMarker, None),
                 KeyBinding::new("ctrl-shift-m", PrevMarker, None),
@@ -133,6 +134,8 @@ struct Studio {
     offline_media: std::collections::HashSet<String>,
     text_input: Entity<InputState>,
     text_input_clip: Option<String>,
+    rename_input: Entity<InputState>,
+    rename_input_clip: Option<String>,
     export_progress: Option<Arc<rustcut::render::ffmpeg::ExportProgress>>,
     export_in: Option<f64>,
     export_out: Option<f64>,
@@ -146,6 +149,7 @@ struct Studio {
     _text_sub: Subscription,
     playback_anchor: Option<(std::time::Instant, f64)>,
     playback_rate: f64,
+    loop_playback: bool,
     render_in_flight: bool,
     control_rx: std::sync::mpsc::Receiver<String>,
     opacity_slider: Entity<SliderState>,
@@ -197,7 +201,25 @@ impl Studio {
                         this.execute(Command::SetTextContent { clip_id, text: value }, cx);
                     }
         });
-        let mut subs = Vec::new();
+        let rename_input = cx.new(|cx| InputState::new(window, cx).placeholder("clip name"));
+        let rename_sub = cx.subscribe(&rename_input, |this, _state, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change)
+                && let Some(clip_id) = this.rename_input_clip.clone()
+                    && this.selected_clip.as_deref() == Some(clip_id.as_str()) {
+                        let value = this.rename_input.read(cx).value().to_string();
+                        // guard against programmatic sync loops: only execute
+                        // when the name actually differs from the clip's
+                        let unchanged = this
+                            .project()
+                            .find_clip(&clip_id)
+                            .map(|(_, clip)| clip.name == value || (clip.name.is_empty() && clip.id == value))
+                            .unwrap_or(true);
+                        if !value.trim().is_empty() && !unchanged {
+                            this.execute(Command::RenameClip { clip_id, name: value }, cx);
+                        }
+                    }
+        });
+        let mut subs = vec![rename_sub];
         subs.push(cx.subscribe(&opacity_slider, |this, _state, event: &SliderEvent, cx| {
             if matches!(event, SliderEvent::Change(_))
                 && let Some(clip_id) = this.selected_clip.clone() {
@@ -254,6 +276,8 @@ impl Studio {
             offline_media: std::collections::HashSet::new(),
             text_input,
             text_input_clip: None,
+            rename_input,
+            rename_input_clip: None,
             export_progress: None,
             export_in: None,
             export_out: None,
@@ -267,6 +291,7 @@ impl Studio {
             _text_sub: text_sub,
             playback_anchor: None,
             playback_rate: 1.0,
+            loop_playback: false,
             render_in_flight: false,
             control_rx: spawn_control_listener(),
             opacity_slider,
@@ -343,6 +368,25 @@ impl Studio {
                             let duration = this.duration();
                             if duration > 0.0 {
                                 let raw = anchor + instant.elapsed().as_secs_f64() * this.playback_rate;
+                                // loop playback within in/out points: reaching
+                                // the out-point jumps back to the in-point
+                                // instead of stopping (toggle: ctrl+l)
+                                if this.loop_playback
+                                    && let (Some(in_point), Some(out_point)) =
+                                        (this.export_in, this.export_out)
+                                    && out_point > in_point
+                                {
+                                    if raw >= out_point {
+                                        this.playback_anchor = Some((
+                                            std::time::Instant::now(),
+                                            in_point,
+                                        ));
+                                        this.playhead = in_point;
+                                        this.render_preview_frame(cx);
+                                        cx.notify();
+                                        return;
+                                    }
+                                }
                                 if raw >= duration {
                                     // CapCut stops at the end of the timeline instead of looping
                                     this.playhead = duration;
@@ -1420,6 +1464,10 @@ impl Studio {
                 }
             }
             "save" => self.save_project(cx),
+            "loop" => {
+                self.loop_playback = !self.loop_playback;
+                cx.notify();
+            }
             "export" => self.export_project_headless(cx),
             "fmt" => {
                 if let Some(format) = parts.next() {
@@ -3434,12 +3482,10 @@ impl Studio {
                     clip.timeline_start, clip.duration, clip.speed
                 );
                 let effects_count = clip.effects.len();
-                column = column.child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.foreground)
-                        .child(clip_name),
-                );
+                // the clip name doubles as the rename editor — type and the
+                // clip is renamed on every change
+                let _ = clip_name;
+                column = column.child(Input::new(&self.rename_input).small().w_full());
                 if clip.text_content.is_some() {
                     column = column.child(Input::new(&self.text_input).small().w_full());
                     if let Some(style) = &clip.text_style {
@@ -5818,6 +5864,31 @@ impl Studio {
 
 impl Render for Studio {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // keep the rename input bound to the selected clip no matter how the
+        // selection changed (click, control channel, undo) — otherwise it
+        // either edits the wrong clip or shows a stale name
+        let selected = self.selected_clip.clone();
+        if selected != self.rename_input_clip {
+            let name = selected
+                .as_deref()
+                .and_then(|id| self.project().find_clip(id))
+                .map(|(_, clip)| {
+                    if clip.name.is_empty() {
+                        clip.id.clone()
+                    } else {
+                        clip.name.clone()
+                    }
+                })
+                .unwrap_or_default();
+            self.rename_input_clip = selected;
+            let current = self.rename_input.read(cx).value().to_string();
+            if current != name {
+                self.rename_input.update(cx, |state, cx| {
+                    state.set_value(name, window, cx);
+                });
+            }
+        }
+
         let theme = cx.theme();
         let width: f32 = window.bounds().size.width.into();
         self.window_width = width;
@@ -6043,6 +6114,15 @@ impl Render for Studio {
             }))
             .on_action(cx.listener(|this, _: &SlipRight, _, cx| {
                 this.slip_selected(1.0 / this.project().frame_rate.max(1.0), cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleLoop, _, cx| {
+                this.loop_playback = !this.loop_playback;
+                this.status = if this.loop_playback {
+                    "loop playback: on (within in/out points)".into()
+                } else {
+                    "loop playback: off".into()
+                };
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &NextMarker, _, cx| {
                 this.jump_marker(true, cx);
