@@ -8423,11 +8423,22 @@ impl Studio {
                                 return;
                             }
                         }
+                        // pressed_button is unreliable mid-drag in this gpui
+                        // build (drops to None on some moves) — once a band
+                        // is active, keep updating it until mouse-up
+                        if let Some((px0, py0, _, _)) = this.marquee {
+                            let x1: f32 = event.position.x.into();
+                            let y1: f32 = event.position.y.into();
+                            this.marquee = Some((px0, py0, x1, y1));
+                            cx.notify();
+                            return;
+                        }
                         // iMovie-style skimming: hovering the timeline while paused
                         // moves the playhead to the hovered time
                         if !this.playing
                             && !this.scrubbing
                             && this.marquee.is_none()
+                            && event.pressed_button.is_none()
                             && this.dragging_clip.is_none()
                             && this.trimming_clip.is_none()
                             && let Some(bounds) = this.timeline_bounds {
@@ -9207,6 +9218,26 @@ impl Render for Studio {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    // root-level press capture for the marquee — direct
+                    // handlers inside the scrollable timeline rows never
+                    // receive mouse-down hits, but every press bubbles here.
+                    // only arm when the press lands inside the rows area
+                    if let Some(bounds) = this.timeline_bounds {
+                        let within_x = event.position.x >= bounds.origin.x
+                            && event.position.x <= bounds.origin.x + bounds.size.width;
+                        let within_y = event.position.y >= bounds.origin.y
+                            && event.position.y <= bounds.origin.y + bounds.size.height;
+                        if within_x && within_y {
+                            this.press_pos =
+                                Some((event.position.x.into(), event.position.y.into()));
+                        }
+                    }
+                    cx.notify();
+                }),
+            )
             .child(self.title_bar(cx))
             .child(
                 h_flex()
