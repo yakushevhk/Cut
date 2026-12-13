@@ -2,7 +2,7 @@
 //! by the auto-cut-editing workflows.
 
 use crate::model::{Keyframe, KeyframeTrack};
-use std::process::{Command as ProcessCommand, Stdio};
+use std::process::Command as ProcessCommand;
 
 pub fn detect_silence_intervals(
     path: &str,

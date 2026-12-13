@@ -2,7 +2,7 @@
 //! rate and cross-correlate to estimate the recording offset, so clips shot
 //! simultaneously can be aligned on the timeline automatically.
 
-use std::process::{Command as ProcessCommand, Stdio};
+use std::process::Command as ProcessCommand;
 
 fn decode_mono_samples(
     path: &str,
