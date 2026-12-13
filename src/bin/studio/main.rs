@@ -128,6 +128,7 @@ struct Studio {
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
     last_clip_click: Option<(String, std::time::Instant)>,
+    motion_track_mask_target: bool,
     trimming_clip: Option<(String, TrimSide)>,
     timeline_scroll: f32,
     window_width: f32,
@@ -271,6 +272,7 @@ impl Studio {
             ruler_bounds: None,
             dragging_clip: None,
             last_clip_click: None,
+            motion_track_mask_target: false,
             trimming_clip: None,
             timeline_scroll: 0.0,
             window_width: 1500.0,
@@ -1298,6 +1300,124 @@ impl Studio {
         }
     }
 
+    fn start_planar_tracking(&mut self, cx: &mut Context<Self>) {
+        // multi-point planar tracking: follows a textured surface patch
+        // through the clip and writes corner-pin keyframes, so overlays can
+        // be pinned to a moving/rotating plane like a screen or sign
+        let Some(selected) = self.selected_clip.clone() else {
+            self.status = "select a clip to planar track".into();
+            cx.notify();
+            return;
+        };
+        let project = self.project().clone();
+        let Some((target_track, target_clip)) = project
+            .find_clip(&selected)
+            .map(|(track, clip)| (track.clone(), clip.clone()))
+        else {
+            return;
+        };
+        let Some(primary_track) = project.primary_video_track() else {
+            self.status = "planar tracking requires a primary video track".into();
+            cx.notify();
+            return;
+        };
+        let target_is_primary = target_track.id == primary_track.id;
+        let source_clip = if target_is_primary {
+            target_clip.clone()
+        } else {
+            let Some(source) = primary_track.ordered_clips().into_iter().find(|clip| {
+                clip.enabled
+                    && clip.timeline_start <= self.playhead
+                    && self.playhead < clip.end()
+            }) else {
+                self.status = "no primary video clip at playhead for planar tracking".into();
+                cx.notify();
+                return;
+            };
+            let mut analysis = source.clone();
+            analysis.source_in +=
+                (target_clip.timeline_start - source.timeline_start).max(0.0) * source.speed;
+            analysis.duration = target_clip.duration;
+            analysis
+        };
+        if source_clip.asset.media_type != AssetType::Video {
+            self.status = "planar tracking source must be video".into();
+            cx.notify();
+            return;
+        }
+        let frame_rate = project.frame_rate;
+        self.status = "planar tracking...".into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    rustcut::tracking::track_planar_motion(
+                        &source_clip,
+                        frame_rate,
+                        None,
+                        (0.36, 0.36),
+                    )
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok((tracked, confidence)) => {
+                        if let Some((_, clip)) = this
+                            .project()
+                            .find_clip(&selected)
+                            .map(|(t, c)| (t.clone(), c.clone()))
+                        {
+                            let mut keyframes = clip.keyframes.clone();
+                            keyframes.retain(|track| {
+                                !track.property.starts_with("effect.corner_pin.")
+                            });
+                            keyframes.extend(tracked);
+                            let mut effects = clip.effects.clone();
+                            if !effects
+                                .iter()
+                                .any(|effect| effect.kind == rustcut::model::EffectKind::CornerPin)
+                            {
+                                effects.push(rustcut::model::Effect {
+                                    id: format!("fx-{}", uuid_like()),
+                                    kind: rustcut::model::EffectKind::CornerPin,
+                                    enabled: true,
+                                    params: serde_json::json!({"x0": 0.0, "y0": 0.0, "x1": 1.0, "y1": 0.0, "x2": 0.0, "y2": 1.0, "x3": 1.0, "y3": 1.0}),
+                                });
+                            }
+                            this.execute(
+                                Command::Batch {
+                                    commands: vec![
+                                        Command::SetEffects {
+                                            clip_id: selected.clone(),
+                                            effects,
+                                        },
+                                        Command::SetKeyframes {
+                                            clip_id: selected.clone(),
+                                            keyframes,
+                                        },
+                                    ],
+                                },
+                                cx,
+                            );
+                            this.status = format!(
+                                "planar tracking applied to corner pin (confidence {:.0}%)",
+                                confidence * 100.0
+                            )
+                            .into();
+                        }
+                    }
+                    Err(error) => {
+                        this.status = format!("planar tracking failed: {error}").into();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn multicam_sync_selected(&mut self, cx: &mut Context<Self>) {
         // cross-correlate the angles' audio and shift clips so simultaneous
         // recordings line up — the reference is the topmost selected angle
@@ -1590,6 +1710,13 @@ impl Studio {
         self.start_motion_tracking_mode(false, cx);
     }
 
+    fn start_motion_tracking_mask(&mut self, cx: &mut Context<Self>) {
+        // face-track but write the motion into the selected clip's mask
+        // position instead of its transform — the face-blur workflow
+        self.motion_track_mask_target = true;
+        self.start_motion_tracking_mode(true, cx);
+    }
+
     fn start_motion_tracking_mode(&mut self, face: bool, cx: &mut Context<Self>) {
         // template-track the primary video's motion and apply it to the
         // selected clip: inverted (stabilize) when the selection IS the
@@ -1686,35 +1813,121 @@ impl Studio {
             this.update(cx, |this, cx| {
                 match result {
                     Ok((tracked, confidence)) => {
+                        let mask_target = this.motion_track_mask_target;
+                        this.motion_track_mask_target = false;
                         if let Some((_, clip)) = this
                             .project()
                             .find_clip(&selected)
                             .map(|(t, c)| (t.clone(), c.clone()))
                         {
-                            let mut keyframes = clip.keyframes.clone();
-                            keyframes.retain(|track| {
-                                !matches!(
-                                    track.property.as_str(),
-                                    "transform.x"
-                                        | "transform.y"
-                                        | "transform.scale_x"
-                                        | "transform.scale_y"
-                                        | "transform.rotation_degrees"
+                            if mask_target {
+                                let Some(mask) = clip.mask.clone() else {
+                                    this.status = "selected clip has no mask to track".into();
+                                    cx.notify();
+                                    return;
+                                };
+                                let canvas_w = this.project().canvas.width.max(1) as f64;
+                                let canvas_h = this.project().canvas.height.max(1) as f64;
+                                let base_rotation = clip.transform.rotation_degrees;
+                                let mut converted = Vec::new();
+                                for track in tracked {
+                                    match track.property.as_str() {
+                                        "transform.x" => converted.push(rustcut::model::KeyframeTrack {
+                                            property: "mask.x".into(),
+                                            points: track
+                                                .points
+                                                .into_iter()
+                                                .map(|mut point| {
+                                                    point.value = mask.x
+                                                        + (point.value - clip.transform.x) / canvas_w;
+                                                    point
+                                                })
+                                                .collect(),
+                                        }),
+                                        "transform.y" => converted.push(rustcut::model::KeyframeTrack {
+                                            property: "mask.y".into(),
+                                            points: track
+                                                .points
+                                                .into_iter()
+                                                .map(|mut point| {
+                                                    point.value = mask.y
+                                                        + (point.value - clip.transform.y) / canvas_h;
+                                                    point
+                                                })
+                                                .collect(),
+                                        }),
+                                        "transform.scale_x" => converted.push(rustcut::model::KeyframeTrack {
+                                            property: "mask.width".into(),
+                                            points: track
+                                                .points
+                                                .into_iter()
+                                                .map(|mut point| {
+                                                    point.value = mask.width
+                                                        * (point.value / clip.transform.scale_x.max(0.000_001));
+                                                    point
+                                                })
+                                                .collect(),
+                                        }),
+                                        "transform.rotation_degrees" => converted.push(rustcut::model::KeyframeTrack {
+                                            property: "mask.rotation".into(),
+                                            points: track
+                                                .points
+                                                .into_iter()
+                                                .map(|mut point| {
+                                                    point.value = mask.rotation_degrees + point.value - base_rotation;
+                                                    point
+                                                })
+                                                .collect(),
+                                        }),
+                                        _ => {}
+                                    }
+                                }
+                                let mut keyframes = clip.keyframes.clone();
+                                keyframes.retain(|track| {
+                                    !matches!(
+                                        track.property.as_str(),
+                                        "mask.x" | "mask.y" | "mask.width" | "mask.height" | "mask.rotation"
+                                    )
+                                });
+                                keyframes.extend(converted);
+                                this.execute(
+                                    Command::SetKeyframes {
+                                        clip_id: selected.clone(),
+                                        keyframes,
+                                    },
+                                    cx,
+                                );
+                                this.status = format!(
+                                    "face tracking applied to mask (confidence {:.0}%)",
+                                    confidence * 100.0
                                 )
-                            });
-                            keyframes.extend(tracked);
-                            this.execute(
-                                Command::SetKeyframes {
-                                    clip_id: selected.clone(),
-                                    keyframes,
-                                },
-                                cx,
-                            );
-                            this.status = format!(
-                                "motion tracking applied (confidence {:.0}%)",
-                                confidence * 100.0
-                            )
-                            .into();
+                                .into();
+                            } else {
+                                let mut keyframes = clip.keyframes.clone();
+                                keyframes.retain(|track| {
+                                    !matches!(
+                                        track.property.as_str(),
+                                        "transform.x"
+                                            | "transform.y"
+                                            | "transform.scale_x"
+                                            | "transform.scale_y"
+                                            | "transform.rotation_degrees"
+                                    )
+                                });
+                                keyframes.extend(tracked);
+                                this.execute(
+                                    Command::SetKeyframes {
+                                        clip_id: selected.clone(),
+                                        keyframes,
+                                    },
+                                    cx,
+                                );
+                                this.status = format!(
+                                    "motion tracking applied (confidence {:.0}%)",
+                                    confidence * 100.0
+                                )
+                                .into();
+                            }
                         }
                     }
                     Err(error) => {
@@ -2188,6 +2401,9 @@ impl Studio {
             }
             "track" => {
                 self.start_motion_tracking(cx);
+            }
+            "trackplanar" => {
+                self.start_planar_tracking(cx);
             }
             "trackface" => {
                 self.start_motion_tracking_mode(true, cx);
@@ -4716,6 +4932,14 @@ impl Studio {
                                     .xsmall()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.start_motion_tracking(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("motion-track-planar")
+                                    .label("track planar")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.start_planar_tracking(cx);
                                     })),
                             )
                             .child(
