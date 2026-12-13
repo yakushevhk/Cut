@@ -850,7 +850,12 @@ impl Studio {
                 format!("cap-{}", uuid_simple()),
                 caption.text,
                 caption.start + time_offset,
-                (caption.end - caption.start).max(0.3),
+                // no minimum-duration clamping here: word-by-word captions
+                // are often 0.1-0.2s, and stretching them past the next
+                // caption's start overlaps the track and the whole batch
+                // gets rejected by validation (measured: words mode added
+                // zero clips before this fix)
+                caption.end - caption.start,
             );
             // the short-form caption look: a quick scale pop-in at the head
             // of every caption, as ordinary editable keyframes
@@ -1455,6 +1460,11 @@ impl Studio {
                     if let Some(id) = found {
                         self.multi_selection = vec![id];
                     }
+                }
+            }
+            "words" => {
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    self.transcribe_clip_mode(&clip_id, true, cx);
                 }
             }
             "tts" => {
@@ -3830,6 +3840,20 @@ impl Studio {
                                 .xsmall()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.transcribe_clip(&clip_id_tr, cx);
+                                }))
+                        })
+                        .child({
+                            let is_media = matches!(
+                                clip.asset.media_type,
+                                rustcut::model::AssetType::Video | rustcut::model::AssetType::Audio
+                            );
+                            let clip_id_tw = clip_id.clone();
+                            Button::new("clip-transcribe-words")
+                                .label("words")
+                                .xsmall()
+                                .when(!is_media, |b| b.ghost())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.transcribe_clip_mode(&clip_id_tw, true, cx);
                                 }))
                         })
                         .child({
