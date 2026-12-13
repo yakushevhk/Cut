@@ -711,6 +711,28 @@ impl Studio {
                         cx.notify();
                     })),
             )
+            .child({
+                // master output volume — a quick monitor-level control that
+                // also scales the export mixdown
+                let pct = (self.project().master_volume * 100.0).round() as i32;
+                Button::new("master-volume")
+                    .label(format!("vol {pct}%"))
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let current = this.project().master_volume;
+                        let next = if current > 0.9 {
+                            0.75
+                        } else if current > 0.6 {
+                            0.5
+                        } else if current > 0.3 {
+                            0.25
+                        } else {
+                            1.0
+                        };
+                        this.execute(Command::SetMasterVolume { volume: next }, cx);
+                    }))
+            })
             .child(
                 Button::new("export-quality")
                     .label(["draft", "std", "high"][self.export_quality])
@@ -5808,6 +5830,58 @@ impl Studio {
                                         }
                                     })),
                             )
+                            .child({
+                                // reorder tracks — overlay stacking order is
+                                // the visual z-order, so moving rows matters
+                                let track_id_up = track_id.clone();
+                                let track_id_down = track_id.clone();
+                                h_flex()
+                                    .child(
+                                        Button::new(format!("up-{}", track.id))
+                                            .label("▲")
+                                            .xsmall()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let pos = this
+                                                    .project()
+                                                    .tracks
+                                                    .iter()
+                                                    .position(|t| t.id == track_id_up)
+                                                    .unwrap_or(0);
+                                                if pos > 0 {
+                                                    this.execute(
+                                                        Command::MoveTrack {
+                                                            track_id: track_id_up.clone(),
+                                                            new_index: pos - 1,
+                                                        },
+                                                        cx,
+                                                    );
+                                                }
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new(format!("down-{}", track.id))
+                                            .label("▼")
+                                            .xsmall()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let pos = this
+                                                    .project()
+                                                    .tracks
+                                                    .iter()
+                                                    .position(|t| t.id == track_id_down)
+                                                    .unwrap_or(0);
+                                                let len = this.project().tracks.len();
+                                                if pos + 1 < len {
+                                                    this.execute(
+                                                        Command::MoveTrack {
+                                                            track_id: track_id_down.clone(),
+                                                            new_index: pos + 1,
+                                                        },
+                                                        cx,
+                                                    );
+                                                }
+                                            })),
+                                    )
+                            })
                             .child({
                                 // duplicate the whole track with all clips —
                                 // the fastest way to build a variation of an
