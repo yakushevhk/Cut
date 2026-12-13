@@ -38,6 +38,14 @@ The interface adapts when the window narrows:
   background and plays in sync from the playhead offset; the mix is
   rebuilt after any edit. Machines without an audio device degrade
   silently to video-only.
+- **Inspector type gating** — the inspector follows the clip type: audio
+  clips never show pixel-only controls (opacity, transform/blend/crop,
+  masks, visual transitions, motion/face/planar tracking, animation
+  presets), and their keyframeable properties reduce to volume/pan/speed.
+  Controls that do nothing are hidden rather than silently inert.
+- **New project safety** — clicking New with unsaved changes asks for a
+  confirming second click within three seconds; a single stray click can
+  never discard the edit.
 - **Inspector** — per-clip editing:
   - opacity/volume sliders (coalesced into single undo steps)
   - speed presets 0.5x/1x/2x/4x
