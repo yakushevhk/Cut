@@ -715,6 +715,43 @@ impl Studio {
         .detach();
     }
 
+    fn relink_offline_clip(&mut self, clip_id: &str, cx: &mut Context<Self>) {
+        // offline-media workflow: pick the file the missing clip should
+        // point at — every clip referencing the old path relinks at once,
+        // like CapCut/iMovie media relinking
+        let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t.clone(), c.clone())) else {
+            return;
+        };
+        let old_path = clip.asset.path.clone();
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(format!("Relink: {}", old_path).into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = paths.await
+                && let Some(new_path) = paths.first()
+            {
+                let new_string = new_path.to_string_lossy().to_string();
+                this.update(cx, |this, cx| {
+                    this.execute(
+                        Command::RelinkAsset {
+                            old_path: old_path.clone(),
+                            new_path: new_string.clone(),
+                        },
+                        cx,
+                    );
+                    this.offline_media.remove(&old_path);
+                    this.status = format!("relinked to {}", new_string).into();
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     fn import_captions(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -3302,6 +3339,31 @@ impl Studio {
             );
         if let Some(clip_id) = &self.selected_clip {
             if let Some((_, clip)) = self.project().find_clip(clip_id) {
+                // offline media relink is the single most important action
+                // for a missing clip — it goes at the very top, before
+                // everything else, or nobody ever finds it
+                if self.offline_media.contains(&clip.asset.path) {
+                    let clip_id_rl = clip_id.clone();
+                    column = column.child(
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                Button::new("clip-relink")
+                                    .label("relink missing media…")
+                                    .xsmall()
+                                    .primary()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.relink_offline_clip(&clip_id_rl, cx);
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child("source file not found on disk"),
+                            ),
+                    );
+                }
                 let clip_name = clip.name.clone();
                 let clip_info = format!(
                     "start {:.2}s · duration {:.2}s · speed {:.2}x",
@@ -4622,6 +4684,65 @@ impl Studio {
                     );
                 }
                 column = column.child(fx_list);
+                if clip.asset.media_type == rustcut::model::AssetType::Audio
+                    || clip.asset.media_type == rustcut::model::AssetType::Video
+                {
+                    // CapCut-style voice presets — one click swaps in a
+                    // configured effect chain instead of hand-tuning params
+                    let presets: Vec<(&str, Vec<(rustcut::model::EffectKind, serde_json::Value)>)> = vec![
+                        ("chipmunk", vec![(rustcut::model::EffectKind::PitchShift, serde_json::json!({"semitones": 7.0}))]),
+                        ("deep", vec![(rustcut::model::EffectKind::PitchShift, serde_json::json!({"semitones": -5.0}))]),
+                        ("robot", vec![
+                            (rustcut::model::EffectKind::Bitcrusher, serde_json::json!({"bits": 6.0})),
+                            (rustcut::model::EffectKind::Vibrato, serde_json::json!({"rate": 9.0, "depth": 0.35})),
+                        ]),
+                        ("radio", vec![
+                            (rustcut::model::EffectKind::ParametricEq, serde_json::json!({"low_cut": 400.0, "high_cut": 3500.0})),
+                            (rustcut::model::EffectKind::Distortion, serde_json::json!({"drive": 8.0})),
+                        ]),
+                    ];
+                    let mut voice_row = h_flex().gap_1().items_center().child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("voice"),
+                    );
+                    for (label, chain) in presets {
+                        let clip_id_vp = clip_id.clone();
+                        let chain = chain.clone();
+                        voice_row = voice_row.child(
+                            Button::new(format!("voice-{}", label))
+                                .label(label)
+                                .xsmall()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some((_, clip)) = this
+                                        .project()
+                                        .find_clip(&clip_id_vp)
+                                        .map(|(t, c)| (t, c.clone()))
+                                    {
+                                        let mut effects = clip.effects.clone();
+                                        for (kind, params) in chain.clone() {
+                                            effects.push(rustcut::model::Effect {
+                                                id: format!("fx-{}", uuid_like()),
+                                                kind,
+                                                enabled: true,
+                                                params,
+                                            });
+                                        }
+                                        this.execute(
+                                            Command::SetEffects {
+                                                clip_id: clip_id_vp.clone(),
+                                                effects,
+                                            },
+                                            cx,
+                                        );
+                                        this.status = format!("voice preset: {}", label).into();
+                                    }
+                                })),
+                        );
+                    }
+                    column = column.child(voice_row);
+                }
                 column = column.child(
                     div()
                         .text_xs()
