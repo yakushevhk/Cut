@@ -112,6 +112,8 @@ struct Studio {
     px_per_second: f32,
     preview: Option<ImageSource>,
     preview_at: f64,
+    preview_cache: std::collections::HashMap<u32, std::sync::Arc<gpui::Image>>,
+    preview_cache_order: std::collections::VecDeque<u32>,
     status: SharedString,
     focus_handle: FocusHandle,
     timeline_bounds: Option<Bounds<Pixels>>,
@@ -256,6 +258,8 @@ impl Studio {
             px_per_second: 80.0,
             preview: None,
             preview_at: -1.0,
+            preview_cache: std::collections::HashMap::new(),
+            preview_cache_order: std::collections::VecDeque::new(),
             status: "ready".into(),
             focus_handle: cx.focus_handle(),
             timeline_bounds: None,
@@ -444,6 +448,15 @@ impl Studio {
         if self.render_in_flight {
             return;
         }
+        // serve scrubbed-back-to frames instantly — stepping back and forth
+        // over the same frames must not respawn ffmpeg every time
+        let cache_key = (self.playhead * 30.0).round() as u32;
+        if let Some(cached) = self.preview_cache.get(&cache_key) {
+            self.preview = Some(cached.clone().into());
+            self.preview_at = self.playhead;
+            cx.notify();
+            return;
+        }
         self.render_in_flight = true;
         let project = self.project().clone();
         let time = self.playhead;
@@ -471,9 +484,17 @@ impl Studio {
             this.update(cx, |this, cx| {
                 this.render_in_flight = false;
                 if let Some((bytes, rendered_time)) = result {
-                    this.preview = Some(
-                        Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes)).into(),
-                    );
+                    let image =
+                        std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes));
+                    let key = (rendered_time * 30.0).round() as u32;
+                    this.preview_cache.insert(key, image.clone());
+                    this.preview_cache_order.push_back(key);
+                    while this.preview_cache_order.len() > 48 {
+                        if let Some(evict) = this.preview_cache_order.pop_front() {
+                            this.preview_cache.remove(&evict);
+                        }
+                    }
+                    this.preview = Some(image.into());
                     this.preview_at = rendered_time;
                     cx.notify();
                 }
@@ -517,6 +538,8 @@ impl Studio {
                 self.multi_selection.retain(|id| existing.contains(id));
                 if self.dragging_clip.is_none() {
                     self.preview_at = -1.0;
+                    self.preview_cache.clear();
+                    self.preview_cache_order.clear();
                     self.render_preview_frame(cx);
                 }
             }
@@ -662,6 +685,8 @@ impl Studio {
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.engine.undo() {
                             this.preview_at = -1.0;
+                            this.preview_cache.clear();
+                            this.preview_cache_order.clear();
                             this.render_preview_frame(cx);
                             this.status = "undo".into();
                         }
@@ -676,6 +701,8 @@ impl Studio {
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.engine.redo() {
                             this.preview_at = -1.0;
+                            this.preview_cache.clear();
+                            this.preview_cache_order.clear();
                             this.render_preview_frame(cx);
                             this.status = "redo".into();
                         }
@@ -2738,6 +2765,8 @@ impl Studio {
                 self.playhead = 0.0;
                 self.playing = false;
                 self.preview_at = -1.0;
+                self.preview_cache.clear();
+                self.preview_cache_order.clear();
                 self.preview = None;
                 self.waveforms.clear();
                 self.filmstrips.clear();
@@ -2979,6 +3008,8 @@ impl Studio {
         }
         if touched {
             self.preview_at = -1.0;
+            self.preview_cache.clear();
+            self.preview_cache_order.clear();
             cx.notify();
         }
     }
@@ -3106,12 +3137,16 @@ impl Studio {
             "undo" => {
                 if self.engine.undo() {
                     self.preview_at = -1.0;
+                    self.preview_cache.clear();
+                    self.preview_cache_order.clear();
                     self.render_preview_frame(cx);
                 }
             }
             "redo" => {
                 if self.engine.redo() {
                     self.preview_at = -1.0;
+                    self.preview_cache.clear();
+                    self.preview_cache_order.clear();
                     self.render_preview_frame(cx);
                 }
             }
@@ -3984,6 +4019,8 @@ impl Studio {
         self.playhead = 0.0;
         self.playing = false;
         self.preview_at = -1.0;
+        self.preview_cache.clear();
+        self.preview_cache_order.clear();
         self.preview = None;
         self.waveforms.clear();
         self.audio_mix_dirty = true;
@@ -4407,6 +4444,8 @@ impl Studio {
                                 this.export_out = None;
                                 this.playhead = 0.0;
                                 this.preview_at = -1.0;
+                                this.preview_cache.clear();
+                                this.preview_cache_order.clear();
                                 this.waveforms.clear();
                                 this.filmstrips.clear();
                                 this.dirty_since = None;
@@ -8180,6 +8219,8 @@ impl Render for Studio {
                 if this.engine.undo() {
                     this.status = "undo".into();
                     this.preview_at = -1.0;
+                    this.preview_cache.clear();
+                    this.preview_cache_order.clear();
                     this.render_preview_frame(cx);
                     cx.notify();
                 }
@@ -8188,6 +8229,8 @@ impl Render for Studio {
                 if this.engine.redo() {
                     this.status = "redo".into();
                     this.preview_at = -1.0;
+                    this.preview_cache.clear();
+                    this.preview_cache_order.clear();
                     this.render_preview_frame(cx);
                     cx.notify();
                 }
