@@ -1613,6 +1613,21 @@ impl Studio {
                 if points.is_empty() {
                     keyframes.remove(index);
                 }
+                // scale writes mirror into scale_y — removal must too, or
+                // the orphaned mirror keeps animating on its own
+                if property == "transform.scale_x" {
+                    if let Some(y_index) = keyframes
+                        .iter()
+                        .position(|t| t.property == "transform.scale_y")
+                    {
+                        keyframes[y_index]
+                            .points
+                            .retain(|p| (p.time - local_time).abs() >= 0.05);
+                        if keyframes[y_index].points.is_empty() {
+                            keyframes.remove(y_index);
+                        }
+                    }
+                }
                 self.execute(
                     Command::SetKeyframes {
                         clip_id: clip_id.to_string(),
