@@ -860,6 +860,7 @@ impl RustcutApp {
                         config.normalize_audio,
                     )
                     .map(|path| ExportReport {
+                        stream_copied: false,
                         output: path,
                         rendered_clips: 0,
                         gap_segments: 0,

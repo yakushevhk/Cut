@@ -310,6 +310,17 @@ seeks to the nearest keyframe before the cut point); anything beyond a plain
 trim silently falls back to the full re-encode pipeline. Export ranges
 disable passthrough.
 
+## Keyframe editor
+
+Every keyframe track on the selected clip lists in the inspector with its
+points: click the time to jump the playhead exactly onto the point (the
+property editors then show its value), cycle per-point easing
+(lin/in/out/io/bez/hold), delete points individually. Tracks vanish when
+their last point goes. Previously keyframes were effectively write-only —
+created at the playhead but impossible to inspect or adjust.
+
+![keyframe editor](screenshots/studio-keyframe-editor.webp)
+
 ## Filler-word cutting
 
 Talking-head cleanup: the inspector's **cut fillers** transcribes the clip

@@ -5683,7 +5683,16 @@ impl Studio {
             this.update(cx, |this, cx| {
                 this.export_progress = None;
                 this.status = match result {
-                    Ok(report) => format!("exported {:.2}s", report.duration_seconds).into(),
+                    Ok(report) => if report.stream_copied {
+                        format!("exported {:.2}s — passthrough, no re-encode", report.duration_seconds)
+                    } else if stream_copy {
+                        // user asked for passthrough but the project did not qualify —
+                        // say so instead of silently billing the slow path
+                        format!("exported {:.2}s — re-encoded (passthrough needs one untouched clip)", report.duration_seconds)
+                    } else {
+                        format!("exported {:.2}s", report.duration_seconds)
+                    }
+                    .into(),
                     Err(error) => format!("export failed: {error}").into(),
                 };
                 cx.notify();
@@ -7269,6 +7278,118 @@ impl Studio {
                     );
                 }
                 column = column.child(anim_row);
+                }
+                // keyframe editor: every existing track on the clip with its
+                // points — jump to a point, cycle its easing, delete it.
+                // without this the keyframe system was write-only
+                if !clip.keyframes.is_empty() {
+                    column = column.child(
+                        div()
+                            .text_xs()
+                            .pt_2()
+                            .text_color(theme.muted_foreground)
+                            .child("keyframes"),
+                    );
+                    for (track_index, kf_track) in clip.keyframes.iter().enumerate() {
+                        let mut header = h_flex().gap_1().items_center();
+                        header = header.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.secondary_foreground)
+                                .child(format!("{} · {} pts", kf_track.property, kf_track.points.len())),
+                        );
+                        column = column.child(header);
+                        let mut points_row = h_flex().gap_1().items_center().flex_wrap();
+                        for (point_index, point) in kf_track.points.iter().enumerate() {
+                            let clip_id_kf = clip_id.clone();
+                            let time = point.time;
+                            // click jumps the playhead to the point — the
+                            // property editors then show exactly its value
+                            points_row = points_row.child(
+                                Button::new(format!("kfjump-{}-{}-{}", clip_id_kf, track_index, point_index))
+                                    .label(format!("{time:.2}s"))
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some((_, clip)) = this.project().find_clip(&clip_id_kf).map(|(t, c)| (t.clone(), c.clone())) {
+                                            this.scrub_to(clip.timeline_start + time, cx);
+                                        }
+                                    })),
+                            );
+                            let easing_label = match point.easing {
+                                rustcut::model::Easing::Linear => "lin",
+                                rustcut::model::Easing::EaseIn => "in",
+                                rustcut::model::Easing::EaseOut => "out",
+                                rustcut::model::Easing::EaseInOut => "io",
+                                rustcut::model::Easing::Bezier => "bez",
+                                rustcut::model::Easing::Hold => "hold",
+                            };
+                            let clip_id_ease = clip_id.clone();
+                            let property_ease = kf_track.property.clone();
+                            points_row = points_row.child(
+                                Button::new(format!("kfease-{}-{}-{}", clip_id_ease, track_index, point_index))
+                                    .label(easing_label)
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let Some((_, clip)) = this.project().find_clip(&clip_id_ease).map(|(t, c)| (t.clone(), c.clone())) else {
+                                            return;
+                                        };
+                                        let mut keyframes = clip.keyframes.clone();
+                                        let Some(track) = keyframes.iter_mut().find(|t| t.property == property_ease) else {
+                                            return;
+                                        };
+                                        let Some(point) = track.points.get_mut(point_index) else {
+                                            return;
+                                        };
+                                        point.easing = match point.easing {
+                                            rustcut::model::Easing::Linear => rustcut::model::Easing::EaseIn,
+                                            rustcut::model::Easing::EaseIn => rustcut::model::Easing::EaseOut,
+                                            rustcut::model::Easing::EaseOut => rustcut::model::Easing::EaseInOut,
+                                            rustcut::model::Easing::EaseInOut => rustcut::model::Easing::Bezier,
+                                            rustcut::model::Easing::Bezier => rustcut::model::Easing::Hold,
+                                            rustcut::model::Easing::Hold => rustcut::model::Easing::Linear,
+                                        };
+                                        this.execute(
+                                            Command::SetKeyframes {
+                                                clip_id: clip_id_ease.clone(),
+                                                keyframes,
+                                            },
+                                            cx,
+                                        );
+                                    })),
+                            );
+                            let clip_id_del = clip_id.clone();
+                            let property_del = kf_track.property.clone();
+                            points_row = points_row.child(
+                                Button::new(format!("kfdel-{}-{}-{}", clip_id_del, track_index, point_index))
+                                    .label("x")
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let Some((_, clip)) = this.project().find_clip(&clip_id_del).map(|(t, c)| (t.clone(), c.clone())) else {
+                                            return;
+                                        };
+                                        let mut keyframes = clip.keyframes.clone();
+                                        let Some(position) = keyframes.iter().position(|t| t.property == property_del) else {
+                                            return;
+                                        };
+                                        keyframes[position].points.remove(point_index);
+                                        if keyframes[position].points.is_empty() {
+                                            keyframes.remove(position);
+                                        }
+                                        this.execute(
+                                            Command::SetKeyframes {
+                                                clip_id: clip_id_del.clone(),
+                                                keyframes,
+                                            },
+                                            cx,
+                                        );
+                                    })),
+                            );
+                        }
+                        column = column.child(points_row);
+                    }
                 }
                 // iMovie-style fade handles: one-click volume envelope —
                 // volume automation needs an audio stream

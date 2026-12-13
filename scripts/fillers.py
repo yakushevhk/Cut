@@ -24,7 +24,12 @@ def main() -> int:
     media = sys.argv[1]
     start = float(sys.argv[2]) if len(sys.argv) > 2 else 0.0
     end = float(sys.argv[3]) if len(sys.argv) > 3 else None
-    model = WhisperModel("tiny", device="cpu", compute_type="int8")
+    import os
+    # tiny is the interactive default; WHISPER_MODEL=small/base trades time
+    # for noticeably better filler recognition on real speech
+    model = WhisperModel(
+        os.environ.get("WHISPER_MODEL", "tiny"), device="cpu", compute_type="int8"
+    )
     kwargs = {}
     if end:
         kwargs["clip_timestamps"] = [start, end]

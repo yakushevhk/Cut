@@ -40,6 +40,10 @@ pub struct ExportReport {
     pub rendered_clips: usize,
     pub gap_segments: usize,
     pub duration_seconds: f64,
+    /// true when the export copied encoded streams instead of re-encoding
+    /// (passthrough eligibility matched) — lets the UI confirm the fast path
+    /// actually fired instead of silently falling back
+    pub stream_copied: bool,
 }
 
 #[derive(Debug)]
@@ -323,6 +327,7 @@ fn export_audio_only(
     Ok(ExportReport {
         output: output.to_path_buf(),
         rendered_clips,
+        stream_copied: false,
         gap_segments: 0,
         duration_seconds: export_duration,
     })
@@ -607,6 +612,7 @@ pub fn export_project_gpu_with_config_cancelled(
         .and_then(|_| embed_caption_subtitles(project, &output, config))?;
     Ok(ExportReport {
         output,
+        stream_copied: false,
         rendered_clips: project
             .tracks
             .iter()
@@ -788,6 +794,7 @@ fn export_stream_copy(
             rendered_clips: 1,
             gap_segments: 0,
             duration_seconds: clip.duration,
+            stream_copied: true,
         }),
         Ok(result) => Err(ExportError::Ffmpeg {
             context: "stream-copy".into(),
@@ -1389,6 +1396,7 @@ fn export_inner(
         output: output.to_path_buf(),
         rendered_clips,
         gap_segments,
+        stream_copied: false,
         duration_seconds: report_duration,
     })
 }
