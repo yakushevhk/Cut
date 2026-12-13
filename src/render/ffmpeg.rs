@@ -892,7 +892,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 19;
+const CACHE_SCHEMA_VERSION: u32 = 20;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -6893,7 +6893,14 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
             EffectKind::FadeIn => {
                 let duration =
                     number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
-                filters.push(format!("fade=t=in:st=0:d={}", format_number(duration)));
+                // stream time zero is the start of the transition-handle
+                // padding, not the content — a fade anchored at 0 is over
+                // before the first real frame whenever the input is pre-padded
+                filters.push(format!(
+                    "fade=t=in:st={}:d={}",
+                    format_number(time_origin),
+                    format_number(duration)
+                ));
             }
             EffectKind::ChromaKey => {
                 let color = effect
@@ -6959,7 +6966,11 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
             EffectKind::FadeOut => {
                 let duration =
                     number_param(&effect.params, "duration", 0.5).clamp(0.01, clip.duration);
-                let start = (clip.duration - duration).max(0.0);
+                // same padding shift as fade-in: content ends at
+                // time_origin + clip.duration in stream time — anchoring at
+                // clip.duration alone fades the padding window and leaves the
+                // content tail dead black (measured 0.3s early on showcase)
+                let start = (time_origin + clip.duration - duration).max(0.0);
                 filters.push(format!(
                     "fade=t=out:st={}:d={}",
                     format_number(start),
@@ -7086,7 +7097,11 @@ fn video_filter_chain_impl(
     }
     filters.push("setpts=PTS-STARTPTS".into());
     let has_effects = clip.effects.iter().any(|effect| effect.enabled);
-    filters.extend(effect_filters(clip, 0.0, project.frame_rate));
+    // the stream here still carries its transition-handle padding, so
+    // content-local zero sits at pre_extension in stream time — fades and
+    // effect keyframes must anchor there, not at zero (a zero anchor faded
+    // the padding window and left the real tail dead black)
+    filters.extend(effect_filters(clip, pre_extension, project.frame_rate));
     if has_effects {
         // Some effects (pixelate, lens distortion) resample the frame and can
         // drift the dimensions by a few pixels. Snap the frame back to the
