@@ -817,14 +817,25 @@ impl Studio {
             "zoomout" => self.px_per_second = (self.px_per_second / 1.25).max(10.0),
             "select" => {
                 if let Some(time) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
+                    // prefer the topmost visual clip at this time; audio
+                    // clips span the whole timeline and would shadow everything
                     let mut found = None;
-                    for track in self.project().tracks.iter().rev() {
-                        for clip in &track.clips {
-                            if time >= clip.timeline_start
-                                && time < clip.timeline_start + clip.duration
-                            {
-                                found = Some(clip.id.clone());
-                                break;
+                    for want_audio in [false, true] {
+                        if found.is_some() {
+                            break;
+                        }
+                        'tracks: for track in self.project().tracks.iter().rev() {
+                            let is_audio = track.kind == rustcut::model::TrackKind::Audio;
+                            if is_audio != want_audio {
+                                continue;
+                            }
+                            for clip in &track.clips {
+                                if time >= clip.timeline_start
+                                    && time < clip.timeline_start + clip.duration
+                                {
+                                    found = Some(clip.id.clone());
+                                    break 'tracks;
+                                }
                             }
                         }
                     }
@@ -836,14 +847,25 @@ impl Studio {
             }
             "ctrlselect" => {
                 if let Some(time) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
+                    // prefer the topmost visual clip at this time; audio
+                    // clips span the whole timeline and would shadow everything
                     let mut found = None;
-                    for track in self.project().tracks.iter().rev() {
-                        for clip in &track.clips {
-                            if time >= clip.timeline_start
-                                && time < clip.timeline_start + clip.duration
-                            {
-                                found = Some(clip.id.clone());
-                                break;
+                    for want_audio in [false, true] {
+                        if found.is_some() {
+                            break;
+                        }
+                        'tracks: for track in self.project().tracks.iter().rev() {
+                            let is_audio = track.kind == rustcut::model::TrackKind::Audio;
+                            if is_audio != want_audio {
+                                continue;
+                            }
+                            for clip in &track.clips {
+                                if time >= clip.timeline_start
+                                    && time < clip.timeline_start + clip.duration
+                                {
+                                    found = Some(clip.id.clone());
+                                    break 'tracks;
+                                }
                             }
                         }
                     }
@@ -978,6 +1000,29 @@ impl Studio {
                         Err(error) => self.status = format!("open failed: {error}").into(),
                     }
                     cx.notify();
+                }
+            }
+            "settext" => {
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    let is_text = self
+                        .project()
+                        .find_clip(&clip_id)
+                        .is_some_and(|(_, c)| c.text_content.is_some());
+                    let text = parts.collect::<Vec<_>>().join(" ");
+                    if is_text && !text.is_empty() {
+                        self.execute(Command::SetTextContent { clip_id, text }, cx);
+                    } else if !is_text {
+                        self.status = "selected clip is not a text clip".into();
+                        cx.notify();
+                    }
+                }
+            }
+            "fontsize" => {
+                if let (Some(clip_id), Some(delta)) = (
+                    self.selected_clip.clone(),
+                    parts.next().and_then(|v| v.parse::<f64>().ok()),
+                ) {
+                    self.step_font_size(&clip_id, delta, cx);
                 }
             }
             "speed" => {
