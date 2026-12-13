@@ -1298,6 +1298,129 @@ impl Studio {
         }
     }
 
+    fn multicam_sync_selected(&mut self, cx: &mut Context<Self>) {
+        // cross-correlate the angles' audio and shift clips so simultaneous
+        // recordings line up — the reference is the topmost selected angle
+        let ids: Vec<String> = if self.multi_selection.len() > 1 {
+            self.multi_selection.clone()
+        } else {
+            self.selected_clip.clone().into_iter().collect()
+        };
+        if ids.len() < 2 {
+            self.status = "select at least two angle clips to synchronize".into();
+            cx.notify();
+            return;
+        }
+        let project = self.project().clone();
+        let track_order: std::collections::HashMap<_, _> = project
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(index, track)| (track.id.clone(), index))
+            .collect();
+        let mut members: Vec<_> = ids
+            .iter()
+            .filter_map(|id| {
+                project.find_clip(id).map(|(track, clip)| {
+                    (
+                        track_order.get(&track.id).copied().unwrap_or(usize::MAX),
+                        clip.timeline_start,
+                        clip.clone(),
+                    )
+                })
+            })
+            .collect();
+        members.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then(left.1.total_cmp(&right.1))
+                .then(left.2.id.cmp(&right.2.id))
+        });
+        if members.iter().any(|(_, _, clip)| {
+            !matches!(clip.asset.media_type, AssetType::Video | AssetType::Audio) || clip.reverse
+        }) {
+            self.status = "multicam sync requires forward audio/video angle clips".into();
+            cx.notify();
+            return;
+        }
+        let Some((_, _, reference)) = members.first().cloned() else {
+            return;
+        };
+        let targets: Vec<_> = members.into_iter().skip(1).map(|(_, _, clip)| clip).collect();
+        self.status = "synchronizing multicam audio...".into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut positions = vec![(reference.id.clone(), reference.timeline_start)];
+                    for target in &targets {
+                        let duration = reference
+                            .source_duration()
+                            .min(target.source_duration())
+                            .clamp(1.0, 30.0);
+                        let delay = rustcut::multicam::estimate_audio_delay(
+                            &reference.asset.path,
+                            reference.source_in,
+                            &target.asset.path,
+                            target.source_in,
+                            duration,
+                        )?;
+                        positions.push((
+                            target.id.clone(),
+                            target.timeline_start - delay / target.speed.max(0.000_001),
+                        ));
+                    }
+                    let minimum = positions
+                        .iter()
+                        .map(|(_, position)| *position)
+                        .fold(0.0f64, f64::min);
+                    let shift = (-minimum).max(0.0);
+                    Ok::<Vec<(String, f64)>, String>(
+                        positions
+                            .into_iter()
+                            .map(|(id, position)| (id, position + shift))
+                            .collect(),
+                    )
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(positions) => {
+                        let mut commands = Vec::new();
+                        for (clip_id, new_start) in positions {
+                            if let Some((track, clip)) = this
+                                .project()
+                                .find_clip(&clip_id)
+                                .map(|(t, c)| (t.clone(), c.clone()))
+                            {
+                                if (clip.timeline_start - new_start).abs() > 0.000_001 {
+                                    commands.push(Command::MoveClip {
+                                        clip_id: clip_id.clone(),
+                                        new_start: new_start.max(0.0),
+                                        target_track_id: track.id.clone(),
+                                    });
+                                }
+                            }
+                        }
+                        if commands.is_empty() {
+                            this.status = "angles already aligned".into();
+                        } else {
+                            this.execute(Command::Batch { commands }, cx);
+                            this.status = "multicam angles synchronized".into();
+                        }
+                    }
+                    Err(error) => {
+                        this.status = format!("multicam sync failed: {error}").into();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn multicam_group_selected(&mut self, cx: &mut Context<Self>) {
         // group the selected angle clips into a multicam bundle: only one
         // angle is enabled at a time, number keys cut between them
@@ -2032,6 +2155,9 @@ impl Studio {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     self.transcribe_clip_mode(&clip_id, true, cx);
                 }
+            }
+            "mcsync" => {
+                self.multicam_sync_selected(cx);
             }
             "mcgroup" => {
                 self.multicam_group_selected(cx);
