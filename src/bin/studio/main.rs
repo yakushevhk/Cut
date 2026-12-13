@@ -122,6 +122,7 @@ struct Studio {
     engine: CommandEngine,
     project_path: Option<PathBuf>,
     selected_clip: Option<String>,
+    screen_recording: Option<(std::process::Child, std::path::PathBuf, std::time::Instant)>,
     playhead: f64,
     playing: bool,
     px_per_second: f32,
@@ -278,6 +279,7 @@ impl Studio {
             engine: CommandEngine::new(project),
             project_path,
             selected_clip: None,
+            screen_recording: None,
             playhead: 5.0,
             playing: false,
             px_per_second: 80.0,
@@ -3450,6 +3452,92 @@ impl Studio {
         );
     }
 
+    fn toggle_screen_recording(&mut self, cx: &mut Context<Self>) {
+        if let Some((mut child, path, started)) = self.screen_recording.take() {
+            // ffmpeg finalizes the file cleanly on SIGINT — a hard kill
+            // loses the buffered stream entirely (verified: SIGKILL leaves
+            // a zero-byte file even seconds in), and piped stdin 'q' is not
+            // honored in this build
+            unsafe {
+                libc::kill(child.id() as i32, libc::SIGINT);
+            }
+            let done = path.clone();
+            let secs = started.elapsed().as_secs();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = child.wait();
+                    })
+                    .await;
+                this.update(cx, |this, cx| {
+                    if done.exists() {
+                        this.import_to_pool(&done, cx);
+                        this.status = format!("screen recording saved ({}s)", secs).into();
+                    } else {
+                        this.status = "screen recording failed — no output".into();
+                    }
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
+        let display = std::env::var("CAPTURE_DISPLAY")
+            .or_else(|_| std::env::var("DISPLAY"))
+            .unwrap_or_else(|_| ":0".into());
+        let dir = self
+            .project_path
+            .as_ref()
+            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+            .unwrap_or_else(std::env::temp_dir);
+        let path = dir.join(format!(
+            "screen-recording-{}.mkv",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        ));
+        // capture the full X screen with the cursor burned in — the same
+        // pipeline a user would run by hand, one click instead
+        let child = std::process::Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-f",
+                "x11grab",
+                "-draw_mouse",
+                "1",
+                "-framerate",
+                "30",
+                "-i",
+                &display,
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-crf",
+                "23",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&path)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        match child {
+            Ok(child) => {
+                self.screen_recording = Some((child, path, std::time::Instant::now()));
+                self.status = "recording screen — click again to stop".into();
+            }
+            Err(_) => {
+                self.status = "screen recording unavailable (ffmpeg x11grab missing)".into();
+            }
+        }
+        cx.notify();
+    }
+
     fn import_to_pool(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
         if !path.exists() {
             self.status = format!("import failed: {} does not exist", path.display()).into();
@@ -3690,6 +3778,7 @@ impl Studio {
             }
             "zoomout" => self.px_per_second = (self.px_per_second / 1.25).max(10.0),
             "zoomfit" => self.zoom_timeline_to_fit(),
+            "recordscreen" => self.toggle_screen_recording(cx),
             "select" => {
                 if let Some(time) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
                     // prefer the topmost visual clip at this time; audio
@@ -5292,6 +5381,19 @@ impl Studio {
                 })),
         );
         column = column.child(
+                Button::new("record-screen")
+                    .label(if self.screen_recording.is_some() {
+                        "stop recording"
+                    } else {
+                        "record screen"
+                    })
+                    .xsmall()
+                    .w_full()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_screen_recording(cx);
+                    })),
+            )
+            .child(
             Button::new("import-captions")
                 .label("Import captions…")
                 .small()

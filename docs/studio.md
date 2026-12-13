@@ -289,6 +289,16 @@ cycles mp4 → webm → gif → mov → mp3 → wav.
 Media files dragged from the OS file manager onto the media bin import
 straight into the pool — alongside the file-picker button.
 
+## Screen recording
+
+The media bin's **record screen** button captures the full screen with the
+cursor burned in (ffmpeg x11grab, 30 fps, ultrafast x264 into Matroska).
+Click again to stop — the finished clip imports straight into the media bin,
+ready to drop on the timeline for cropping, zooming into regions, splitting
+and the rest of the standard edit flow. Stopping sends SIGINT so ffmpeg
+finalizes the container cleanly; a hard kill would lose the buffered stream.
+The capture target display comes from `CAPTURE_DISPLAY`/`DISPLAY`.
+
 ## Export destination
 
 The export button opens the platform save dialog (defaulting to the project

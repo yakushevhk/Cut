@@ -7064,6 +7064,7 @@ dependencies = [
  "eframe",
  "gpui-kit",
  "image",
+ "libc",
  "pollster",
  "rfd",
  "rodio",
