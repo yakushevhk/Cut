@@ -2872,9 +2872,22 @@ pub fn render_preview_ppm(
     ];
     let mut media_inputs = Vec::new();
     if let Some((outgoing, incoming, _)) = &active_transition {
-        media_inputs.push((outgoing.clone(), true));
-        if !media_inputs.iter().any(|(clip, _)| clip.id == incoming.id) {
-            media_inputs.push((incoming.clone(), false));
+        // once the playhead passes the cut point the outgoing clip would have
+        // to be decoded at or beyond its end, where inputs yield a frame or
+        // two at most and ffmpeg's overlay frame-sync can flush the composite
+        // entirely. Flip the stack instead: the incoming clip — which always
+        // has plenty of media ahead — becomes the base, and the outgoing clip
+        // overlays it with inverted alpha; for opaque full-frame clips this
+        // is mathematically the same crossfade.
+        let flip = time >= incoming.timeline_start;
+        let (base_clip, overlay_clip) = if flip {
+            (incoming.clone(), outgoing.clone())
+        } else {
+            (outgoing.clone(), incoming.clone())
+        };
+        media_inputs.push((base_clip, true));
+        if !media_inputs.iter().any(|(clip, _)| clip.id == overlay_clip.id) {
+            media_inputs.push((overlay_clip, false));
         }
     } else if let Some(clip) = active_primary {
         media_inputs.push((clip, true));
@@ -2918,11 +2931,19 @@ pub fn render_preview_ppm(
             _ => {
                 let local_time = (time - clip.timeline_start).max(0.0);
                 let elapsed = crate::animation::speed_ramp_source_offset(clip, local_time);
+                // clamp inside the clip's outermost frames: seeking exactly
+                // to the source out-point decodes zero frames. The margin is
+                // a full frame plus a hair because accurate-seek discards any
+                // frame whose pts is before the seek point — landing inside
+                // the final frame still loses it, only landing before its
+                // start keeps it
+                let frame_margin = 1.0 / project.frame_rate.max(1.0) + 0.002;
                 let source_time = if clip.reverse {
-                    clip.source_out() - elapsed
+                    (clip.source_out() - elapsed).max(clip.source_in + frame_margin)
                 } else {
-                    clip.source_in + elapsed
+                    (clip.source_in + elapsed).min(clip.source_out() - frame_margin)
                 };
+                let source_time = source_time.max(0.0);
                 args.extend([
                     "-ss".into(),
                     format_time(source_time),
@@ -2971,7 +2992,7 @@ pub fn render_preview_ppm(
         } else {
             clip
         };
-        let chain = video_filter_chain(project, clip, config, 0.0, 0.0);
+        let chain = video_filter_chain_preview(project, clip, config);
         let chain = if clip.reverse {
             chain.replacen("reverse,", "", 1)
         } else {
@@ -2979,35 +3000,49 @@ pub fn render_preview_ppm(
         };
         // the base layer has nothing beneath it, so the fade must darken
         // the pixels themselves (ffmpeg fade semantics), not just alpha
+        // keep-alive padding: near-EOF inputs decode a single frame, and
+        // ffmpeg 4.4's overlay frame-sync can then flush zero composited
+        // frames. Black padding after the real frames is harmless because
+        // preview only consumes the first composited frame — unlike clone
+        // padding it also cannot crash on few-frame inputs.
         parts.push(format!(
-            "[{input_index}:v]{chain},format=rgba,colorchannelmixer=rr={0}:gg={0}:bb={0}[base]",
+            "[{input_index}:v]tpad=stop_mode=add:stop=8,{chain},format=rgba,colorchannelmixer=rr={0}:gg={0}:bb={0}[base]",
             format_number(fade_gain)
         ));
     } else {
         parts.push("[0:v]format=rgba[base]".to_string());
     }
 
-    if let Some((_, incoming, progress)) = &active_transition
+    if let Some((outgoing_transition, incoming, progress)) = &active_transition
         && let Some((media_index, _)) = media_inputs
             .iter()
             .enumerate()
-            .find(|(_, (candidate, is_primary))| !*is_primary && candidate.id == incoming.id)
+            .find(|(_, (candidate, is_primary))| {
+                let overlay_id = if time >= incoming.timeline_start {
+                    &outgoing_transition.id
+                } else {
+                    &incoming.id
+                };
+                !*is_primary && candidate.id == *overlay_id
+            })
     {
+            let flip = time >= incoming.timeline_start;
             let input_index = media_index + 1;
-            let incoming_local = time - incoming.timeline_start;
-            let incoming_fade = fade_gain_at(incoming, incoming_local);
+            let overlay_source = if flip { outgoing_transition } else { incoming };
+            let incoming_local = time - overlay_source.timeline_start;
+            let incoming_fade = fade_gain_at(overlay_source, incoming_local);
             let unfaded_incoming;
-            let incoming = if incoming
+            let incoming = if overlay_source
                 .effects
                 .iter()
                 .any(|effect| matches!(effect.kind, EffectKind::FadeIn | EffectKind::FadeOut))
-                || incoming
+                || overlay_source
                     .keyframes
                     .iter()
                     .any(|track| track.property.starts_with("effect."))
             {
                 unfaded_incoming = {
-                    let mut proxy = bake_keyframed_effects(incoming, incoming_local);
+                    let mut proxy = bake_keyframed_effects(overlay_source, incoming_local);
                     proxy
                         .effects
                         .retain(|effect| !matches!(effect.kind, EffectKind::FadeIn | EffectKind::FadeOut));
@@ -3015,20 +3050,29 @@ pub fn render_preview_ppm(
                 };
                 &unfaded_incoming
             } else {
-                incoming
+                overlay_source
             };
-            let chain = video_filter_chain(project, incoming, config, 0.0, 0.0);
+            let chain = video_filter_chain_preview(project, incoming, config);
             let chain = if incoming.reverse {
                 chain.replacen("reverse,", "", 1)
             } else {
                 chain
             };
-            let alpha = format_number((progress.clamp(0.0, 1.0) * incoming_fade).clamp(0.0, 1.0));
+            let envelope = if flip {
+                1.0 - progress.clamp(0.0, 1.0)
+            } else {
+                progress.clamp(0.0, 1.0)
+            };
+            let alpha = format_number((envelope * incoming_fade).clamp(0.0, 1.0));
             parts.push(format!(
-                "[{input_index}:v]{chain},format=rgba,colorchannelmixer=aa={alpha}[transitionin]"
+                "[{input_index}:v]tpad=stop_mode=add:stop=8,{chain},format=rgba,colorchannelmixer=aa={alpha}[transitionin]"
             ));
             parts.push(format!(
-                "[{current}][transitionin]overlay=0:0[transitionmix]"
+                // pass keeps emitting the base when the secondary stream is
+                // shorter; ffmpeg 4.4's default action can flush the output
+                // with zero composited frames when the primary input ends
+                // exactly at the transition boundary
+                "[{current}][transitionin]overlay=0:0:eof_action=pass[transitionmix]"
             ));
             current = "transitionmix".to_string();
     }
@@ -3328,7 +3372,7 @@ fn push_preview_media_layer(
         format!("{},{}", overlay_prefilters.join(","), rotation)
     };
     parts.push(format!(
-            "[{input_index}:v]{}scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS-STARTPTS,format=rgba,colorchannelmixer=aa={}[{}]",
+            "[{input_index}:v]tpad=stop_mode=add:stop=8,{}scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',fps={},setpts=PTS-STARTPTS,format=rgba,colorchannelmixer=aa={}[{}]",
             prefilter,
             format_number(scale_x),
             format_number(scale_y),
@@ -6757,6 +6801,30 @@ fn video_filter_chain(
     pre_extension: f64,
     post_extension: f64,
 ) -> String {
+    video_filter_chain_impl(project, clip, config, pre_extension, post_extension, true)
+}
+
+/// Single-frame preview extraction feeds only a 0.2s window into the chain,
+/// so the exact-length quantization below would have to clone dozens of
+/// frames out of almost nothing — and ffmpeg 4.4's tpad clone mode segfaults
+/// on such inputs. Preview chains skip quantization entirely; only the first
+/// composited frame is consumed anyway.
+fn video_filter_chain_preview(
+    project: &Project,
+    clip: &Clip,
+    config: &ExportConfig,
+) -> String {
+    video_filter_chain_impl(project, clip, config, 0.0, 0.0, false)
+}
+
+fn video_filter_chain_impl(
+    project: &Project,
+    clip: &Clip,
+    config: &ExportConfig,
+    pre_extension: f64,
+    post_extension: f64,
+    quantize: bool,
+) -> String {
     let mut filters = Vec::new();
     if let Some(color) = input_color_normalize_filter(clip, config) {
         filters.push(color);
@@ -6832,10 +6900,12 @@ fn video_filter_chain(
         .max(1.0);
     let exact_duration = exact_frames / project.frame_rate;
     let pad_frames = exact_frames as u32 + 1;
-    if pad_frames > 0 {
+    if quantize && pad_frames > 0 {
         filters.push(format!("tpad=stop_mode=clone:stop={pad_frames}"));
     }
-    filters.push(format!("trim=end={}", format_number(exact_duration)));
+    if quantize {
+        filters.push(format!("trim=end={}", format_number(exact_duration)));
+    }
     filters.push("setpts=PTS-STARTPTS".into());
     let has_effects = clip.effects.iter().any(|effect| effect.enabled);
     filters.extend(effect_filters(clip, 0.0, project.frame_rate));
