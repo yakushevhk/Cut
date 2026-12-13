@@ -2249,6 +2249,21 @@ impl Studio {
             .border_color(theme.border)
             .p_2()
             .gap_1()
+            // native file-drop import: dragging media from the OS file manager
+            // onto the bin imports straight into the pool, like every NLE
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                let mut imported = 0usize;
+                for path in paths.paths() {
+                    if path.is_file() {
+                        this.import_to_pool(&path.to_path_buf(), cx);
+                        imported += 1;
+                    }
+                }
+                if imported > 0 {
+                    this.status = format!("imported {} file(s)", imported).into();
+                }
+                cx.notify();
+            }))
             .child(
                 div()
                     .text_xs()
