@@ -946,7 +946,14 @@ fn export_inner(
         cursor = cursor.max(clip.end());
     }
 
-    let rendered_clips = clips.len();
+    // count every enabled clip in the project, not just primary-video
+    // segments — audio-only exports otherwise report "0 clips"
+    let rendered_clips = project
+        .tracks
+        .iter()
+        .flat_map(|track| track.clips.iter())
+        .filter(|clip| clip.enabled)
+        .count();
     let next_job = AtomicUsize::new(0);
     let failure = Mutex::new(None);
     let worker_count = jobs.len().min(config.render_workers.clamp(1, 4));
