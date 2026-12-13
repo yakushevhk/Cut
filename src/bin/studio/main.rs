@@ -2065,6 +2065,9 @@ impl Studio {
             "transform.x" => clip.transform.x,
             "transform.y" => clip.transform.y,
             "transform.rotation_degrees" => clip.transform.rotation_degrees,
+            "speed" => clip.speed,
+            "volume" => clip.volume,
+            "pan" => clip.pan,
             _ => 1.0,
         };
         let point = rustcut::model::Keyframe {
@@ -3281,7 +3284,7 @@ impl Studio {
                         .child("keyframes at playhead"),
                 );
                 let clip_id_kf = clip_id.clone();
-                let keyframe_props = ["opacity", "scale", "position_x", "position_y", "rotation", "volume", "pan"];
+                let keyframe_props = ["opacity", "scale", "position_x", "position_y", "rotation", "volume", "pan", "speed"];
                 let mut kf_column = v_flex().gap_1();
                 for property in keyframe_props {
                     let clip_id_p = clip_id_kf.clone();
