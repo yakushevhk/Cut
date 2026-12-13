@@ -4538,3 +4538,84 @@ fn chroma_key_overlay_composites_with_true_transparency() {
     let red = img.get_pixel(70, 60);
     assert!(red[0] > 180 && red[2] < 80, "square should be red, got {:?}", red);
 }
+
+#[test]
+fn speed_ramp_accelerates_through_source() {
+    // regression: sub-frame ramp chunks (shorter than one output frame)
+    // were silently dropped by the concat, freezing ramped clips on their
+    // first source second. colorsec source: red/green/blue/white per second.
+    let unique = format!("rustcut-ramp-{}", std::process::id());
+    let dir = std::env::temp_dir().join(&unique);
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("colorsec.mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-y", "-v", "error",
+            "-f", "lavfi", "-i", "color=red:size=160x120:duration=1",
+            "-f", "lavfi", "-i", "color=green:size=160x120:duration=1",
+            "-f", "lavfi", "-i", "color=blue:size=160x120:duration=1",
+            "-f", "lavfi", "-i", "color=white:size=160x120:duration=1",
+            "-filter_complex", "[0][1][2][3]concat=n=4:v=1[out]",
+            "-map", "[out]", "-pix_fmt", "yuv420p",
+        ])
+        .arg(&source)
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("ramp", "ramp", 160, 120, 30.0);
+    let mut c = clip("vel", 0.0, 2.0);
+    c.asset.path = source.to_str().unwrap().into();
+    // linear speed ramp 1x -> 2x over the 2s clip: source(t) = t + 0.25t^2,
+    // so export t=1.0 reads source 1.25 (green) and t=1.5 reads 2.06 (blue)
+    c.keyframes.push(KeyframeTrack {
+        property: "speed".into(),
+        points: vec![
+            Keyframe { time: 0.0, value: 1.0, easing: Easing::Linear, bezier: None },
+            Keyframe { time: 2.0, value: 2.0, easing: Easing::Linear, bezier: None },
+        ],
+    });
+    project.tracks.push(Track {
+        id: "video".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![c],
+    });
+    let out = dir.join("out.mp4");
+    rustcut::render::export_project(&project, &out).unwrap();
+    let grab = |time: f64, name: &str| {
+        let frame = dir.join(name);
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-ss", &format!("{time}"), "-i"])
+            .arg(&out)
+            .args(["-frames:v", "1"])
+            .arg(&frame)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let img = image::open(&frame).unwrap().to_rgb8();
+        let (mut r, mut g, mut b) = (0u64, 0u64, 0u64);
+        for pixel in img.pixels() {
+            r += pixel[0] as u64;
+            g += pixel[1] as u64;
+            b += pixel[2] as u64;
+        }
+        let n = (img.width() * img.height()) as u64;
+        (r / n, g / n, b / n)
+    };
+    let early = grab(0.5, "early.png");
+    assert!(early.0 > 120 && early.1 < 90, "t=0.5 should be red, got {early:?}");
+    let mid = grab(1.0, "mid.png");
+    assert!(mid.1 > mid.0 && mid.1 > mid.2, "t=1.0 should be green, got {mid:?}");
+    let late = grab(1.5, "late.png");
+    assert!(late.2 > late.0 && late.2 > late.1, "t=1.5 should be blue, got {late:?}");
+}

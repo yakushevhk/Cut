@@ -3980,7 +3980,10 @@ fn render_speed_ramp_intermediate(
     let post_extension = post_extension.max(0.0);
     let extended_duration = (duration + pre_extension + post_extension).max(0.01);
     let frame_duration = 1.0 / frame_rate.max(1.0);
-    let chunk_duration = (extended_duration / 64.0).max(frame_duration).min(0.25);
+    // chunks shorter than one output frame cannot carry a frame each and
+    // the concat silently drops them (measured: 16x0.033s chunks yield 3
+    // frames instead of 16) — keep chunks at several frames minimum
+    let chunk_duration = (extended_duration / 64.0).max(frame_duration * 4.0).min(0.25);
     let chunk_count = ((extended_duration / chunk_duration).ceil() as usize).clamp(1, 128);
     let has_audio = probe_has_audio(&clip.asset.path)?;
 
