@@ -46,6 +46,9 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
   relative timing across tracks.
 - **Context menu** — right-click any clip: split/copy/duplicate/
   delete/ripple-delete/reverse/enable-disable at the cursor.
+- **Filmstrip thumbnails** — video clips render per-second frame
+  strips (trim/speed-aware, disk-cached per media), the media bin shows
+  poster frames — the iMovie/CapCut visual language.
 - **Media pool** — imported media lives in the project bin independent
   of timeline use (persists in the project file); click a bin entry to
   add it at the playhead. Imports never force timeline placement.

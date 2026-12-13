@@ -108,6 +108,7 @@ struct Studio {
     clipboard: Vec<(String, rustcut::model::Clip)>,
     multi_selection: Vec<String>,
     waveforms: std::collections::HashMap<String, Option<ImageSource>>,
+    filmstrips: std::collections::HashMap<String, Option<Vec<ImageSource>>>,
     text_input: Entity<InputState>,
     text_input_clip: Option<String>,
     export_progress: Option<Arc<rustcut::render::ffmpeg::ExportProgress>>,
@@ -199,6 +200,7 @@ impl Studio {
             clipboard: Vec::new(),
             multi_selection: Vec::new(),
             waveforms: std::collections::HashMap::new(),
+            filmstrips: std::collections::HashMap::new(),
             text_input,
             text_input_clip: None,
             export_progress: None,
@@ -1983,6 +1985,15 @@ impl Studio {
                         .unwrap_or_else(|| path.clone());
                     let path = path.clone();
                     let media_type = media_type;
+                    let poster = if media_type == rustcut::model::AssetType::Video {
+                        self.filmstrips
+                            .get(&path)
+                            .cloned()
+                            .flatten()
+                            .and_then(|frames| frames.first().cloned())
+                    } else {
+                        None
+                    };
                     column = column.child(
                         div()
                             .id(format!("media-{}", name))
@@ -1994,7 +2005,21 @@ impl Studio {
                             .text_xs()
                             .text_color(theme.secondary_foreground)
                             .overflow_hidden()
-                            .child(name)
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .when_some(poster, |row, source| {
+                                        row.child(
+                                            img(source)
+                                                .w(px(64.0))
+                                                .h(px(36.0))
+                                                .rounded(px(3.0))
+                                                .object_fit(gpui::ObjectFit::Cover),
+                                        )
+                                    })
+                                    .child(name),
+                            )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
@@ -3357,7 +3382,51 @@ impl Studio {
                                 }
                             },
                         )
-                        .child(clip.name.clone())
+                        .when(
+                            clip.asset.media_type == AssetType::Video,
+                            |el| {
+                                if let Some(Some(frames)) =
+                                    self.filmstrips.get(&clip.asset.path).cloned()
+                                {
+                                    let mut strip = div()
+                                        .absolute()
+                                        .left(px(0.0))
+                                        .top(px(0.0))
+                                        .w_full()
+                                        .h_full();
+                                    let seconds = clip.duration.ceil() as usize;
+                                    for second in 0..seconds.max(1) {
+                                        let source_time = clip.source_in
+                                            + second as f64 * clip.speed.max(0.01);
+                                        let frame_index = (source_time.floor() as usize)
+                                            .min(frames.len().saturating_sub(1));
+                                        let x = second as f32 * px_per_second;
+                                        if x >= width {
+                                            break;
+                                        }
+                                        strip = strip.child(
+                                            img(frames[frame_index].clone())
+                                                .absolute()
+                                                .left(px(x))
+                                                .top(px(0.0))
+                                                .w(px(px_per_second))
+                                                .h(px(track_height - 8.0))
+                                                .object_fit(gpui::ObjectFit::Cover),
+                                        );
+                                    }
+                                    el.child(strip)
+                                } else {
+                                    el
+                                }
+                            },
+                        )
+                        .child(
+                            div()
+                                .px_1()
+                                .rounded(px(3.0))
+                                .bg(hsla(0.0, 0.0, 0.0, 0.55))
+                                .child(clip.name.clone()),
+                        )
                         .when(!clip.keyframes.is_empty(), |el| {
                             let mut marks = div().absolute().left(px(0.0)).bottom(px(1.0)).w_full().h(px(5.0));
                             for track in &clip.keyframes {
@@ -3830,6 +3899,7 @@ impl Render for Studio {
         let height: f32 = window.bounds().size.height.into();
         self.window_height = height;
         let mut missing = Vec::new();
+        let mut missing_video = Vec::new();
         for track in &self.project().tracks {
             for clip in &track.clips {
                 if clip.asset.media_type == AssetType::Audio
@@ -3837,7 +3907,33 @@ impl Render for Studio {
                 {
                     missing.push(clip.asset.path.clone());
                 }
+                if clip.asset.media_type == AssetType::Video
+                    && !self.filmstrips.contains_key(&clip.asset.path)
+                {
+                    missing_video.push(clip.asset.path.clone());
+                }
             }
+        }
+        for asset in &self.project().media_pool {
+            if asset.media_type == AssetType::Video
+                && !self.filmstrips.contains_key(&asset.path)
+            {
+                missing_video.push(asset.path.clone());
+            }
+        }
+        missing_video.sort();
+        missing_video.dedup();
+        for path in missing_video {
+            let frames = filmstrip_frames(&path, 96).map(|frames| {
+                frames
+                    .into_iter()
+                    .map(|bytes| {
+                        let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, bytes));
+                        image.into()
+                    })
+                    .collect()
+            });
+            self.filmstrips.insert(path, frames);
         }
         for path in missing {
             let source = waveform_png(&path, 512, 36)
@@ -4130,6 +4226,54 @@ fn waveform_png(path: &str, width: u32, height: u32) -> Option<Vec<u8>> {
         .write_to(&mut png, image::ImageFormat::Png)
         .ok()?;
     Some(png.into_inner())
+}
+
+// Filmstrip thumbnails: one jpeg per second of media, cached on disk by
+// path+mtime so restarts are instant, sized for the timeline row height.
+fn filmstrip_frames(path: &str, thumb_width: u32) -> Option<Vec<Vec<u8>>> {
+    use std::hash::{Hash, Hasher};
+    let meta = std::fs::metadata(path).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    meta.modified().ok().hash(&mut hasher);
+    meta.len().hash(&mut hasher);
+    let key = format!("{:x}", hasher.finish());
+    let dir = std::env::temp_dir().join(format!("rustcut-filmstrip-{key}"));
+    let read_frames = |dir: &std::path::Path| {
+        let mut frames = Vec::new();
+        for index in 1..4096 {
+            let file = dir.join(format!("f{:04}.jpg", index));
+            match std::fs::read(&file) {
+                Ok(bytes) => frames.push(bytes),
+                Err(_) => break,
+            }
+        }
+        frames
+    };
+    if dir.exists() {
+        let frames = read_frames(&dir);
+        if !frames.is_empty() {
+            return Some(frames);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).ok()?;
+    let filter = format!("fps=1,scale={}:-2", thumb_width);
+    let output_pattern = dir.join("f%04d.jpg").to_string_lossy().into_owned();
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner", "-loglevel", "error", "-y", "-i", path,
+            "-vf", &filter,
+            "-q:v", "5", "-start_number", "1",
+            &output_pattern,
+        ])
+        .output()
+        .ok()?;
+    if !status.status.success() {
+        return None;
+    }
+    let frames = read_frames(&dir);
+    if frames.is_empty() { None } else { Some(frames) }
 }
 
 fn uuid_like() -> String {
