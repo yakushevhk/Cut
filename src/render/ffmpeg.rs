@@ -892,7 +892,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 18;
+const CACHE_SCHEMA_VERSION: u32 = 19;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -3826,6 +3826,10 @@ fn text_layer_needs_input(clip: &Clip) -> bool {
     // overlay input chain instead
     clip.transform.rotation_degrees.abs() > 0.000_001
         || clip.mask.is_some()
+        || clip.crop.left.abs() > 0.000_001
+        || clip.crop.top.abs() > 0.000_001
+        || clip.crop.right.abs() > 0.000_001
+        || clip.crop.bottom.abs() > 0.000_001
         || clip.effects.iter().any(|effect| effect.enabled)
         || clip.keyframes.iter().any(|track| {
             (track.property == "transform.rotation_degrees"
@@ -3954,6 +3958,40 @@ fn append_visual_composite_filters(
             let text_mask_segment = mask_filter(clip, false, start)
                 .map(|mask| format!(",{mask}"))
                 .unwrap_or_default();
+            let text_crop_segment = {
+                let crop = &clip.crop;
+                let has_crop = crop.left.abs() > 0.000_001
+                    || crop.top.abs() > 0.000_001
+                    || crop.right.abs() > 0.000_001
+                    || crop.bottom.abs() > 0.000_001;
+                let crop_keyframed = clip
+                    .keyframes
+                    .iter()
+                    .any(|track| track.property.starts_with("crop.") && !track.points.is_empty());
+                if has_crop && !crop_keyframed {
+                    // the text layer is canvas-sized, so a static crop can be
+                    // padded back to canvas dimensions at the crop offset —
+                    // clipping in place instead of recentering. keyframed crop
+                    // cannot clip in place on overlays (overlay positioning
+                    // recenters the cropped layer); masks are the correct
+                    // tool there — the typewriter preset relies on that
+                    let width = (1.0 - crop.left - crop.right).max(0.01);
+                    let height = (1.0 - crop.top - crop.bottom).max(0.01);
+                    format!(
+                        ",crop=w='iw*{}':h='ih*{}':x='iw*{}':y='ih*{}',pad={}:{}:x='iw*{}':y='ih*{}':color=black@0",
+                        format_number(width),
+                        format_number(height),
+                        format_number(crop.left),
+                        format_number(crop.top),
+                        project.canvas.width,
+                        project.canvas.height,
+                        format_number(crop.left / width.max(0.01)),
+                        format_number(crop.top / height.max(0.01)),
+                    )
+                } else {
+                    String::new()
+                }
+            };
             let text_effects_segment = {
                 let filters = effect_filters(clip, clip.timeline_start, project.frame_rate);
                 if filters.is_empty() {
@@ -3963,13 +4001,14 @@ fn append_visual_composite_filters(
                 }
             };
             parts.push(format!(
-            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,format=rgba{},geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'{}[{}]",
+            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,format=rgba{}{},geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'{}[{}]",
             drawtext_prefix,
             format_number(project.frame_rate),
             format_number(start),
             scale_x_expression,
             scale_y_expression,
             rotation_expression,
+            text_crop_segment,
             text_effects_segment,
             opacity_expression,
             text_mask_segment,
