@@ -5,6 +5,19 @@
 UI-agnostic core with the egui UI: project model, command engine with
 undo/redo and validation, FFmpeg render pipeline, compositor.
 
+## Responsive layout
+
+The interface adapts when the window narrows:
+
+- **below 1100px** the media bin shrinks from 230px to a 170px rail
+- **below 820px** it collapses further to 120px
+- the transport bar wraps onto multiple rows instead of pushing the
+  inspector offscreen
+- the timeline viewport always keeps at least 160px of visible width
+
+![responsive at 900px](screenshots/responsive-900px.png)
+
+
 ## Panels
 
 - **Media bin** — import media through the native file dialog; clicking an
