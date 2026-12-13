@@ -1466,8 +1466,39 @@ impl Studio {
                     let property = parts.next().unwrap_or("opacity").to_string();
                     let value: f64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(1.0);
                     if !self.write_property(&clip_id, &property, value, cx) {
-                        self.status = format!("no keyframe for {property} at playhead").into();
-                        cx.notify();
+                        // no keyframe at the playhead — write the static value
+                        // instead of rejecting, matching what a user means by
+                        // "set this property"
+                        let canonical = canonical_keyframe_property(&property);
+                        if let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t, c.clone())) {
+                            let mut transform = clip.transform.clone();
+                            let mut wrote_static = true;
+                            match canonical {
+                                "transform.x" => transform.x = value,
+                                "transform.y" => transform.y = value,
+                                "transform.scale_x" | "transform.scale" => {
+                                    transform.scale_x = value.max(0.01);
+                                    transform.scale_y = value.max(0.01);
+                                }
+                                "transform.scale_y" => transform.scale_y = value.max(0.01),
+                                "transform.rotation_degrees" | "transform.rotation" => {
+                                    transform.rotation_degrees = value
+                                }
+                                _ => wrote_static = false,
+                            }
+                            if wrote_static {
+                                self.execute(Command::SetTransform { clip_id: clip_id.clone(), transform }, cx);
+                            } else if canonical == "opacity" {
+                                self.execute(Command::SetOpacity { clip_id: clip_id.clone(), opacity: value.clamp(0.0, 1.0) }, cx);
+                            } else if canonical == "volume" {
+                                self.execute(Command::SetVolume { clip_id: clip_id.clone(), volume: value.clamp(0.0, 2.0) }, cx);
+                            } else if canonical == "pan" {
+                                self.execute(Command::SetPan { clip_id: clip_id.clone(), pan: value.clamp(-1.0, 1.0) }, cx);
+                            } else {
+                                self.status = format!("no keyframe for {property} at playhead").into();
+                                cx.notify();
+                            }
+                        }
                     }
                 }
             }
