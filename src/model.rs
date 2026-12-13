@@ -477,6 +477,18 @@ pub enum FitMode {
     BlurFill,
 }
 
+
+/// serde(default) only covers a missing field; project files written by
+/// other tools (or hand-edited) often carry explicit nulls, which then fail
+/// the whole load. Treat null the same as absent for defaulted fields.
+fn null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de> + Default,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Clip {
     pub id: String,
@@ -495,35 +507,35 @@ pub struct Clip {
     pub duration: Seconds,
     pub source_in: Seconds,
     pub speed: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub reverse: bool,
     /// Repeat the source media when the clip duration times speed consumes
     /// more source time than the media has, instead of freezing or failing.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub loop_source: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub optical_flow: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub fit_mode: FitMode,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub crop: Crop,
     #[serde(default)]
     pub mask: Option<Mask>,
     #[serde(default)]
     pub transition_out: Option<Transition>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub blend_mode: BlendMode,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub transform: Transform,
     #[serde(default = "default_clip_opacity")]
     pub opacity: f64,
     #[serde(default = "default_clip_opacity")]
     pub volume: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub pan: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub effects: Vec<Effect>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_default")]
     pub keyframes: Vec<KeyframeTrack>,
     #[serde(default)]
     pub group_id: Option<String>,
