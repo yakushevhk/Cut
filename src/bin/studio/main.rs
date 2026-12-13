@@ -958,6 +958,49 @@ impl Studio {
             }
             "nextmarker" => self.jump_marker(true, cx),
             "newproject" => self.new_project(cx),
+            "open" => {
+                if let Some(path) = parts.next() {
+                    match Project::load_json(path) {
+                        Ok(project) => {
+                            self.engine = CommandEngine::new(project);
+                            self.project_path = Some(std::path::PathBuf::from(path));
+                            self.selected_clip = None;
+                            self.multi_selection.clear();
+                            self.playhead = 0.0;
+                            self.playing = false;
+                            self.preview_at = -1.0;
+                            self.preview = None;
+                            self.waveforms.clear();
+                            self.audio_mix_dirty = true;
+                            self.audio_mix_ready = false;
+                            self.status = format!("opened {path}").into();
+                        }
+                        Err(error) => self.status = format!("open failed: {error}").into(),
+                    }
+                    cx.notify();
+                }
+            }
+            "trd" => {
+                if let (Some(clip_id), Some(duration)) = (
+                    self.selected_clip.clone(),
+                    parts.next().and_then(|v| v.parse::<f64>().ok()),
+                ) {
+                    let current = self
+                        .project()
+                        .find_clip(&clip_id)
+                        .and_then(|(_, clip)| clip.transition_out.clone());
+                    if let Some(mut tr) = current {
+                        tr.duration = duration.clamp(0.2, 5.0);
+                        self.execute(
+                            Command::SetTransitionOut {
+                                clip_id,
+                                transition: Some(tr),
+                            },
+                            cx,
+                        );
+                    }
+                }
+            }
             "contextmenu" => {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     self.context_menu = Some((600.0, 400.0, clip_id));
@@ -1035,7 +1078,7 @@ impl Studio {
             }
             "state" => {
                 eprintln!(
-                    "studio state: playhead={:.3} playing={} selected={:?} clips={} undo={} sel_start={}",
+                    "studio state: playhead={:.3} playing={} selected={:?} clips={} tracks={} sel_start={}",
                     self.playhead,
                     self.playing,
                     self.selected_clip,
@@ -2274,6 +2317,48 @@ impl Studio {
                                     .text_xs()
                                     .text_color(theme.foreground)
                                     .child(format!("transition: {} {:.1}s", tr.kind.name(), tr.duration)),
+                            )
+                            .child(
+                                Button::new("tr-dur-minus")
+                                    .label("-")
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener({
+                                        let clip_id_d = clip_id_rm.clone();
+                                        let tr = tr.clone();
+                                        move |this, _, _, cx| {
+                                            let mut tr = tr.clone();
+                                            tr.duration = (tr.duration - 0.2).max(0.2);
+                                            this.execute(
+                                                Command::SetTransitionOut {
+                                                    clip_id: clip_id_d.clone(),
+                                                    transition: Some(tr),
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Button::new("tr-dur-plus")
+                                    .label("+")
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(cx.listener({
+                                        let clip_id_d = clip_id_rm.clone();
+                                        let tr = tr.clone();
+                                        move |this, _, _, cx| {
+                                            let mut tr = tr.clone();
+                                            tr.duration = (tr.duration + 0.2).min(5.0);
+                                            this.execute(
+                                                Command::SetTransitionOut {
+                                                    clip_id: clip_id_d.clone(),
+                                                    transition: Some(tr),
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    })),
                             )
                             .child(
                                 Button::new("rm-transition")
