@@ -3559,6 +3559,47 @@ impl Studio {
                         })
 
                 )
+                .child({
+                    let swatches = ["#ff6666", "#ffaa33", "#ffee55", "#66dd77", "#55bbee", "#cc88ff"];
+                    let mut swatch_row = h_flex().gap_1().items_center().child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("label"),
+                    );
+                    for hex in swatches {
+                        let clip_id_sw = clip_id.clone();
+                        let hex_string = hex.to_string();
+                        let active = clip.color.as_deref() == Some(hex);
+                        swatch_row = swatch_row.child(
+                            Button::new(format!("clipcol-{}", hex.trim_start_matches('#')))
+                                .label(if active { "◉" } else { "●" })
+                                .xsmall()
+                                .ghost()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some((_, clip)) = this
+                                        .project()
+                                        .find_clip(&clip_id_sw)
+                                        .map(|(t, c)| (t, c.clone()))
+                                    {
+                                        let next = if clip.color.as_deref() == Some(hex_string.as_str()) {
+                                            None
+                                        } else {
+                                            Some(hex_string.clone())
+                                        };
+                                        this.execute(
+                                            Command::SetClipColor {
+                                                clip_id: clip_id_sw.clone(),
+                                                color: next,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                })),
+                        );
+                    }
+                    swatch_row
+                })
                 .child(
                     h_flex()
                         .gap_1()
@@ -4648,10 +4689,43 @@ impl Studio {
                     continue;
                 }
                 let offline = self.offline_media.contains(&clip.asset.path);
+                let clip_tint = clip.color.as_deref().and_then(|hex| {
+                    let hex = hex.trim_start_matches('#');
+                    if hex.len() == 6 {
+                        let r = u32::from_str_radix(&hex[0..2], 16).ok()?;
+                        let g = u32::from_str_radix(&hex[2..4], 16).ok()?;
+                        let b = u32::from_str_radix(&hex[4..6], 16).ok()?;
+                        Some(hsla(
+                            // hue from rgb
+                            {
+                                let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+                                let max = r.max(g).max(b);
+                                let min = r.min(g).min(b);
+                                let d = max - min;
+                                if d < 0.001 {
+                                    0.0
+                                } else if max == r {
+                                    (((g - b) / d) % 6.0) / 6.0
+                                } else if max == g {
+                                    ((b - r) / d + 2.0) / 6.0
+                                } else {
+                                    ((r - g) / d + 4.0) / 6.0
+                                }
+                            },
+                            0.55,
+                            0.45,
+                            1.0,
+                        ))
+                    } else {
+                        None
+                    }
+                });
                 let color = if offline {
                     // missing source media renders in warning red, like
                     // CapCut/iMovie offline placeholders
                     hsla(0.0, 0.65, 0.42, 1.0)
+                } else if let Some(tint) = clip_tint {
+                    tint
                 } else {
                     match clip.asset.media_type {
                         AssetType::Video => hsla(0.55, 0.55, 0.45, 1.0),
