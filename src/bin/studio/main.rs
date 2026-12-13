@@ -1418,6 +1418,17 @@ impl Studio {
                     self.export_size = s.min(3);
                 }
             }
+            "ducktrack" => {
+                if let (Some(index), Some(amount)) = (
+                    parts.next().and_then(|v| v.parse::<usize>().ok()),
+                    parts.next().and_then(|v| v.parse::<f64>().ok()),
+                ) {
+                    if let Some(track) = self.project().tracks.get(index) {
+                        let track_id = track.id.clone();
+                        self.execute(Command::SetTrackDucking { track_id, amount }, cx);
+                    }
+                }
+            }
             "locktrack" => {
                 let index: usize = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
                 if let Some(track) = self.project().tracks.get(index) {
@@ -4165,6 +4176,46 @@ impl Studio {
                                         }
                                     })),
                             )
+                            .when(track.kind == rustcut::model::TrackKind::Audio, |row| {
+                                // podcast-style ducking: cycles off/light/medium/strong
+                                let track_id_duck = track_id.clone();
+                                let ducking = track.ducking;
+                                row.child(
+                                    Button::new(format!("duck-{}", track_id.clone()))
+                                        .label(if ducking > 0.000_001 {
+                                            format!("D{}", (ducking * 10.0).round() as i32)
+                                        } else {
+                                            "D".to_string()
+                                        })
+                                        .xsmall()
+                                        .when(ducking > 0.000_001, |b| b.primary())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let current = this
+                                                .project()
+                                                .tracks
+                                                .iter()
+                                                .find(|t| t.id == track_id_duck)
+                                                .map(|t| t.ducking)
+                                                .unwrap_or(0.0);
+                                            let next = if current < 0.15 {
+                                                0.3
+                                            } else if current < 0.4 {
+                                                0.5
+                                            } else if current < 0.7 {
+                                                0.8
+                                            } else {
+                                                0.0
+                                            };
+                                            this.execute(
+                                                Command::SetTrackDucking {
+                                                    track_id: track_id_duck.clone(),
+                                                    amount: next,
+                                                },
+                                                cx,
+                                            );
+                                        })),
+                                )
+                            })
                             .child(
                                 Button::new(format!("lock-{}", track.id))
                                     .label(if locked_t { "L·" } else { "L" })
