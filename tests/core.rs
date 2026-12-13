@@ -21,6 +21,7 @@ fn clip(id: &str, start: f64, duration: f64) -> Clip {
         duration,
         source_in: 0.0,
         speed: 1.0,
+        maintain_pitch: true,
         reverse: false,
         loop_source: false,
         freeze_frame: None,
@@ -1811,6 +1812,7 @@ fn reverse_split_keeps_correct_source_window() {
     engine
         .execute(Command::SetReverse {
             clip_id: "a".into(),
+            maintain_pitch: true,
             reverse: true,
         })
         .unwrap();

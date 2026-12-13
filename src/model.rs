@@ -489,6 +489,10 @@ where
     Ok(Option::deserialize(deserializer)?.unwrap_or_default())
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Clip {
     pub id: String,
@@ -507,6 +511,11 @@ pub struct Clip {
     pub duration: Seconds,
     pub source_in: Seconds,
     pub speed: f64,
+    /// When true (default) speed changes preserve pitch via atempo, like
+    /// OpenCut's maintainPitch. When false the audio repitches tape-style
+    /// (chipmunk/slowed), implemented with timestamp rescaling.
+    #[serde(default = "default_true")]
+    pub maintain_pitch: bool,
     #[serde(default, deserialize_with = "null_default")]
     pub reverse: bool,
     /// Repeat the source media when the clip duration times speed consumes
@@ -815,6 +824,7 @@ impl Clip {
             duration,
             source_in: 0.0,
             speed: 1.0,
+            maintain_pitch: true,
             reverse: false,
             loop_source: false,
             freeze_frame: None,

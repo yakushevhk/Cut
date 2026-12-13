@@ -92,6 +92,7 @@ mod tests {
                 duration: 2.0,
                 source_in: 1.0,
                 speed: 1.0,
+                maintain_pitch: true,
                 reverse: false,
                 loop_source: false,
                 freeze_frame: None,

@@ -228,6 +228,10 @@ pub enum Command {
         clip_id: String,
         reverse: bool,
     },
+    SetMaintainPitch {
+        clip_id: String,
+        maintain_pitch: bool,
+    },
     SetLoopSource {
         clip_id: String,
         loop_source: bool,
@@ -1235,6 +1239,7 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
                 duration,
                 source_in: 0.0,
                 speed: 1.0,
+                maintain_pitch: true,
                 reverse: false,
                 loop_source: false,
                 freeze_frame: None,
@@ -1282,6 +1287,14 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetReverse { clip_id, reverse } => {
             mutate_clip(project, &clip_id, |clip| clip.reverse = reverse)?;
+        }
+        Command::SetMaintainPitch {
+            clip_id,
+            maintain_pitch,
+        } => {
+            mutate_clip(project, &clip_id, |clip| {
+                clip.maintain_pitch = maintain_pitch;
+            })?;
         }
         Command::SetLoopSource {
             clip_id,

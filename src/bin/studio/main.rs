@@ -3095,6 +3095,27 @@ impl Studio {
                                         );
                                     }
                                 }))
+                        })
+                        .child({
+                            let pitched = !clip.maintain_pitch;
+                            let clip_id_mp = clip_id.clone();
+                            Button::new("clip-pitch")
+                                .label(if pitched { "tape pitch" } else { "keep pitch" })
+                                .xsmall()
+                                .when(pitched, |b| b.primary())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some((_, clip)) =
+                                        this.project().find_clip(&clip_id_mp).map(|(t, c)| (t, c.clone()))
+                                    {
+                                        this.execute(
+                                            Command::SetMaintainPitch {
+                                                clip_id: clip_id_mp.clone(),
+                                                maintain_pitch: !clip.maintain_pitch,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                }))
                         }),
                 );
                 // transitions

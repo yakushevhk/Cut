@@ -499,16 +499,26 @@ pub(crate) fn clip_audio_filter_chain(clip: &Clip) -> String {
         filters.push("areverse".into());
     }
     if (clip.speed - 1.0).abs() > 0.000_001 {
-        let mut remaining = clip.speed;
-        while remaining > 2.0 {
-            filters.push("atempo=2.0".into());
-            remaining /= 2.0;
+        if clip.maintain_pitch {
+            let mut remaining = clip.speed;
+            while remaining > 2.0 {
+                filters.push("atempo=2.0".into());
+                remaining /= 2.0;
+            }
+            while remaining < 0.5 {
+                filters.push("atempo=0.5".into());
+                remaining /= 0.5;
+            }
+            filters.push(format!("atempo={}", format_number(remaining)));
+        } else {
+            // tape-style: pitch follows the speed like OpenCut's resampling
+            // path; rubberband with matching tempo and pitch scaling is the
+            // clean implementation (plain asetpts rescaling does not repitch)
+            filters.push(format!(
+                "rubberband=tempo={0}:pitch={0}",
+                format_number(clip.speed)
+            ));
         }
-        while remaining < 0.5 {
-            filters.push("atempo=0.5".into());
-            remaining /= 0.5;
-        }
-        filters.push(format!("atempo={}", format_number(remaining)));
     }
     if let Some(expression) = clip_volume_expression(clip) {
         filters.push(format!("volume='{}':eval=frame", expression));

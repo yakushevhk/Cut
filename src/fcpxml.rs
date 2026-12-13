@@ -198,6 +198,7 @@ fn empty_clip(id: String, name: String, path: String, media_type: AssetType) -> 
         duration: 1.0,
         source_in: 0.0,
         speed: 1.0,
+        maintain_pitch: true,
         reverse: false,
         loop_source: false,
             freeze_frame: None,

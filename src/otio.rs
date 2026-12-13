@@ -251,6 +251,7 @@ pub fn read_otio(json_text: &str) -> Result<Project, String> {
                 duration: clip_duration.max(0.001),
                 source_in,
                 speed,
+                maintain_pitch: true,
                 reverse: rustcut
                     .and_then(|value| value.get("reverse"))
                     .and_then(Value::as_bool)
@@ -333,6 +334,7 @@ mod tests {
             duration: 2.0,
             source_in: 0.25,
             speed: 1.0,
+            maintain_pitch: true,
             reverse: false,
             loop_source: false,
             freeze_frame: None,
@@ -395,6 +397,7 @@ mod tests {
                 duration: 2.0,
                 source_in: 0.25,
                 speed: 1.0,
+                maintain_pitch: true,
                 reverse: false,
                 loop_source: false,
             freeze_frame: None,

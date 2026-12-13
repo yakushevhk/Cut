@@ -4575,19 +4575,26 @@ fn render_speed_ramp_intermediate(
         let mut audio_filter = "aresample=48000,areverse".to_string();
         if (clip.speed - 1.0).abs() > 0.000_001 {
             video_filter.push_str(&format!(",setpts=PTS/{}", format_number(clip.speed)));
-            let mut remaining = clip.speed;
-            let mut tempo = Vec::new();
-            while remaining > 2.0 {
-                tempo.push("atempo=2.0".to_string());
-                remaining /= 2.0;
+            if clip.maintain_pitch {
+                let mut remaining = clip.speed;
+                let mut tempo = Vec::new();
+                while remaining > 2.0 {
+                    tempo.push("atempo=2.0".to_string());
+                    remaining /= 2.0;
+                }
+                while remaining < 0.5 {
+                    tempo.push("atempo=0.5".to_string());
+                    remaining /= 0.5;
+                }
+                tempo.push(format!("atempo={}", format_number(remaining)));
+                audio_filter.push(',');
+                audio_filter.push_str(&tempo.join(","));
+            } else {
+                audio_filter.push_str(&format!(
+                    ",rubberband=tempo={0}:pitch={0}",
+                    format_number(clip.speed)
+                ));
             }
-            while remaining < 0.5 {
-                tempo.push("atempo=0.5".to_string());
-                remaining /= 0.5;
-            }
-            tempo.push(format!("atempo={}", format_number(remaining)));
-            audio_filter.push(',');
-            audio_filter.push_str(&tempo.join(","));
         }
         video_filter.push_str(&format!(",fps={}", format_number(frame_rate)));
         let args = [
@@ -4729,20 +4736,28 @@ fn render_speed_ramp_intermediate(
                 out = format_time(chunk.output_duration)
             ));
             if has_audio {
-                let mut remaining = chunk.speed;
-                let mut tempo = Vec::new();
-                while remaining > 2.0 {
-                    tempo.push("atempo=2.0".to_string());
-                    remaining /= 2.0;
-                }
-                while remaining < 0.5 {
-                    tempo.push("atempo=0.5".to_string());
-                    remaining /= 0.5;
-                }
-                tempo.push(format!("atempo={}", format_number(remaining)));
+                let tempo = if clip.maintain_pitch {
+                    let mut remaining = chunk.speed;
+                    let mut tempo = Vec::new();
+                    while remaining > 2.0 {
+                        tempo.push("atempo=2.0".to_string());
+                        remaining /= 2.0;
+                    }
+                    while remaining < 0.5 {
+                        tempo.push("atempo=0.5".to_string());
+                        remaining /= 0.5;
+                    }
+                    tempo.push(format!("atempo={}", format_number(remaining)));
+                    tempo.join(",")
+                } else {
+                    format!(
+                        "rubberband=tempo={0}:pitch={0}",
+                        format_number(chunk.speed)
+                    )
+                };
                 parts.push(format!(
                     "[{index}:a]aresample=48000,{},apad,atrim=end={out}[{audio_label}]",
-                    tempo.join(","),
+                    tempo,
                     out = format_time(chunk.output_duration)
                 ));
             }
