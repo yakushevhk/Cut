@@ -1729,6 +1729,15 @@ fn embed_marker_chapters(
     }
     let mut metadata = String::from(";FFMETADATA1\n");
     let export_duration = (range_end - range_start).max(0.001);
+    // mp4 chapter starts derive cumulatively from zero — without a leading
+    // chapter, everything before the first marker inherits its title
+    let leading = markers.first().map_or(0.0, |m| m.time - range_start) > 0.05;
+    if leading {
+        let lead_end = (markers.first().map_or(0.0, |m| m.time - range_start) * 1000.0).round() as u64;
+        metadata.push_str(&format!(
+            "[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND={lead_end}\ntitle=start\n"
+        ));
+    }
     for (index, marker) in markers.iter().enumerate() {
         let start = ((marker.time - range_start).max(0.0) * 1000.0).round() as u64;
         let end_time = markers

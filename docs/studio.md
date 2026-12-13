@@ -330,6 +330,13 @@ step — the same segmenting machinery as cut silence with a transcription
 detector. Accuracy depends on the whisper tiny model hearing fillers as
 fillers; clean close-mic speech works best. Control channel: `cutfillers`.
 
+## Chapter markers in export
+
+Timeline markers are muxed into exported mp4/mov/mkv as container chapters —
+YouTube turns them into seek-bar chapter navigation automatically. A chapter
+spans from its marker to the next one; content before the first marker gets
+a generic "start" chapter so early sections are never mislabeled.
+
 ## Platform export presets
 
 The settings bar's **custom/youtube/tiktok/x/archive** cycle tunes the
