@@ -28,12 +28,31 @@ def main() -> int:
     media, output = sys.argv[1], sys.argv[2]
     model_name = sys.argv[3] if len(sys.argv) > 3 else "tiny"
     model = WhisperModel(model_name, device="cpu", compute_type="int8")
-    segments, _info = model.transcribe(media, vad_filter=True)
-    blocks = []
+    segments, _info = model.transcribe(media, vad_filter=True, word_timestamps=True)
+    # word-level chunking, CapCut-style: short fast captions of a few words
+    # each, split on pauses and punctuation instead of long sentence blocks
+    words = []
     for segment in segments:
-        text = segment.text.strip()
-        if text and segment.end > segment.start:
-            blocks.append((segment.start, segment.end, text))
+        for word in segment.words or []:
+            text = word.word.strip()
+            if text and word.end > word.start:
+                words.append((word.start, word.end, text))
+    blocks = []
+    chunk = []
+    for start, end, text in words:
+        if chunk and (start - chunk[-1][1] > 0.6 or len(chunk) >= 4):
+            blocks.append(chunk)
+            chunk = []
+        chunk.append((start, end, text))
+        if text.endswith((".", "!", "?", ",", ";", ":")) and len(chunk) >= 2:
+            blocks.append(chunk)
+            chunk = []
+    if chunk:
+        blocks.append(chunk)
+    blocks = [
+        (group[0][0], group[-1][1], " ".join(word for _, _, word in group))
+        for group in blocks
+    ]
     if not blocks:
         print("no speech detected", file=sys.stderr)
         return 1
