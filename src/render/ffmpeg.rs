@@ -2140,11 +2140,14 @@ fn preview_input_path(clip: &Clip) -> String {
 // renders the nested project once into the shared cache and then treats the
 // render as the clip's media. Keyed by path + mtime so edits inside the
 // nested project invalidate like proxy caches do.
-fn preview_compound_source(clip: &Clip, project: &Project) -> Option<String> {
-    if clip.asset.media_type != crate::model::AssetType::Compound {
-        return None;
-    }
-    let source = Path::new(&clip.asset.path);
+pub fn compound_cache_render(
+    compound_path: &str,
+    width: u32,
+    height: u32,
+    frame_rate: f64,
+) -> Option<String> {
+    let clip_path = compound_path;
+    let source = Path::new(clip_path);
     let meta = std::fs::metadata(source).ok()?;
     let stamp = meta
         .modified()
@@ -2152,7 +2155,7 @@ fn preview_compound_source(clip: &Clip, project: &Project) -> Option<String> {
         .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let mut key = format!("{}-{stamp}-{}", clip.asset.path, meta.len());
+    let mut key = format!("{}-{stamp}-{}", clip_path, meta.len());
     key = key
         .chars()
         .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
@@ -2164,17 +2167,26 @@ fn preview_compound_source(clip: &Clip, project: &Project) -> Option<String> {
         return Some(cached.to_string_lossy().into_owned());
     }
     let nested = crate::model::Project::load_json(source).ok()?;
-    let mut nested = nested;
-    // nested media paths are relative to the nested project file's folder —
-    // load_json already resolves them, so export directly
     let mut config = ExportConfig::default();
-    config.output_size = Some((project.canvas.width, project.canvas.height));
-    config.output_fps = Some(project.frame_rate);
+    config.output_size = Some((width, height));
+    config.output_fps = Some(frame_rate);
     if export_project_with_config(&nested, &cached, &config).is_ok() && cached.exists() {
         Some(cached.to_string_lossy().into_owned())
     } else {
         None
     }
+}
+
+fn preview_compound_source(clip: &Clip, project: &Project) -> Option<String> {
+    if clip.asset.media_type != crate::model::AssetType::Compound {
+        return None;
+    }
+    compound_cache_render(
+        &clip.asset.path,
+        project.canvas.width,
+        project.canvas.height,
+        project.frame_rate,
+    )
 }
 
 fn temporal_video_prefix(

@@ -6137,9 +6137,38 @@ impl Render for Studio {
         missing_video.sort();
         missing_video.dedup();
         for path in missing_video {
+            // compounds decode through their pre-rendered cache mp4
+            let Some(decode_path) = decode_input_path(&path) else {
+                // cache render missing — kick it off in the background once
+                if !self.filmstrip_pending.contains(&path) {
+                    self.filmstrip_pending.insert(path.clone());
+                    let kick_path = path.clone();
+                    let (cw, ch, fps) = (
+                        self.project().canvas.width,
+                        self.project().canvas.height,
+                        self.project().frame_rate,
+                    );
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .spawn(async move {
+                                rustcut::render::ffmpeg::compound_cache_render(
+                                    &kick_path, cw, ch, fps,
+                                );
+                            })
+                            .await;
+                        this.update(cx, |this, cx| {
+                            this.filmstrip_pending.remove(&path);
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
+                continue;
+            };
             // never run ffmpeg extraction inside the render pass — read the
             // disk cache only, and kick off background generation for misses
-            if let Some((stride, frames)) = filmstrip_frames_cached(&path) {
+            if let Some((stride, frames)) = filmstrip_frames_cached(&decode_path) {
                 let frames = frames
                     .into_iter()
                     .map(|bytes| {
@@ -6161,8 +6190,9 @@ impl Render for Studio {
             }
             self.filmstrip_pending.insert(path.clone());
             let pending_path = path.clone();
+            let decode_for_job = decode_path.clone();
             cx.spawn(async move |this, cx| {
-                let path_for_work = pending_path.clone();
+                let path_for_work = decode_for_job.clone();
                 let generated = cx
                     .background_executor()
                     .spawn(async move { filmstrip_frames(&path_for_work, 96) })
@@ -6599,6 +6629,36 @@ fn load_project_recovering(
             }
     }
     Project::load_json(path).map(|project| (project, false))
+}
+
+// resolve what ffmpeg should actually decode for a timeline asset: compound
+// clips are nested project json files, so media extraction works on the
+// pre-rendered cache mp4. Returns None for compounds whose cache render
+// does not exist yet — callers kick off a background render and retry.
+fn decode_input_path(asset_path: &str) -> Option<String> {
+    if !asset_path.ends_with(".json") {
+        return Some(asset_path.to_string());
+    }
+    let meta = std::fs::metadata(asset_path).ok()?;
+    let stamp = meta
+        .modified()
+        .ok()
+        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut key = format!("{}-{stamp}-{}", asset_path, meta.len());
+    key = key
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect();
+    let cached = std::env::temp_dir()
+        .join(".rustcut-render-cache")
+        .join(format!("compound-preview-{key}.mp4"));
+    if cached.exists() {
+        Some(cached.to_string_lossy().into_owned())
+    } else {
+        None
+    }
 }
 
 fn filmstrip_frames_cached(path: &str) -> Option<(f64, Vec<Vec<u8>>)> {
