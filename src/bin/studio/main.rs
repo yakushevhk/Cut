@@ -149,6 +149,8 @@ struct Studio {
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
     snap_line: Option<f64>,
+    marquee: Option<(f32, f32, f32, f32)>,
+    press_pos: Option<(f32, f32)>,
     last_clip_click: Option<(String, std::time::Instant)>,
     motion_track_mask_target: bool,
     trimming_clip: Option<(String, TrimSide)>,
@@ -302,6 +304,8 @@ impl Studio {
             ruler_bounds: None,
             dragging_clip: None,
             snap_line: None,
+            marquee: None,
+            press_pos: None,
             last_clip_click: None,
             motion_track_mask_target: false,
             trimming_clip: None,
@@ -7769,7 +7773,8 @@ impl Studio {
                 .h(px(track_height))
                 .border_b_1()
                 .border_color(theme.border)
-                .bg(theme.background);
+                .bg(theme.background)
+;
             for clip in &track.clips {
                 let left = (clip.timeline_start as f32) * px_per_second - scroll;
                 let width = ((clip.duration as f32) * px_per_second).max(4.0);
@@ -8383,11 +8388,46 @@ impl Studio {
                             state.timeline_bounds = Some(bounds);
                         })
                     })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            // possible marquee start — if a clip under the
+                            // cursor claims the drag instead, dragging_clip
+                            // becomes Some and the marquee never engages
+                            this.press_pos = Some((event.position.x.into(), event.position.y.into()));
+                            eprintln!("marquee press at {:?}", this.press_pos);
+                            cx.notify();
+                        }),
+                    )
                     .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                        // marquee rubber-band: a drag that no clip or trim
+                        // handle claimed is a band select. mouse-down never
+                        // reaches the rows area through the scrollable
+                        // wrapper, so the press is detected here from the
+                        // move event's pressed-button state instead
+                        if this.dragging_clip.is_none()
+                            && this.trimming_clip.is_none()
+                            && !this.scrubbing
+                            && event.pressed_button == Some(MouseButton::Left)
+                        {
+                            let x1: f32 = event.position.x.into();
+                            let y1: f32 = event.position.y.into();
+                            if this.press_pos.is_none() {
+                                this.press_pos = Some((x1, y1));
+                            }
+                            if let Some((px0, py0)) = this.press_pos
+                                && (x1 - px0).abs() + (y1 - py0).abs() > 6.0
+                            {
+                                this.marquee = Some((px0, py0, x1, y1));
+                                cx.notify();
+                                return;
+                            }
+                        }
                         // iMovie-style skimming: hovering the timeline while paused
                         // moves the playhead to the hovered time
                         if !this.playing
                             && !this.scrubbing
+                            && this.marquee.is_none()
                             && this.dragging_clip.is_none()
                             && this.trimming_clip.is_none()
                             && let Some(bounds) = this.timeline_bounds {
@@ -8569,6 +8609,45 @@ impl Studio {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
+                            if let Some((x0, y0, x1, y1)) = this.marquee.take() {
+                                this.press_pos = None;
+                                // select every clip whose rect intersects the
+                                // rubber band, in timeline-local coordinates
+                                if let Some(bounds) = this.timeline_bounds {
+                                    let bx: f32 = bounds.origin.x.into();
+                                    let by: f32 = bounds.origin.y.into();
+                                    let (lx0, lx1) = ((x0 - bx).min(x1 - bx), (x0 - bx).max(x1 - bx));
+                                    let (ly0, ly1) = ((y0 - by).min(y1 - by), (y0 - by).max(y1 - by));
+                                    let t0 = ((lx0 + this.timeline_scroll) / px_per_second) as f64;
+                                    let t1 = ((lx1 + this.timeline_scroll) / px_per_second) as f64;
+                                    let row0 = (ly0 / 44.0).floor().max(0.0) as usize;
+                                    let row1 = (ly1 / 44.0).floor().max(0.0) as usize;
+                                    let mut picked = Vec::new();
+                                    for (ti, track) in this.project().tracks.iter().enumerate() {
+                                        if ti < row0.min(row1) || ti > row0.max(row1) {
+                                            continue;
+                                        }
+                                        for clip in &track.clips {
+                                            let c0 = clip.timeline_start;
+                                            let c1 = clip.timeline_start + clip.duration;
+                                            if c0 < t1 && c1 > t0 {
+                                                picked.push(clip.id.clone());
+                                            }
+                                        }
+                                    }
+                                    if !picked.is_empty() {
+                                        this.multi_selection = picked.clone();
+                                        this.selected_clip = picked.first().cloned();
+                                        this.status = format!("{} clips selected", picked.len()).into();
+                                    } else {
+                                        this.multi_selection.clear();
+                                        this.selected_clip = None;
+                                    }
+                                }
+                                cx.notify();
+                                return;
+                            }
+                            this.press_pos = None;
                             let ended_drag = this.dragging_clip.take().is_some();
                             this.snap_line = None;
                             let ended_trim = this.trimming_clip.take().is_some();
@@ -8590,6 +8669,26 @@ impl Studio {
                             .h_full()
                             .bg(gpui::red()),
                     )
+                    // rubber band while marquee-selecting
+                    .when_some(self.marquee, |el, (x0, y0, x1, y1)| {
+                        let bx: f32 = self.timeline_bounds.map(|b| b.origin.x.into()).unwrap_or(0.0);
+                        let by: f32 = self.timeline_bounds.map(|b| b.origin.y.into()).unwrap_or(0.0);
+                        let left = (x0 - bx).min(x1 - bx);
+                        let top = (y0 - by).min(y1 - by);
+                        let w = (x1 - x0).abs().max(1.0);
+                        let h = (y1 - y0).abs().max(1.0);
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(left))
+                                .top(px(top))
+                                .w(px(w))
+                                .h(px(h))
+                                .bg(gpui::rgba(0x44ddff22))
+                                .border_1()
+                                .border_color(gpui::rgba(0x44ddffaa)),
+                        )
+                    })
                     // snap feedback while dragging: a cyan line at the edge
                     // the clip is currently aligned to
                     .when_some(self.snap_line, |el, snap_time_pos| {
