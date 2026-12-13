@@ -76,6 +76,9 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
 | ctrl+d | duplicate clip into the first free slot after it |
 | ctrl+left/right | nudge selected clip one frame |
 | ctrl+m / ctrl+shift+m | jump to next/previous marker |
+| home / end | jump to timeline start / end |
+| ctrl+a | select all clips |
+| escape | close context menu, then clear selection |
 | backspace | delete selected clip |
 | shift+backspace | ripple delete |
 | ctrl+- / ctrl+= | timeline zoom |
