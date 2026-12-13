@@ -114,6 +114,7 @@ struct Studio {
     preview_at: f64,
     preview_cache: std::collections::HashMap<u32, std::sync::Arc<gpui::Image>>,
     preview_cache_order: std::collections::VecDeque<u32>,
+    prefetch_in_flight: bool,
     status: SharedString,
     focus_handle: FocusHandle,
     timeline_bounds: Option<Bounds<Pixels>>,
@@ -260,6 +261,7 @@ impl Studio {
             preview_at: -1.0,
             preview_cache: std::collections::HashMap::new(),
             preview_cache_order: std::collections::VecDeque::new(),
+            prefetch_in_flight: false,
             status: "ready".into(),
             focus_handle: cx.focus_handle(),
             timeline_bounds: None,
@@ -441,6 +443,76 @@ impl Studio {
         .detach();
     }
 
+    fn prefetch_preview_frames(&mut self, cx: &mut Context<Self>) {
+        // warm the frame cache just ahead of the playhead during playback —
+        // sequential playback means the future frames are perfectly
+        // predictable, so hiding the ffmpeg latency behind pipelining is the
+        // difference between a slideshow and a watchable preview
+        if self.prefetch_in_flight {
+            return;
+        }
+        let duration = self.duration();
+        let mut target = None;
+        for ahead in [0.15f64, 0.3, 0.45] {
+            let t = self.playhead + ahead;
+            if t >= duration {
+                continue;
+            }
+            let key = (t * 30.0).round() as u32;
+            if !self.preview_cache.contains_key(&key) {
+                target = Some(t);
+                break;
+            }
+        }
+        let Some(time) = target else {
+            return;
+        };
+        self.prefetch_in_flight = true;
+        let project = self.project().clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let config = ExportConfig {
+                        preview_scale: 0.5,
+                        ..ExportConfig::default()
+                    };
+                    render_preview_ppm(&project, time, &config)
+                        .ok()
+                        .and_then(|ppm| parse_ppm_rgba(&ppm))
+                        .and_then(|(width, height, rgba)| {
+                            let buffer = image::RgbaImage::from_raw(width, height, rgba)?;
+                            let mut png = std::io::Cursor::new(Vec::new());
+                            image::DynamicImage::ImageRgba8(buffer)
+                                .write_to(&mut png, image::ImageFormat::Png)
+                                .ok()?;
+                            Some((png.into_inner(), time))
+                        })
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.prefetch_in_flight = false;
+                if let Some((bytes, rendered_time)) = result {
+                    let key = (rendered_time * 30.0).round() as u32;
+                    let image =
+                        std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, bytes));
+                    this.preview_cache.insert(key, image);
+                    this.preview_cache_order.push_back(key);
+                    while this.preview_cache_order.len() > 48 {
+                        if let Some(evict) = this.preview_cache_order.pop_front() {
+                            this.preview_cache.remove(&evict);
+                        }
+                    }
+                }
+                if this.playing {
+                    this.prefetch_preview_frames(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn render_preview_frame(&mut self, cx: &mut Context<Self>) {
         if (self.preview_at - self.playhead).abs() < 0.000_001 {
             return;
@@ -500,6 +572,9 @@ impl Studio {
                 }
                 if (this.preview_at - this.playhead).abs() > 0.05 {
                     this.render_preview_frame(cx);
+                }
+                if this.playing {
+                    this.prefetch_preview_frames(cx);
                 }
             })
             .ok();
