@@ -1072,7 +1072,7 @@ impl Studio {
                 }
             }
             "save" => self.save_project(cx),
-            "export" => self.export_project(cx),
+            "export" => self.export_project_headless(cx),
             "exportfmt" => {
                 if let Some(fmt) = parts.next() {
                     self.export_format = fmt.to_string();
@@ -2156,7 +2156,9 @@ impl Studio {
         cx.notify();
     }
 
-    fn export_project(&mut self, cx: &mut Context<Self>) {
+    /// Headless export to the temp location — used by the control channel
+    /// and tests where no save dialog can appear.
+    fn export_project_headless(&mut self, cx: &mut Context<Self>) {
         if self.export_progress.is_some() {
             self.status = "export already running".into();
             cx.notify();
@@ -2164,6 +2166,32 @@ impl Studio {
         }
         let output = std::env::temp_dir().join(format!("rustcut-studio-export.{}", self.export_format));
         self.export_project_to(output, cx);
+    }
+
+    fn export_project(&mut self, cx: &mut Context<Self>) {
+        if self.export_progress.is_some() {
+            self.status = "export already running".into();
+            cx.notify();
+            return;
+        }
+        // export where the user actually wants the file — the temp path is
+        // only the fallback for headless/control-channel use
+        let suggested = format!("rustcut-export.{}", self.export_format);
+        let directory = self
+            .project_path
+            .as_ref()
+            .and_then(|path| path.parent().map(|parent| parent.to_path_buf()))
+            .unwrap_or_else(std::env::temp_dir);
+        let prompt = cx.prompt_for_new_path(&directory, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = prompt.await {
+                this.update(cx, |this, cx| {
+                    this.export_project_to(path, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     fn export_project_to(&mut self, output: PathBuf, cx: &mut Context<Self>) {
