@@ -124,3 +124,52 @@ pub fn detect_beat_times(path: &str) -> Result<Vec<f64>, String> {
         .collect::<Vec<_>>();
     Ok(onset_times_from_samples(&samples, 8000.0))
 }
+
+pub fn onset_times_from_samples(samples: &[f32], sample_rate: f64) -> Vec<f64> {
+    const WINDOW: usize = 1024;
+    const HOP: usize = 512;
+    let frame_count = samples.len().saturating_sub(WINDOW) / HOP;
+    if frame_count < 8 {
+        return Vec::new();
+    }
+    let mut energies = Vec::with_capacity(frame_count);
+    for frame in 0..frame_count {
+        let start = frame * HOP;
+        let energy = samples[start..start + WINDOW]
+            .iter()
+            .map(|sample| f64::from(sample * sample))
+            .sum::<f64>()
+            / WINDOW as f64;
+        energies.push(energy);
+    }
+    let mut flux = vec![0.0; frame_count];
+    for index in 1..frame_count {
+        flux[index] = (energies[index] - energies[index - 1]).max(0.0);
+    }
+    let mean = flux.iter().sum::<f64>() / frame_count as f64;
+    let variance = flux
+        .iter()
+        .map(|value| {
+            let delta = value - mean;
+            delta * delta
+        })
+        .sum::<f64>()
+        / frame_count as f64;
+    let threshold = mean + variance.sqrt() * 1.15;
+    let min_spacing_frames = (0.22 * sample_rate / HOP as f64).ceil() as usize;
+    let mut peaks = Vec::new();
+    let mut last_peak = 0usize;
+    for index in 2..frame_count.saturating_sub(2) {
+        let value = flux[index];
+        if value < threshold
+            || value <= flux[index - 1]
+            || value < flux[index + 1]
+            || (!peaks.is_empty() && index - last_peak < min_spacing_frames)
+        {
+            continue;
+        }
+        peaks.push((index as f64 * HOP as f64 + WINDOW as f64 * 0.5) / sample_rate);
+        last_peak = index;
+    }
+    peaks
+}
