@@ -1731,7 +1731,29 @@ impl Studio {
             let Some(track_id) = track_id else { continue };
             let mut clip = template.clone();
             clip.id = format!("clip-{}", uuid_simple());
-            clip.timeline_start = (self.playhead + (template.timeline_start - base_start)).max(0.0);
+            let desired = (self.playhead + (template.timeline_start - base_start)).max(0.0);
+            // like CapCut: when the exact paste position is occupied, the clip
+            // slides to the first free slot instead of failing silently
+            let collides = self
+                .project()
+                .tracks
+                .iter()
+                .find(|t| t.id == track_id)
+                .is_some_and(|track| {
+                    track.clips.iter().any(|c| {
+                        c.timeline_start < desired + clip.duration && c.end() > desired
+                    })
+                });
+            clip.timeline_start = if collides {
+                self.project()
+                    .tracks
+                    .iter()
+                    .find(|t| t.id == track_id)
+                    .map(|track| free_slot_on_track(track, desired, clip.duration))
+                    .unwrap_or(desired)
+            } else {
+                desired
+            };
             clip.transition_out = None;
             self.execute(Command::AddClip { track_id, clip }, cx);
             pasted += 1;
