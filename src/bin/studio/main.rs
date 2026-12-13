@@ -180,6 +180,7 @@ struct Studio {
     export_format: String,
     export_quality: usize,
     export_size: usize,
+    export_stream_copy: bool,
     scrubbing: bool,
     audio_playback: Option<rustcut::audio_playback::AudioPlayback>,
     audio_mix_ready: bool,
@@ -336,6 +337,7 @@ impl Studio {
             export_out: None,
             export_format: "mp4".into(),
             export_quality: 1,
+            export_stream_copy: false,
             export_size: 0,
             scrubbing: false,
             audio_playback: None,
@@ -1335,6 +1337,16 @@ impl Studio {
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.export_size = (this.export_size + 1) % 4;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("export-stream-copy")
+                    .label(if self.export_stream_copy { "passthrough" } else { "re-encode" })
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.export_stream_copy = !this.export_stream_copy;
                         cx.notify();
                     })),
             )
@@ -3539,7 +3551,16 @@ impl Studio {
     }
 
     fn import_to_pool(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
-        if !path.exists() {
+        // network streams (http/https/rtsp/rtmp) never exist on disk — ffprobe
+        // and ffmpeg both read them natively, so only local paths are checked
+        let is_network_stream = {
+            let text = path.to_string_lossy();
+            text.starts_with("http://")
+                || text.starts_with("https://")
+                || text.starts_with("rtsp://")
+                || text.starts_with("rtmp://")
+        };
+        if !is_network_stream && !path.exists() {
             self.status = format!("import failed: {} does not exist", path.display()).into();
             cx.notify();
             return;
@@ -3779,6 +3800,11 @@ impl Studio {
             "zoomout" => self.px_per_second = (self.px_per_second / 1.25).max(10.0),
             "zoomfit" => self.zoom_timeline_to_fit(),
             "recordscreen" => self.toggle_screen_recording(cx),
+            "importurl" => {
+                if let Some(url) = parts.next() {
+                    self.import_to_pool(&std::path::PathBuf::from(url), cx);
+                }
+            }
             "select" => {
                 if let Some(time) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
                     // prefer the topmost visual clip at this time; audio
@@ -5238,6 +5264,7 @@ impl Studio {
         }
         let quality = self.export_quality;
         let size = self.export_size;
+        let stream_copy = self.export_stream_copy;
         let export_in = self.export_in;
         let export_out = self.export_out;
         let progress = Arc::new(rustcut::render::ffmpeg::ExportProgress::default());
@@ -5248,6 +5275,7 @@ impl Studio {
                 let mut config = ExportConfig::default();
                 config.export_start = export_in;
                 config.export_end = export_out;
+                config.stream_copy = stream_copy;
                 config.crf = [28u8, 23, 18][quality];
                 config.preset = ["ultrafast", "veryfast", "slow"][quality].to_string();
                 if size > 0 {

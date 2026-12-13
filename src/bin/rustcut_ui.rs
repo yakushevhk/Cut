@@ -817,6 +817,7 @@ impl RustcutApp {
                 }
             },
             output_fps: self.export_fps.trim().parse::<f64>().ok().filter(|fps| *fps > 0.0),
+            stream_copy: false,
         }
     }
 

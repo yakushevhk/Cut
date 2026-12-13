@@ -5541,3 +5541,98 @@ fn adjustment_layer_visual_effects_reach_export() {
     let _ = std::fs::remove_file(&output);
     let _ = std::fs::remove_file(&frame);
 }
+
+#[test]
+fn export_stream_copy_passthrough() {
+    let unique = format!("rustcut-streamcopy-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i",
+            "testsrc=duration=4.0:size=64x64:rate=10",
+            "-pix_fmt", "yuv420p", "-g", "5",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("streamcopy", "streamcopy", 64, 64, 10.0);
+    let mut c = clip("solo", 0.0, 2.0);
+    c.asset.path = media.to_string_lossy().into_owned();
+    c.source_in = 1.0;
+    project.tracks.push(Track {
+        id: "video".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![c],
+    });
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    let mut config = rustcut::render::ExportConfig::default();
+    config.stream_copy = true;
+    let started = std::time::Instant::now();
+    rustcut::render::ffmpeg::export_project_with_config(&project, &output, &config).unwrap();
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed.as_secs_f64() < 5.0,
+        "passthrough must be near-instant, took {:.2}s",
+        elapsed.as_secs_f64()
+    );
+    let probe = std::process::Command::new("ffprobe")
+        .args([
+            "-v", "error", "-show_entries", "format=duration",
+            "-of", "csv=p=0", output.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let duration: f64 = String::from_utf8_lossy(&probe.stdout)
+        .trim()
+        .parse()
+        .unwrap_or(0.0);
+    assert!(
+        (duration - 2.0).abs() < 0.75,
+        "passthrough duration should track the trim (keyframe slack allowed), got {duration}"
+    );
+    // passthrough must NOT apply when the clip carries processing — same
+    // project with an effect has to re-encode, which still succeeds
+    let mut c2 = clip("solo", 0.0, 2.0);
+    c2.asset.path = media.to_string_lossy().into_owned();
+    c2.source_in = 1.0;
+    c2.effects.push(Effect {
+        id: "fx".into(),
+        kind: EffectKind::Brightness,
+        enabled: true,
+        params: serde_json::json!({"amount": 0.2}),
+    });
+    let mut project2 = Project::new("streamcopy2", "streamcopy2", 64, 64, 10.0);
+    project2.tracks.push(Track {
+        id: "video".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![c2],
+    });
+    let output2 = std::env::temp_dir().join(&unique).with_extension("out2.mp4");
+    rustcut::render::ffmpeg::export_project_with_config(&project2, &output2, &config).unwrap();
+    assert!(output2.exists());
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_file(output2);
+}

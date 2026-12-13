@@ -116,6 +116,10 @@ pub struct ExportConfig {
     pub embed_subtitles: bool,
     pub watermark_text: Option<String>,
     pub output_fps: Option<f64>,
+    /// LosslessCut-style passthrough: when the project is a single untouched
+    /// clip, copy the encoded streams instead of re-encoding. Cutting is
+    /// keyframe-accurate at best (ffmpeg snapseek), so this is opt-in.
+    pub stream_copy: bool,
 }
 
 impl Default for ExportConfig {
@@ -141,6 +145,7 @@ impl Default for ExportConfig {
             embed_subtitles: false,
             watermark_text: None,
             output_fps: None,
+            stream_copy: false,
         }
     }
 }
@@ -706,6 +711,96 @@ pub fn compatible_audio_codec(video_codec: &str, audio_codec: &str) -> String {
     audio_codec.to_string()
 }
 
+
+/// A project qualifies for stream-copy passthrough only when the export would
+/// be a plain trimmed cut of one source file: a single enabled video clip,
+/// nothing else audible or visible anywhere, and no processing of any kind
+/// on the clip itself. Anything beyond that silently needs the real pipeline.
+fn stream_copy_clip(project: &Project) -> Option<&Clip> {
+    use crate::model::TrackKind;
+    let mut video_clips = project
+        .tracks
+        .iter()
+        .filter(|track| track.kind == TrackKind::Video)
+        .flat_map(|track| track.clips.iter())
+        .filter(|clip| clip.enabled);
+    let clip = video_clips.next()?;
+    if video_clips.next().is_some() {
+        return None;
+    }
+    // any content on non-video tracks (audio, titles as overlay text live on
+    // their own track kinds) disqualifies passthrough
+    let extra_content = project.tracks.iter().any(|track| {
+        track.kind != TrackKind::Video && track.clips.iter().any(|clip| clip.enabled)
+    });
+    if extra_content {
+        return None;
+    }
+    let untouchable = clip.speed == 1.0
+        && !clip.reverse
+        && !clip.loop_source
+        && clip.freeze_frame.is_none()
+        && !clip.optical_flow
+        && clip.crop == crate::model::Crop::default()
+        && clip.mask.is_none()
+        && clip.transition_out.is_none()
+        && clip.blend_mode == crate::model::BlendMode::default()
+        && clip.transform == crate::model::Transform::default()
+        && clip.opacity == 1.0
+        && clip.volume == 1.0
+        && clip.pan == 0.0
+        && clip.effects.is_empty()
+        && clip.keyframes.is_empty()
+        && clip.text_content.is_none();
+    if untouchable { Some(clip) } else { None }
+}
+
+fn export_stream_copy(
+    clip: &Clip,
+    output: &Path,
+) -> Result<ExportReport, ExportError> {
+    let input = std::path::PathBuf::from(&clip.asset.path);
+    if !input.exists() {
+        return Err(ExportError::InvalidInput(format!(
+            "stream-copy source missing: {}",
+            clip.asset.path
+        )));
+    }
+    // -ss before -i seeks by keyframe and is fast; -t caps the duration.
+    // avoid_negative_ts shifts timestamps so players do not choke on the
+    // negative offsets keyframe seeking produces.
+    let run = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-ss",
+            &format!("{:.6}", clip.source_in),
+            "-t",
+            &format!("{:.6}", clip.duration),
+            "-i",
+        ])
+        .arg(&input)
+        .args(["-c", "copy", "-avoid_negative_ts", "make_zero"])
+        .arg(output)
+        .output();
+    match run {
+        Ok(result) if result.status.success() && output.exists() => Ok(ExportReport {
+            output: output.to_path_buf(),
+            rendered_clips: 1,
+            gap_segments: 0,
+            duration_seconds: clip.duration,
+        }),
+        Ok(result) => Err(ExportError::Ffmpeg {
+            context: "stream-copy".into(),
+            stderr: String::from_utf8_lossy(&result.stderr)
+                .lines()
+                .last()
+                .unwrap_or("")
+                .to_string(),
+        }),
+        Err(error) => Err(ExportError::Spawn(error)),
+    }
+}
+
 fn export_project_with_depth(
     project: &Project,
     output: impl AsRef<Path>,
@@ -732,6 +827,11 @@ fn export_project_with_depth(
     project.validate()?;
     preflight_hardware_encoder(config)?;
     preflight_media_bounds(project)?;
+    if config.stream_copy && config.export_start.is_none() && config.export_end.is_none() {
+        if let Some(clip) = stream_copy_clip(project) {
+            return export_stream_copy(clip, output.as_ref());
+        }
+    }
     let adjusted_video = compatible_video_codec(output.as_ref(), &config.video_codec);
     let adjusted_audio = compatible_audio_codec(&adjusted_video, &config.audio_codec);
     let adjusted;
@@ -1243,6 +1343,7 @@ fn export_inner(
             embed_subtitles: false,
             watermark_text: None,
             output_fps: None,
+            stream_copy: false,
         };
         &intermediate_config
     } else {

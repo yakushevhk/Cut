@@ -56,6 +56,8 @@ Cut's layered track model is deliberate (CapCut/iMovie convention).
 | --- | --- | --- |
 | zoom-to-fit timeline (ctrl+0) | Premiere/Kdenlive convention | shipped |
 | screen recording into media bin | Shotcut capture panel | shipped |
+| stream-copy passthrough export | LosslessCut | shipped |
+| network stream import (http/rtsp/rtmp) | Shotcut | shipped |
 | stream-copy export for pure cuts | LosslessCut | roadmap |
 
 ## Permanent non-goals (unchanged)

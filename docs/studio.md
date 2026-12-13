@@ -299,6 +299,23 @@ and the rest of the standard edit flow. Stopping sends SIGINT so ffmpeg
 finalizes the container cleanly; a hard kill would lose the buffered stream.
 The capture target display comes from `CAPTURE_DISPLAY`/`DISPLAY`.
 
+## Stream-copy passthrough export
+
+LosslessCut-style fast path: the settings bar's **re-encode/passthrough**
+toggle switches export into stream-copy mode. When the project is a single
+untouched clip — no effects, transforms, crop, transitions, or extra tracks —
+the encoded streams are copied instead of re-encoded, so export is near
+instant and generation-lossless. Cutting follows keyframe accuracy (ffmpeg
+seeks to the nearest keyframe before the cut point); anything beyond a plain
+trim silently falls back to the full re-encode pipeline. Export ranges
+disable passthrough.
+
+## Network stream import
+
+Media pool imports accept network URLs (`http(s)://`, `rtsp://`, `rtmp://`) —
+ffprobe/ffmpeg read them natively, so a stream can be edited like a local
+file. Automation: `importurl <url>` on the control channel.
+
 ## Export destination
 
 The export button opens the platform save dialog (defaulting to the project
