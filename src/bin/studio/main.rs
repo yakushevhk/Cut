@@ -182,6 +182,7 @@ struct Studio {
     export_size: usize,
     export_stream_copy: bool,
     compare_view: bool,
+    export_platform: usize,
     scrubbing: bool,
     audio_playback: Option<rustcut::audio_playback::AudioPlayback>,
     audio_mix_ready: bool,
@@ -340,6 +341,7 @@ impl Studio {
             export_quality: 1,
             export_stream_copy: false,
             compare_view: false,
+            export_platform: 0,
             export_size: 0,
             scrubbing: false,
             audio_playback: None,
@@ -1365,6 +1367,26 @@ impl Studio {
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.export_stream_copy = !this.export_stream_copy;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("export-platform")
+                    .label(["custom", "youtube", "tiktok", "x", "archive"][self.export_platform])
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.export_platform = (this.export_platform + 1) % 5;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("export-platform")
+                    .label(["custom", "youtube", "tiktok", "x", "archive"][self.export_platform])
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.export_platform = (this.export_platform + 1) % 5;
                         cx.notify();
                     })),
             )
@@ -5396,6 +5418,7 @@ impl Studio {
         let quality = self.export_quality;
         let size = self.export_size;
         let stream_copy = self.export_stream_copy;
+        let platform = self.export_platform;
         let export_in = self.export_in;
         let export_out = self.export_out;
         let progress = Arc::new(rustcut::render::ffmpeg::ExportProgress::default());
@@ -5409,6 +5432,48 @@ impl Studio {
                 config.stream_copy = stream_copy;
                 config.crf = [28u8, 23, 18][quality];
                 config.preset = ["ultrafast", "veryfast", "slow"][quality].to_string();
+                // platform presets tune the encode for the destination's
+                // recompression pipeline: upload targets get generous bits
+                // (they recompress anyway), archive gets slow high-quality
+                match platform {
+                    // youtube: 1080p floor, high quality — their VP9 recompress
+                    // rewards clean input
+                    1 => {
+                        config.crf = 18;
+                        config.preset = "slow".into();
+                        let (cw, ch) = (project.canvas.width.max(1), project.canvas.height.max(1));
+                        if ch < 1080 {
+                            let target_w = (cw as f64 * 1080.0 / ch as f64).round() as u32 / 2 * 2;
+                            config.output_size = Some((target_w, 1080));
+                        }
+                    }
+                    // tiktok/reels/shorts: vertical 1080x1920 is the native
+                    // ingestion format; horizontal canvases keep their aspect
+                    // scaled to 1080 wide — the platform letterboxes
+                    2 => {
+                        config.crf = 20;
+                        config.preset = "slow".into();
+                        let (cw, ch) = (project.canvas.width.max(1), project.canvas.height.max(1));
+                        if ch >= cw {
+                            config.output_size = Some((1080, 1920));
+                        } else {
+                            config.output_size = Some((1080, (ch as f64 * 1080.0 / cw as f64).round() as u32 / 2 * 2));
+                        }
+                    }
+                    // x/twitter: aggressive recompression — medium quality
+                    // uploads survive it better than oversized ones
+                    3 => {
+                        config.crf = 24;
+                        config.preset = "veryfast".into();
+                        config.output_size = Some((1280, 720));
+                    }
+                    // archive: best x264 quality short of lossless
+                    4 => {
+                        config.crf = 14;
+                        config.preset = "slow".into();
+                    }
+                    _ => {}
+                }
                 if size > 0 {
                     let target_h = [0u32, 1080, 720, 480][size];
                     let (cw, ch) = (project.canvas.width.max(1), project.canvas.height.max(1));

@@ -310,6 +310,14 @@ seeks to the nearest keyframe before the cut point); anything beyond a plain
 trim silently falls back to the full re-encode pipeline. Export ranges
 disable passthrough.
 
+## Platform export presets
+
+The settings bar's **custom/youtube/tiktok/x/archive** cycle tunes the
+encode for the destination: youtube gets 1080p floor at crf18/slow (their
+recompression rewards clean input), tiktok/reels vertical 1080×1920,
+x/twitter a resilient 720p crf24, archive crf14/slow. An explicit size
+selection in the settings bar still wins over the preset.
+
 ## A/B compare view
 
 The transport bar's **A/B** toggle turns the preview into a before/after
