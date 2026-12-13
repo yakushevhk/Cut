@@ -31,6 +31,12 @@ actions!(studio, [McCut1, McCut2, McCut3, McCut4, McCut5, McCut6, McCut7, McCut8
     ShuttleReverse,
     ShuttlePause,
     ShuttleForward,
+    RippleTrimStart,
+    RippleTrimEnd,
+    PrevEditPoint,
+    NextEditPoint,
+    ToggleSnapping,
+    ShowKeyboardHelp,
 ]);
 
 fn main() {
@@ -77,6 +83,14 @@ fn main() {
                 KeyBinding::new("home", JumpStart, None),
                 KeyBinding::new("end", JumpEnd, None),
                 KeyBinding::new("delete", DeleteClip, None),
+                KeyBinding::new("q", RippleTrimStart, None),
+                KeyBinding::new("w", RippleTrimEnd, None),
+                KeyBinding::new("up", PrevEditPoint, None),
+                KeyBinding::new("down", NextEditPoint, None),
+                KeyBinding::new("n", ToggleSnapping, None),
+                KeyBinding::new("-", ZoomOut, None),
+                KeyBinding::new("=", ZoomIn, None),
+                KeyBinding::new("?", ShowKeyboardHelp, None),
                 KeyBinding::new("ctrl-a", SelectAllClips, None),
                 KeyBinding::new("1", McCut1, None),
                 KeyBinding::new("2", McCut2, None),
@@ -115,6 +129,9 @@ struct Studio {
     preview_cache: std::collections::HashMap<u32, std::sync::Arc<gpui::Image>>,
     preview_cache_order: std::collections::VecDeque<u32>,
     prefetch_in_flight: bool,
+    snapping_enabled: bool,
+    show_help: bool,
+    show_settings: bool,
     status: SharedString,
     focus_handle: FocusHandle,
     timeline_bounds: Option<Bounds<Pixels>>,
@@ -262,6 +279,9 @@ impl Studio {
             preview_cache: std::collections::HashMap::new(),
             preview_cache_order: std::collections::VecDeque::new(),
             prefetch_in_flight: false,
+            snapping_enabled: true,
+            show_help: false,
+            show_settings: false,
             status: "ready".into(),
             focus_handle: cx.focus_handle(),
             timeline_bounds: None,
@@ -441,6 +461,154 @@ impl Studio {
             }
         })
         .detach();
+    }
+
+    fn ripple_trim_to_playhead(&mut self, start_side: bool, cx: &mut Context<Self>) {
+        // q/w — the fastest editing shortcut in CapCut/Premiere: trim the clip
+        // under the playhead so it starts (q) or ends (w) exactly at the
+        // playhead and ripple everything downstream closed
+        let project = self.project().clone();
+        let playhead = self.playhead;
+        // the selected clip when it spans the playhead, otherwise the topmost
+        // visual clip — audio-only tracks are the fallback, never the first
+        // pick, because q/w is a picture-editing gesture 95% of the time
+        let spans = |clip: &rustcut::model::Clip| {
+            clip.timeline_start < playhead && playhead < clip.timeline_start + clip.duration
+        };
+        let mut hit = None;
+        if let Some(selected) = &self.selected_clip
+            && let Some((track, clip)) = project.find_clip(selected)
+            && spans(clip)
+            && !track.locked
+        {
+            hit = Some((track.id.clone(), clip.clone()));
+        }
+        if hit.is_none() {
+            for track in project.tracks.iter().rev() {
+                if track.kind == rustcut::model::TrackKind::Audio {
+                    continue;
+                }
+                for clip in &track.clips {
+                    if spans(clip) && !track.locked {
+                        hit = Some((track.id.clone(), clip.clone()));
+                        break;
+                    }
+                }
+                if hit.is_some() {
+                    break;
+                }
+            }
+        }
+        if hit.is_none() {
+            for track in project.tracks.iter().rev() {
+                for clip in &track.clips {
+                    if spans(clip) && !track.locked {
+                        hit = Some((track.id.clone(), clip.clone()));
+                        break;
+                    }
+                }
+                if hit.is_some() {
+                    break;
+                }
+            }
+        }
+        let Some((track_id, clip)) = hit else {
+            self.status = "no clip under the playhead to ripple-trim".into();
+            cx.notify();
+            return;
+        };
+        let clip_end = clip.timeline_start + clip.duration;
+        let mut commands = Vec::new();
+        let removed = if start_side {
+            // q: drop everything before the playhead — the clip keeps its
+            // trimmed tail but slides back to where it started, downstream
+            // clips close up behind it
+            commands.push(Command::TrimClip {
+                clip_id: clip.id.clone(),
+                new_timeline_start: playhead,
+                new_end: clip_end,
+            });
+            playhead - clip.timeline_start
+        } else {
+            // w: drop everything after the playhead — the clip just ends
+            // earlier, downstream closes the opened gap
+            commands.push(Command::TrimClip {
+                clip_id: clip.id.clone(),
+                new_timeline_start: clip.timeline_start,
+                new_end: playhead,
+            });
+            clip_end - playhead
+        };
+        if removed.abs() > 0.000_1 {
+            let shift = -removed;
+            if start_side {
+                // slide the trimmed clip back to its original position
+                commands.push(Command::MoveClip {
+                    clip_id: clip.id.clone(),
+                    target_track_id: track_id.clone(),
+                    new_start: clip.timeline_start,
+                });
+            }
+            let ripple_point = if start_side { clip_end } else { clip_end };
+            // capture follower positions BEFORE the trim is applied
+            let followers: Vec<(String, f64)> = project
+                .tracks
+                .iter()
+                .find(|t| t.id == track_id)
+                .map(|t| {
+                    t.clips
+                        .iter()
+                        .filter(|c| c.id != clip.id && c.timeline_start >= ripple_point - 0.000_1)
+                        .map(|c| (c.id.clone(), c.timeline_start))
+                        .collect()
+                })
+                .unwrap_or_default();
+            for (follower_id, follower_start) in followers {
+                commands.push(Command::MoveClip {
+                    clip_id: follower_id,
+                    target_track_id: track_id.clone(),
+                    new_start: (follower_start + shift).max(0.0),
+                });
+            }
+        }
+        self.execute(Command::Batch { commands }, cx);
+        self.status = if start_side {
+            "ripple-trimmed clip start to playhead (q)".into()
+        } else {
+            "ripple-trimmed clip end to playhead (w)".into()
+        };
+        cx.notify();
+    }
+
+    fn jump_to_edit_point(&mut self, forward: bool, cx: &mut Context<Self>) {
+        // up/down — jump between edit points (clip boundaries), the standard
+        // tape-navigation shortcut in every pro NLE
+        let mut points: Vec<f64> = self
+            .project()
+            .tracks
+            .iter()
+            .flat_map(|t| {
+                t.clips
+                    .iter()
+                    .flat_map(|c| [c.timeline_start, c.timeline_start + c.duration])
+            })
+            .collect();
+        points.push(0.0);
+        points.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        points.dedup_by(|a, b| (*a - *b).abs() < 0.000_1);
+        let playhead = self.playhead;
+        let target = if forward {
+            points.iter().copied().find(|p| *p > playhead + 0.000_1)
+        } else {
+            points
+                .iter()
+                .copied()
+                .rev()
+                .find(|p| *p < playhead - 0.000_1)
+        };
+        if let Some(point) = target {
+            self.scrub_to(point, cx);
+        }
     }
 
     fn prefetch_preview_frames(&mut self, cx: &mut Context<Self>) {
@@ -623,6 +791,244 @@ impl Studio {
             }
         }
         cx.notify();
+    }
+
+    fn render_settings_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        if !self.show_settings {
+            return div().into_any_element();
+        }
+        let project = self.project();
+        let mut panel = v_flex().gap_3().p_4();
+        panel = panel.child(
+            div()
+                .text_lg()
+                .font_weight(gpui::FontWeight::BOLD)
+                .child("settings"),
+        );
+        // canvas size presets
+        let mut size_row = h_flex().gap_1().items_center();
+        size_row = size_row.child(
+            div()
+                .w(px(130.0))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("canvas"),
+        );
+        for (label, w, h) in [
+            ("16:9 720p", 1280u32, 720u32),
+            ("16:9 1080p", 1920, 1080),
+            ("9:16 vertical", 720, 1280),
+            ("1:1 square", 1080, 1080),
+            ("4:5 social", 1080, 1350),
+        ] {
+            let current = project.canvas.width == w && project.canvas.height == h;
+            size_row = size_row.child(
+                Button::new(format!("set-canvas-{w}x{h}"))
+                    .label(label)
+                    .xsmall()
+                    .when(current, |b| b.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let background = this.project().canvas.background.clone();
+                        this.execute(Command::SetCanvas { width: w, height: h, background }, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        panel = panel.child(size_row);
+        // frame rate
+        let mut fps_row = h_flex().gap_1().items_center();
+        fps_row = fps_row.child(
+            div()
+                .w(px(130.0))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("frame rate"),
+        );
+        for fps in [24.0f64, 25.0, 30.0, 50.0, 60.0] {
+            let current = (project.frame_rate - fps).abs() < 0.01;
+            fps_row = fps_row.child(
+                Button::new(format!("set-fps-{fps}"))
+                    .label(format!("{fps}"))
+                    .xsmall()
+                    .when(current, |b| b.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.execute(Command::SetFrameRate { frame_rate: fps }, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        panel = panel.child(fps_row);
+        // editor toggles
+        let snapping = self.snapping_enabled;
+        let guides = self.guide_mode;
+        let mut toggle_row = h_flex().gap_1().items_center();
+        toggle_row = toggle_row.child(
+            div()
+                .w(px(130.0))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("editor"),
+        );
+        toggle_row = toggle_row.child(
+            Button::new("set-toggle-snapping")
+                .label(if snapping { "snapping: on" } else { "snapping: off" })
+                .xsmall()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.snapping_enabled = !this.snapping_enabled;
+                    cx.notify();
+                })),
+        );
+        toggle_row = toggle_row.child(
+            Button::new("set-toggle-guides")
+                .label(format!(
+                    "guides: {}",
+                    match guides {
+                        0 => "off",
+                        1 => "thirds",
+                        2 => "thirds+center",
+                        _ => "safe zones",
+                    }
+                ))
+                .xsmall()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.guide_mode = (this.guide_mode + 1) % 4;
+                    cx.notify();
+                })),
+        );
+        panel = panel.child(toggle_row);
+        panel = panel.child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("click anywhere to close"),
+        );
+        div()
+            .absolute()
+            .inset_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.show_settings = false;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(60.0))
+                    .right(px(20.0))
+                    .bg(theme.popover)
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded_lg()
+                    .shadow_lg()
+                    .child(panel),
+            )
+            .into_any_element()
+    }
+
+    fn render_help_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        if !self.show_help {
+            return div().into_any_element();
+        }
+        let sections: Vec<(&str, Vec<(&str, &str)>)> = vec![
+            ("playback", vec![
+                ("space", "play / pause"),
+                ("j k l", "shuttle reverse / pause / forward (double-tap for faster)"),
+                ("left right", "step one frame"),
+                ("home end", "jump to start / end"),
+                ("up down", "jump to previous / next edit point"),
+                ("ctrl+l", "loop in/out range"),
+            ]),
+            ("editing", vec![
+                ("s", "split at playhead"),
+                ("q w", "ripple-trim clip start / end to playhead"),
+                ("ctrl+c ctrl+v", "copy / paste clip"),
+                ("ctrl+d", "duplicate clip"),
+                ("delete", "delete clip"),
+                ("shift+backspace", "ripple delete"),
+                ("ctrl+arrows", "nudge clip one frame"),
+                ("alt+arrows", "slip clip content"),
+                ("n", "toggle snapping"),
+                ("ctrl+z ctrl+shift+z", "undo / redo"),
+            ]),
+            ("timeline", vec![
+                ("i o shift+x", "export in / out / clear"),
+                ("m ctrl+m", "add marker / jump to next marker"),
+                ("ctrl+- ctrl+=", "zoom timeline"),
+                ("1-9", "multicam cut to angle"),
+                ("ctrl+a", "select all clips"),
+            ]),
+            ("file", vec![
+                ("ctrl+s", "save project"),
+                ("ctrl+o", "open project"),
+            ]),
+        ];
+        let mut panel = v_flex().gap_3().p_4();
+        panel = panel.child(
+            div()
+                .text_lg()
+                .font_weight(gpui::FontWeight::BOLD)
+                .child("keyboard shortcuts"),
+        );
+        let mut columns = h_flex().gap_6().items_start();
+        for (title, entries) in sections {
+            let mut col = v_flex().gap_1();
+            col = col.child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.muted_foreground)
+                    .child(title),
+            );
+            for (key, desc) in entries {
+                col = col.child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(130.0))
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(key),
+                        )
+                        .child(div().text_xs().child(desc)),
+                );
+            }
+            columns = columns.child(col);
+        }
+        panel = panel.child(columns);
+        panel = panel.child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("press ? to close"),
+        );
+        div()
+            .absolute()
+            .inset_0()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.show_help = false;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_4()
+                    .bg(theme.popover)
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded_lg()
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .child(panel),
+            )
+            .into_any_element()
     }
 
     fn render_context_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -867,6 +1273,15 @@ impl Studio {
                     })),
             )
             .child(
+                        Button::new("open-settings")
+                            .label("\u{2699}")
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_settings = !this.show_settings;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
                 Button::new("export")
                     .label("Export")
                     .primary()
@@ -3302,6 +3717,22 @@ impl Studio {
             }
             "loudness" => {
                 self.measure_project_loudness(cx);
+            }
+            "rippletrimstart" => self.ripple_trim_to_playhead(true, cx),
+            "rippletrimend" => self.ripple_trim_to_playhead(false, cx),
+            "prevedit" => self.jump_to_edit_point(false, cx),
+            "nextedit" => self.jump_to_edit_point(true, cx),
+            "snaptoggle" => {
+                self.snapping_enabled = !self.snapping_enabled;
+                cx.notify();
+            }
+            "help" => {
+                self.show_help = !self.show_help;
+                cx.notify();
+            }
+            "settings" => {
+                self.show_settings = !self.show_settings;
+                cx.notify();
             }
             "grid" => {
                 self.arrange_selected_grid(cx);
@@ -7743,13 +8174,17 @@ impl Studio {
                             let local_x: f32 = (event.position.x - bounds.origin.x).into();
                             let raw_cursor_time =
                                 ((local_x + this.timeline_scroll) / px_per_second) as f64;
-                            let cursor_time = snap_time(
-                                this.project(),
-                                raw_cursor_time,
-                                &clip_id,
-                                8.0 / px_per_second as f64,
-                                this.playhead,
-                            );
+                            let cursor_time = if this.snapping_enabled {
+                                snap_time(
+                                    this.project(),
+                                    raw_cursor_time,
+                                    &clip_id,
+                                    8.0 / px_per_second as f64,
+                                    this.playhead,
+                                )
+                            } else {
+                                raw_cursor_time
+                            };
                             let (new_start, new_end) = match side {
                                 TrimSide::Start => (
                                     cursor_time
@@ -7788,7 +8223,11 @@ impl Studio {
                         let grab_offset = grab_time - clip.timeline_start;
                         let new_start = (cursor_time - grab_offset).max(0.0);
                         if (new_start - clip.timeline_start).abs() > 0.001 {
-                            let threshold = 8.0 / px_per_second as f64;
+                            let threshold = if this.snapping_enabled {
+                                8.0 / px_per_second as f64
+                            } else {
+                                0.0
+                            };
                             let snapped = snap_time(
                                 this.project(),
                                 new_start,
@@ -8216,6 +8655,31 @@ impl Render for Studio {
             .on_action(cx.listener(|this, _: &JumpStart, _, cx| {
                 this.scrub_to(0.0, cx);
             }))
+            .on_action(cx.listener(|this, _: &RippleTrimStart, _, cx| {
+                this.ripple_trim_to_playhead(true, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RippleTrimEnd, _, cx| {
+                this.ripple_trim_to_playhead(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrevEditPoint, _, cx| {
+                this.jump_to_edit_point(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextEditPoint, _, cx| {
+                this.jump_to_edit_point(true, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSnapping, _, cx| {
+                this.snapping_enabled = !this.snapping_enabled;
+                this.status = if this.snapping_enabled {
+                    "snapping on (n)".into()
+                } else {
+                    "snapping off (n)".into()
+                };
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ShowKeyboardHelp, _, cx| {
+                this.show_help = !this.show_help;
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &JumpEnd, _, cx| {
                 let end = this
                     .project()
@@ -8372,6 +8836,8 @@ impl Render for Studio {
             )
             .child(self.status_bar(cx))
             .child(self.render_context_menu(cx))
+            .child(self.render_help_overlay(cx))
+            .child(self.render_settings_overlay(cx))
     }
 }
 
