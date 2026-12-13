@@ -2952,12 +2952,16 @@ pub fn render_preview_ppm(
         let unfaded;
         let clip = if fade_gain < 1.0
             || clip
+                .keyframes
+                .iter()
+                .any(|track| track.property.starts_with("effect."))
+            || clip
                 .effects
                 .iter()
                 .any(|effect| matches!(effect.kind, EffectKind::FadeIn | EffectKind::FadeOut))
         {
             unfaded = {
-                let mut proxy = clip.clone();
+                let mut proxy = bake_keyframed_effects(clip, local_time);
                 proxy
                     .effects
                     .retain(|effect| !matches!(effect.kind, EffectKind::FadeIn | EffectKind::FadeOut));
@@ -2997,9 +3001,13 @@ pub fn render_preview_ppm(
                 .effects
                 .iter()
                 .any(|effect| matches!(effect.kind, EffectKind::FadeIn | EffectKind::FadeOut))
+                || incoming
+                    .keyframes
+                    .iter()
+                    .any(|track| track.property.starts_with("effect."))
             {
                 unfaded_incoming = {
-                    let mut proxy = incoming.clone();
+                    let mut proxy = bake_keyframed_effects(incoming, incoming_local);
                     proxy
                         .effects
                         .retain(|effect| !matches!(effect.kind, EffectKind::FadeIn | EffectKind::FadeOut));
@@ -3126,6 +3134,44 @@ fn rotation_anchor_prefilter(clip: &Clip) -> Option<String> {
 /// fade filter keys off stream timestamps, which preview zeroes out when it
 /// extracts single frames — so preview must bake the gain into opacity and
 /// keep the fade filters out of the graph.
+/// Stream-time-dependent keyframe expressions cannot evaluate against the
+/// zeroed timestamps of single-frame preview extraction, so preview bakes
+/// every `effect.*` keyframe track to its constant value at the requested
+/// local time and drops the track, turning time expressions into constants.
+fn bake_keyframed_effects(clip: &Clip, local_time: f64) -> Clip {
+    let mut baked = clip.clone();
+    let tracks: Vec<(String, f64)> = clip
+        .keyframes
+        .iter()
+        .filter(|track| track.property.starts_with("effect."))
+        .filter_map(|track| {
+            crate::animation::sample_keyframes(&track.points, local_time)
+                .map(|value| (track.property.clone(), value))
+        })
+        .collect();
+    if tracks.is_empty() {
+        return baked;
+    }
+    for (property, value) in &tracks {
+        let mut segments = property.splitn(3, '.');
+        let _ = segments.next();
+        let Some(effect_name) = segments.next() else { continue };
+        let Some(parameter) = segments.next() else { continue };
+        for effect in baked.effects.iter_mut() {
+            let kind_name = serde_json::to_value(&effect.kind)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned));
+            if kind_name.as_deref() == Some(effect_name) {
+                effect.params[parameter] = serde_json::json!(value);
+            }
+        }
+    }
+    baked
+        .keyframes
+        .retain(|track| !track.property.starts_with("effect."));
+    baked
+}
+
 fn fade_gain_at(clip: &Clip, local_time: f64) -> f64 {
     let mut gain = 1.0;
     for effect in clip.effects.iter().filter(|effect| effect.enabled) {
@@ -3186,6 +3232,17 @@ fn push_preview_media_layer(
     let overlay_label = format!("pov{index}");
     let output_label = format!("pvout{index}");
     let local_time = time - clip.timeline_start;
+    let baked_clip;
+    let clip = if clip
+        .keyframes
+        .iter()
+        .any(|track| track.property.starts_with("effect."))
+    {
+        baked_clip = bake_keyframed_effects(clip, local_time);
+        &baked_clip
+    } else {
+        clip
+    };
     let scale_x = animated_property(
         clip,
         "transform.scale_x",
