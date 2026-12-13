@@ -4490,9 +4490,11 @@ fn render_clip(
     } else {
         args.extend(["-vf".into(), video_filter]);
     }
-    if has_audio {
-        args.extend(["-af".into(), audio_filter]);
-    }
+    // apply the audio chain to the synthesized silence track as well:
+    // without it the raw anullsrc (length = source-consumption window) hits
+    // the muxer unpadded, and -shortest truncates the retimed video to the
+    // silence length — speed≠1 silent clips exported short
+    args.extend(["-af".into(), audio_filter]);
     args.extend([
         "-map".into(),
         if use_blur_fill || animated_transform {

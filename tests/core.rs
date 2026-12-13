@@ -4664,3 +4664,63 @@ fn export_audio_only_containers() {
         let _ = std::fs::remove_file(&output);
     }
 }
+
+#[test]
+fn export_speed_on_silent_source_is_frame_exact() {
+    // silent video source (no audio stream): the synthesized silence track
+    // must be padded/trimmed like real audio or -shortest truncates the
+    // retimed video — this exported 3.0s instead of 4.0s before the fix
+    let source = std::env::temp_dir().join("rustcut-silent-motion.mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-y", "-v", "error",
+            "-f", "lavfi",
+            "-i", "testsrc2=size=640x360:duration=4:rate=30",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        ])
+        .arg(&source)
+        .output()
+        .expect("generate silent source");
+    assert!(generated.status.success());
+    let mut project = rustcut::model::Project::new("t", "t", 1280, 720, 30.0);
+    let mut clip = rustcut::model::Clip::new_media(
+        "c1",
+        source.to_string_lossy().into_owned(),
+        rustcut::model::AssetType::Video,
+        0.0,
+        4.0,
+    );
+    clip.speed = 0.5;
+    project.tracks.push(rustcut::model::Track {
+        id: "v1".into(),
+        name: "video".into(),
+        kind: rustcut::model::TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![clip],
+    });
+    project.validate().expect("valid");
+    let output = std::env::temp_dir().join("rustcut-silent-speed.mp4");
+    rustcut::render::ffmpeg::export_project(&project, &output).expect("exports");
+    let probe = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+        .arg(&output)
+        .output()
+        .expect("ffprobe");
+    let duration: f64 = String::from_utf8_lossy(&probe.stdout)
+        .trim()
+        .parse()
+        .expect("duration parses");
+    assert!(
+        (duration - 4.0).abs() < 0.1,
+        "0.5x slow-motion on silent source must export 4.0s, got {duration}"
+    );
+    let _ = std::fs::remove_file(&output);
+    let _ = std::fs::remove_file(&source);
+}
