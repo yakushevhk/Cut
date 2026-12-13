@@ -109,6 +109,7 @@ struct Studio {
     multi_selection: Vec<String>,
     waveforms: std::collections::HashMap<String, Option<ImageSource>>,
     filmstrips: std::collections::HashMap<String, Option<(f64, Vec<ImageSource>)>>,
+    filmstrip_pending: std::collections::HashSet<String>,
     offline_media: std::collections::HashSet<String>,
     text_input: Entity<InputState>,
     text_input_clip: Option<String>,
@@ -202,6 +203,7 @@ impl Studio {
             multi_selection: Vec::new(),
             waveforms: std::collections::HashMap::new(),
             filmstrips: std::collections::HashMap::new(),
+            filmstrip_pending: std::collections::HashSet::new(),
             offline_media: std::collections::HashSet::new(),
             text_input,
             text_input_clip: None,
@@ -4113,7 +4115,9 @@ impl Render for Studio {
         missing_video.sort();
         missing_video.dedup();
         for path in missing_video {
-            let frames = filmstrip_frames(&path, 96).map(|(stride, frames)| {
+            // never run ffmpeg extraction inside the render pass — read the
+            // disk cache only, and kick off background generation for misses
+            if let Some((stride, frames)) = filmstrip_frames_cached(&path) {
                 let frames = frames
                     .into_iter()
                     .map(|bytes| {
@@ -4121,9 +4125,39 @@ impl Render for Studio {
                         image.into()
                     })
                     .collect();
-                (stride, frames)
-            });
-            self.filmstrips.insert(path, frames);
+                self.filmstrips.insert(path.clone(), Some((stride, frames)));
+                continue;
+            }
+            if self.filmstrip_pending.contains(&path) {
+                continue;
+            }
+            self.filmstrip_pending.insert(path.clone());
+            let pending_path = path.clone();
+            cx.spawn(async move |this, cx| {
+                let path_for_work = pending_path.clone();
+                let generated = cx
+                    .background_executor()
+                    .spawn(async move { filmstrip_frames(&path_for_work, 96) })
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.filmstrip_pending.remove(&pending_path);
+                    let frames = generated.map(|(stride, frames)| {
+                        let frames = frames
+                            .into_iter()
+                            .map(|bytes| {
+                                let image =
+                                    Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Jpeg, bytes));
+                                image.into()
+                            })
+                            .collect();
+                        (stride, frames)
+                    });
+                    this.filmstrips.insert(pending_path.clone(), frames);
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
         }
         for path in missing {
             let source = waveform_png(&path, 512, 36)
@@ -4420,6 +4454,40 @@ fn waveform_png(path: &str, width: u32, height: u32) -> Option<Vec<u8>> {
 
 // Filmstrip thumbnails: one jpeg per second of media, cached on disk by
 // path+mtime so restarts are instant, sized for the timeline row height.
+/// Fast path: read the filmstrip disk cache without ever invoking ffmpeg.
+/// Returns None when the cache is absent or incomplete — callers use this
+/// inside render passes where blocking extraction is not acceptable.
+fn filmstrip_frames_cached(path: &str) -> Option<(f64, Vec<Vec<u8>>)> {
+    use std::hash::{Hash, Hasher};
+    let meta = std::fs::metadata(path).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    meta.modified().ok().hash(&mut hasher);
+    meta.len().hash(&mut hasher);
+    let key = format!("{:x}", hasher.finish());
+    let dir = std::env::temp_dir().join(format!("rustcut-filmstrip-{key}"));
+    if !dir.exists() {
+        return None;
+    }
+    let duration = rustcut::media::probe_media_lenient(std::path::Path::new(path))
+        .map(|info| info.duration)
+        .unwrap_or(60.0);
+    let stride = (duration / 120.0).ceil().max(1.0);
+    let mut frames = Vec::new();
+    for index in 1..4096 {
+        let file = dir.join(format!("f{:04}.jpg", index));
+        match std::fs::read(&file) {
+            Ok(bytes) => frames.push(bytes),
+            Err(_) => break,
+        }
+    }
+    if frames.is_empty() {
+        None
+    } else {
+        Some((stride, frames))
+    }
+}
+
 fn filmstrip_frames(path: &str, thumb_width: u32) -> Option<(f64, Vec<Vec<u8>>)> {
     use std::hash::{Hash, Hasher};
     let meta = std::fs::metadata(path).ok()?;
@@ -4446,11 +4514,8 @@ fn filmstrip_frames(path: &str, thumb_width: u32) -> Option<(f64, Vec<Vec<u8>>)>
         }
         frames
     };
-    if dir.exists() {
-        let frames = read_frames(&dir);
-        if !frames.is_empty() {
-            return Some((stride, frames));
-        }
+    if let Some(cached) = filmstrip_frames_cached(path) {
+        return Some(cached);
     }
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).ok()?;
