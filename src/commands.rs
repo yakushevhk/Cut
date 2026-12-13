@@ -1,3 +1,12 @@
+//! The command engine: every edit to a project is a `Command`.
+//!
+//! Commands are the single mutation path for the project model. They are
+//! validated before application (overlaps, missing assets, invalid ranges
+//! are rejected with a readable error), recorded for undo/redo, and
+//! serializable — the control channel, the UI and tests all go through
+//! the same `apply` entry point, which guarantees the model can never be
+//! mutated into an invalid state bypassing validation.
+
 use serde::{Deserialize, Serialize};
 use crate::model::{
     BlendMode, Clip, Crop, Effect, KeyframeTrack, Marker, Mask, Project, TextStyle, Track,
@@ -32,6 +41,13 @@ impl ClipAnimationPreset {
     }
 }
 
+/// A single validated, undoable edit to the project.
+///
+/// Variants are grouped by what they act on: media pool, tracks, clips,
+/// clip content (text/effects/masks/keyframes), structure (split, trim,
+/// speed), markers and canvas/output settings. `Batch` applies several
+/// commands atomically — one undo step — which is how multi-clip
+/// operations (grouping, multicam slicing, paste) stay consistent.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 pub enum Command {

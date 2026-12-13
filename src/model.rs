@@ -1,3 +1,12 @@
+//! The project model: serializable document types for a video edit.
+//!
+//! A `Project` is a canvas (width/height/background/frame rate), a set of
+//! `Track`s (video/overlay/text/adjustment/audio) each holding `Clip`s,
+//! plus markers and a media pool. Clips reference source media by path,
+//! carry trim/speed/transform/crop/effects/mask/blend/keyframes and
+//! transitions. Everything is plain data with serde derives — a project
+//! file is JSON and the render pipeline consumes only this model.
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -46,6 +55,11 @@ impl fmt::Display for ValidationError {
 impl std::error::Error for ValidationError {}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// A video editing project: canvas, tracks, markers and media pool.
+///
+/// Serialized as JSON in `.project.json` files; the single source of
+/// truth consumed by both the preview compositor and the ffmpeg export
+/// pipeline.
 pub struct Project {
     #[serde(default)]
     pub schema_version: u32,
@@ -83,6 +97,9 @@ fn default_track_height() -> f64 {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// One layer of the timeline. `kind` decides how its clips composite:
+/// video tracks form the base, overlays/text draw above, adjustment
+/// tracks post-process everything below them, audio tracks mix sound.
 pub struct Track {
     pub id: String,
     pub name: String,
@@ -109,6 +126,8 @@ pub struct Track {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// A named point on the timeline (beat, scene cut, note). Markers
+/// participate in snapping.
 pub struct Marker {
     pub id: String,
     pub name: String,
@@ -254,6 +273,9 @@ pub enum MaskKind {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+/// An alpha mask limiting where a clip is visible. Rectangle, ellipse
+/// and freeform polygon kinds, with feather, rotation and inversion.
+/// Unlike crop, masks reveal in place — the layer keeps its position.
 pub struct Mask {
     pub kind: MaskKind,
     pub x: f64,
@@ -294,6 +316,8 @@ pub enum TransitionAlignment {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+/// An outbound transition from a clip into the next clip on the same
+/// track, blended over `duration` seconds.
 pub struct Transition {
     pub id: String,
     pub kind: TransitionKind,
@@ -439,6 +463,9 @@ pub enum TransitionKind {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+/// Fractional insets (0..1) cut from each edge of the source frame.
+/// Note crop physically recenters the layer when composited — use a
+/// mask for in-place reveals.
 pub struct Crop {
     pub left: f64,
     pub right: f64,
@@ -496,6 +523,12 @@ fn default_true() -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// A segment of media (or generated content) on a track.
+///
+/// Position on the timeline is `timeline_start`..`timeline_start` +
+/// `duration`; `source_start`/`source_end` trim into the source media.
+/// Speed, reverse, transform, crop, effects, masks, keyframes and the
+/// outbound transition all live here.
 pub struct Clip {
     pub id: String,
     #[serde(default)]
@@ -578,6 +611,8 @@ pub enum AssetType {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// Spatial placement of a clip inside the canvas: position, scale,
+/// rotation and flips. All keyframable.
 pub struct Transform {
     pub x: f64,
     pub y: f64,
@@ -609,6 +644,8 @@ impl Default for Transform {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// One entry in a clip's effect chain, applied in order.
+/// `params` are effect-specific and keyframable per-parameter.
 pub struct Effect {
     pub id: String,
     pub kind: EffectKind,
@@ -796,6 +833,9 @@ impl EffectKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// Animated values for one dot-separated property path
+/// (e.g. `transform.scale`, `mask.width`, `effects.0.params.strength`),
+/// each point carrying an easing curve.
 pub struct KeyframeTrack {
     pub property: String,
     pub points: Vec<Keyframe>,
