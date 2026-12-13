@@ -947,6 +947,71 @@ impl Studio {
     }
 
 
+    fn tts_clip(&mut self, clip_id: &str, cx: &mut Context<Self>) {
+        // CapCut-style text-to-speech: synthesize the text clip's content
+        // with ffmpeg flite and drop it on an audio track aligned to the
+        // text clip, so captions can be narrated in one click
+        let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t.clone(), c.clone())) else {
+            return;
+        };
+        let Some(text) = clip.text_content.clone().filter(|t| !t.trim().is_empty()) else {
+            self.status = "tts needs a text clip with content".into();
+            cx.notify();
+            return;
+        };
+        let timeline_start = clip.timeline_start;
+        // persist next to the project file when there is one — /tmp wipes
+        // between reboots and the audio must reload with the project
+        let dir = self
+            .project_path
+            .as_ref()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_else(std::env::temp_dir);
+        let id = uuid_simple();
+        let wav = dir.join(format!("tts-{id}.wav"));
+        let wav_string = wav.to_string_lossy().to_string();
+        let wav_for_ui = wav_string.clone();
+        self.status = "synthesizing speech…".into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let ok = cx
+                .background_executor()
+                .spawn(async move {
+                    // write text to a file: flite's text= option breaks on
+                    // quotes/spaces in filtergraph escaping, textfile is robust
+                    let txt = format!("/tmp/rustcut-tts-{id}.txt");
+                    if std::fs::write(&txt, &text).is_err() {
+                        return false;
+                    }
+                    let run = std::process::Command::new("ffmpeg")
+                        .args([
+                            "-y", "-v", "error",
+                            "-f", "lavfi",
+                            "-i", &format!("flite=textfile={txt}:voice=slt"),
+                            "-ar", "44100",
+                            &wav_string,
+                        ])
+                        .output();
+                    let _ = std::fs::remove_file(&txt);
+                    run.map(|o| o.status.success()).unwrap_or(false)
+                        && std::path::Path::new(&wav_string).exists()
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if ok {
+                    this.playhead = timeline_start;
+                    this.add_media_at_playhead(&wav_for_ui, rustcut::model::AssetType::Audio, cx);
+                    this.status = format!("speech synthesized ({})", wav_for_ui).into();
+                } else {
+                    this.status = "tts synthesis failed (flite voice missing?)".into();
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn add_media_at_playhead(&mut self, path: &str, media_type: AssetType, cx: &mut Context<Self>) {
         // first compatible track with room at the playhead; if everything
         // is occupied, a fresh track — inserting never fails with overlaps
@@ -1346,6 +1411,12 @@ impl Studio {
                     if let Some(id) = found {
                         self.multi_selection = vec![id];
                     }
+                }
+            }
+            "tts" => {
+                // synthesize the selected text clip's content to speech
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    self.tts_clip(&clip_id, cx);
                 }
             }
             "ctrlselect" => {
@@ -3613,6 +3684,17 @@ impl Studio {
                                     this.transcribe_clip(&clip_id_tr, cx);
                                 }))
                         })
+                        .child({
+                            let is_text = clip.asset.media_type == rustcut::model::AssetType::Text;
+                            let clip_id_tts = clip_id.clone();
+                            Button::new("clip-tts")
+                                .label("tts")
+                                .xsmall()
+                                .when(!is_text, |b| b.ghost())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.tts_clip(&clip_id_tts, cx);
+                                }))
+                        })
                         .child(
                             div()
                                 .text_xs()
@@ -5073,6 +5155,48 @@ impl Studio {
                                                 Command::SetTrackDucking {
                                                     track_id: track_id_duck.clone(),
                                                     amount: next,
+                                                },
+                                                cx,
+                                            );
+                                        })),
+                                )
+                            })
+                            .when(track.kind == rustcut::model::TrackKind::Audio, |row| {
+                                // track volume: quick cycle through the
+                                // musically useful levels, showing the
+                                // current percentage
+                                let track_id_vol = track_id.clone();
+                                let volume = track.volume;
+                                row.child(
+                                    Button::new(format!("tvol-{}", track_id.clone()))
+                                        .label(if (volume - 1.0).abs() < 0.01 {
+                                            "V".to_string()
+                                        } else {
+                                            format!("{}%", (volume * 100.0).round() as i32)
+                                        })
+                                        .xsmall()
+                                        .when((volume - 1.0).abs() > 0.01, |b| b.primary())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let current = this
+                                                .project()
+                                                .tracks
+                                                .iter()
+                                                .find(|t| t.id == track_id_vol)
+                                                .map(|t| t.volume)
+                                                .unwrap_or(1.0);
+                                            let next = if current > 1.2 {
+                                                0.25
+                                            } else if current < 0.4 {
+                                                0.5
+                                            } else if current < 0.7 {
+                                                1.0
+                                            } else {
+                                                1.5
+                                            };
+                                            this.execute(
+                                                Command::SetTrackVolume {
+                                                    track_id: track_id_vol.clone(),
+                                                    volume: next,
                                                 },
                                                 cx,
                                             );
