@@ -21,6 +21,7 @@ pub enum ClipAnimationPreset {
     Spin,
     BounceIn,
     Shake,
+    KenBurns,
 }
 
 impl ClipAnimationPreset {
@@ -1526,6 +1527,18 @@ fn apply_clip_animation(clip: &mut Clip, preset: ClipAnimationPreset) {
                 upsert_animation_keyframe(clip, property, span * 0.8, 0.95, crate::model::Easing::Linear);
                 upsert_animation_keyframe(clip, property, span, 1.0, ease_in);
             }
+        }
+        ClipAnimationPreset::KenBurns => {
+            // iMovie's signature stills move: slow zoom with a gentle drift
+            // across the full clip length
+            for property in ["transform.scale_x", "transform.scale_y"] {
+                upsert_animation_keyframe(clip, property, 0.0, 1.0, crate::model::Easing::Linear);
+                upsert_animation_keyframe(clip, property, end, 1.15, crate::model::Easing::Linear);
+            }
+            upsert_animation_keyframe(clip, "transform.x", 0.0, clip.transform.x - 24.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "transform.x", end, clip.transform.x + 24.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "transform.y", 0.0, clip.transform.y - 14.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "transform.y", end, clip.transform.y + 14.0, crate::model::Easing::Linear);
         }
         ClipAnimationPreset::Shake => {
             let shakes = 8;

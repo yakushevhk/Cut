@@ -46,6 +46,9 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
   relative timing across tracks.
 - **Context menu** — right-click any clip: split/copy/duplicate/
   delete/ripple-delete/reverse/enable-disable at the cursor.
+- **Animation presets** — one-click ken burns (iMovie-style slow
+  zoom+drift), fade/zoom/slide/rotate/spin/bounce/shake, synthesized
+  into ordinary editable keyframes.
 - **Filmstrip thumbnails** — video clips render per-second frame
   strips (trim/speed-aware, disk-cached per media), the media bin shows
   poster frames — the iMovie/CapCut visual language.

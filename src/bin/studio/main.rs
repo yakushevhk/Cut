@@ -1077,6 +1077,14 @@ impl Studio {
                     cx.notify();
                 }
             }
+            "animate" => {
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    let name = parts.next().unwrap_or("ken_burns");
+                    if let Some(preset) = rustcut::commands::ClipAnimationPreset::from_name(name) {
+                        self.execute(Command::ApplyClipAnimation { clip_id, preset }, cx);
+                    }
+                }
+            }
             "settext" => {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     let is_text = self
@@ -2634,6 +2642,45 @@ impl Studio {
                     );
                 }
                 column = column.child(tr_list);
+                // animation presets — one-click synthesized keyframe moves
+                column = column.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("animate"),
+                );
+                let mut anim_row = h_flex().gap_1().items_center().flex_wrap();
+                for (preset_name, label) in [
+                    ("ken_burns", "ken burns"),
+                    ("fade_in", "fade in"),
+                    ("fade_out", "fade out"),
+                    ("zoom_in", "zoom in"),
+                    ("zoom_out", "zoom out"),
+                    ("shake", "shake"),
+                    ("spin", "spin"),
+                    ("bounce_in", "bounce"),
+                ] {
+                    let clip_id_anim = clip_id.clone();
+                    anim_row = anim_row.child(
+                        Button::new(format!("anim-{}", preset_name))
+                            .label(label)
+                            .xsmall()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(preset) =
+                                    rustcut::commands::ClipAnimationPreset::from_name(preset_name)
+                                {
+                                    this.execute(
+                                        Command::ApplyClipAnimation {
+                                            clip_id: clip_id_anim.clone(),
+                                            preset,
+                                        },
+                                        cx,
+                                    );
+                                }
+                            })),
+                    );
+                }
+                column = column.child(anim_row);
                 // keyframes: add/remove at playhead for animatable properties
                 column = column.child(
                     div()
