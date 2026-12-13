@@ -798,6 +798,31 @@ impl Studio {
                 caption.start + time_offset,
                 (caption.end - caption.start).max(0.3),
             );
+            // the short-form caption look: a quick scale pop-in at the head
+            // of every caption, as ordinary editable keyframes
+            let pop = 0.12_f64.min(clip.duration / 3.0);
+            if pop > 0.02 {
+                use rustcut::model::{Easing, Keyframe, KeyframeTrack};
+                for axis in ["transform.scale_x", "transform.scale_y"] {
+                    clip.keyframes.push(KeyframeTrack {
+                        property: axis.into(),
+                        points: vec![
+                            Keyframe {
+                                time: 0.0,
+                                value: 0.8,
+                                easing: Easing::Linear,
+                                bezier: None,
+                            },
+                            Keyframe {
+                                time: pop,
+                                value: 1.0,
+                                easing: Easing::EaseOut,
+                                bezier: None,
+                            },
+                        ],
+                    });
+                }
+            }
             clip.transform.y = caption_y;
             let mut style = clip.text_style.clone().unwrap_or_default();
             style.font_size = 42.0;
