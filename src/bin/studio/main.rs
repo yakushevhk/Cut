@@ -24,7 +24,7 @@ use std::time::Duration;
 const TRACK_HEADER_WIDTH: f32 = 165.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
-actions!(studio, [McCut1, McCut2, McCut3, McCut4, McCut5, McCut6, McCut7, McCut8, McCut9, TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, SlipLeft, SlipRight, ToggleLoop, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, EscapeBack,
+actions!(studio, [McCut1, McCut2, McCut3, McCut4, McCut5, McCut6, McCut7, McCut8, McCut9, TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, SlipLeft, SlipRight, ToggleLoop, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, ZoomFit, EscapeBack,
     SetExportIn,
     SetExportOut,
     ClearExportRange,
@@ -59,6 +59,7 @@ fn main() {
                 KeyBinding::new("backspace", DeleteClip, None),
                 KeyBinding::new("ctrl--", ZoomOut, None),
                 KeyBinding::new("ctrl-=", ZoomIn, None),
+                KeyBinding::new("ctrl-0", ZoomFit, None),
                 KeyBinding::new("s", SplitAtPlayhead, None),
                 KeyBinding::new("ctrl-s", SaveProject, None),
                 KeyBinding::new("ctrl-o", OpenProject, None),
@@ -988,6 +989,7 @@ impl Studio {
                 ("i o shift+x", "export in/out/clear"),
                 ("m ctrl+m", "add marker / jump to marker"),
                 ("ctrl+-/=", "zoom timeline"),
+                ("ctrl+0", "zoom to fit"),
                 ("1-9", "multicam cut to angle"),
                 ("ctrl+a", "select all clips"),
             ]),
@@ -3687,6 +3689,7 @@ impl Studio {
                 }
             }
             "zoomout" => self.px_per_second = (self.px_per_second / 1.25).max(10.0),
+            "zoomfit" => self.zoom_timeline_to_fit(),
             "select" => {
                 if let Some(time) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
                     // prefer the topmost visual clip at this time; audio
@@ -5217,6 +5220,23 @@ impl Studio {
         }
     }
 
+    fn zoom_timeline_to_fit(&mut self) {
+        // fit the whole project into the visible timeline, like shift+z in
+        // most editors — viewport math mirrors the scroll clamping
+        let duration = self.duration();
+        if duration <= 0.0 {
+            return;
+        }
+        let viewport = (self.window_width
+            - self.media_bin_width()
+            - self.inspector_width()
+            - TRACK_HEADER_WIDTH
+            - 60.0)
+            .max(160.0);
+        self.px_per_second = ((viewport - 40.0) / duration as f32).clamp(10.0, 640.0);
+        self.timeline_scroll = 0.0;
+    }
+
     fn inspector_width(&self) -> f32 {
         // responsive: the inspector yields width below 1100px so the
         // preview/timeline center column keeps a usable minimum; both
@@ -6687,6 +6707,7 @@ impl Studio {
                     ("fade_in", "fade in"),
                     ("fade_out", "fade out"),
                     ("zoom_in", "zoom in"),
+                    ("zoom_fit", "zoom to fit"),
                     ("zoom_out", "zoom out"),
                     ("shake", "shake"),
                     ("spin", "spin"),
@@ -9244,6 +9265,10 @@ impl Render for Studio {
             }))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
                 this.px_per_second = (this.px_per_second / 1.25).max(10.0);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ZoomFit, _, cx| {
+                this.zoom_timeline_to_fit();
                 cx.notify();
             }))
             .size_full()
