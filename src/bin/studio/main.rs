@@ -1106,6 +1106,165 @@ impl Studio {
         .detach();
     }
 
+    fn compound_selected_clips(&mut self, cx: &mut Context<Self>) {
+        // nest the selected clips into a compound clip: the selection is
+        // written to a standalone project file next to the current project
+        // and replaced by one clip referencing it — the export pipeline
+        // pre-renders nested projects recursively (prepare_compound_clips)
+        let ids: Vec<String> = if self.multi_selection.len() > 1 {
+            self.multi_selection.clone()
+        } else {
+            match self.selected_clip.clone() {
+                Some(id) => vec![id],
+                None => return,
+            }
+        };
+        let project = self.project().clone();
+        let mut selected = Vec::new();
+        for id in &ids {
+            if let Some((track, clip)) = project.find_clip(id) {
+                selected.push((track.clone(), clip.clone()));
+            }
+        }
+        if selected.is_empty() {
+            return;
+        }
+        selected.sort_by(|left, right| left.1.timeline_start.total_cmp(&right.1.timeline_start));
+        let first_start = selected
+            .iter()
+            .map(|(_, clip)| clip.timeline_start)
+            .fold(f64::INFINITY, f64::min);
+        let last_end = selected
+            .iter()
+            .map(|(_, clip)| clip.end())
+            .fold(0.0, f64::max);
+        let span = (last_end - first_start).max(0.001);
+        let primary_id = selected[0].1.id.clone();
+        let directory = self
+            .project_path
+            .as_ref()
+            .and_then(|path| path.parent().map(|parent| parent.to_path_buf()))
+            .unwrap_or_else(std::env::temp_dir);
+        let suggested = format!("{primary_id}.compound.json");
+        let prompt = cx.prompt_for_new_path(&directory, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = prompt.await {
+                this.update(cx, |this, cx| {
+                    this.compound_to_path(&selected, &project, first_start, span, &path, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn compound_to_path(
+        &mut self,
+        selected: &[(rustcut::model::Track, rustcut::model::Clip)],
+        project: &rustcut::model::Project,
+        first_start: f64,
+        span: f64,
+        path: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        let primary_id = selected[0].1.id.clone();
+        let _ = primary_id;
+        {
+                    let mut nested_project = rustcut::model::Project::new(
+                        format!("{primary_id}-compound"),
+                        format!("{} compound", selected[0].1.name),
+                        project.canvas.width,
+                        project.canvas.height,
+                        project.frame_rate,
+                    );
+                    nested_project.canvas.background = project.canvas.background.clone();
+                    for (track, clip) in selected.iter() {
+                        let nested_track_id = format!("nested-{}", track.id);
+                        if !nested_project
+                            .tracks
+                            .iter()
+                            .any(|nested_track| nested_track.id == nested_track_id)
+                        {
+                            nested_project.tracks.push(rustcut::model::Track {
+                                id: nested_track_id.clone(),
+                                name: track.name.clone(),
+                                kind: track.kind,
+                                muted: false,
+                                visible: true,
+                                solo: false,
+                                locked: false,
+                                volume: 1.0,
+                                volume_keyframes: Vec::new(),
+                                ducking: 0.0,
+                                height: 42.0,
+                                clips: Vec::new(),
+                            });
+                        }
+                        let mut nested_clip = clip.clone();
+                        nested_clip.timeline_start -= first_start;
+                        // a transition handle that pointed at a clip left
+                        // outside the compound dangles and makes the nested
+                        // project fail validation — keep transitions only
+                        // when the adjacent follower came along
+                        if nested_clip.transition_out.is_some() {
+                            let end = clip.end();
+                            let follower_selected = selected.iter().any(|(t, c)| {
+                                t.id == track.id
+                                    && c.id != clip.id
+                                    && (c.timeline_start - end).abs() < 0.000_001
+                            });
+                            if !follower_selected {
+                                nested_clip.transition_out = None;
+                            }
+                        }
+                        if let Some(nested_track) = nested_project
+                            .tracks
+                            .iter_mut()
+                            .find(|nested_track| nested_track.id == nested_track_id)
+                        {
+                            nested_track.clips.push(nested_clip);
+                        }
+                    }
+                    if let Err(error) = nested_project.save_json(&path) {
+                        self.status = format!("compound save failed: {error}").into();
+                        cx.notify();
+                        return;
+                    }
+                    let (first_track, first_clip) = &selected[0];
+                    let mut outer = first_clip.clone();
+                    outer.id = format!("compound-{}", uuid_like());
+                    outer.asset.path = path.to_string_lossy().into_owned();
+                    outer.asset.proxy_path = None;
+                    outer.asset.media_type = rustcut::model::AssetType::Compound;
+                    outer.timeline_start = first_start;
+                    outer.duration = span;
+                    outer.source_in = 0.0;
+                    outer.speed = 1.0;
+                    outer.reverse = false;
+                    outer.transform = rustcut::model::Transform::default();
+                    outer.effects.clear();
+                    outer.keyframes.clear();
+                    outer.mask = None;
+                    outer.transition_out = None;
+                    outer.name = format!("{} compound", first_clip.name);
+                    let mut commands: Vec<Command> = selected
+                        .iter()
+                        .map(|(_, clip)| Command::RemoveClip {
+                            clip_id: clip.id.clone(),
+                        })
+                        .collect();
+                    commands.push(Command::AddClip {
+                        track_id: first_track.id.clone(),
+                        clip: outer.clone(),
+                    });
+                    self.execute(Command::Batch { commands }, cx);
+                    self.selected_clip = Some(outer.id.clone());
+                    self.multi_selection = vec![outer.id.clone()];
+                    self.status = format!("nested {} clip(s) into compound", selected.len()).into();
+                    cx.notify();
+        }
+    }
+
     fn add_media_at_playhead(&mut self, path: &str, media_type: AssetType, cx: &mut Context<Self>) {
         // first compatible track with room at the playhead; if everything
         // is occupied, a fresh track — inserting never fails with overlaps
@@ -1520,6 +1679,45 @@ impl Studio {
             "words" => {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     self.transcribe_clip_mode(&clip_id, true, cx);
+                }
+            }
+            "compound" => {
+                // headless variant: writes next to the project with a fixed
+                // name instead of prompting, so the control channel and
+                // tests can drive it
+                let ids: Vec<String> = if self.multi_selection.len() > 1 {
+                    self.multi_selection.clone()
+                } else {
+                    match self.selected_clip.clone() {
+                        Some(id) => vec![id],
+                        None => vec![],
+                    }
+                };
+                let project = self.project().clone();
+                let mut selected = Vec::new();
+                for id in &ids {
+                    if let Some((track, clip)) = project.find_clip(id) {
+                        selected.push((track.clone(), clip.clone()));
+                    }
+                }
+                if !selected.is_empty() {
+                    selected.sort_by(|l, r| l.1.timeline_start.total_cmp(&r.1.timeline_start));
+                    let first_start = selected
+                        .iter()
+                        .map(|(_, c)| c.timeline_start)
+                        .fold(f64::INFINITY, f64::min);
+                    let last_end = selected
+                        .iter()
+                        .map(|(_, c)| c.end())
+                        .fold(0.0, f64::max);
+                    let span = (last_end - first_start).max(0.001);
+                    let path = self
+                        .project_path
+                        .as_ref()
+                        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+                        .unwrap_or_else(std::env::temp_dir)
+                        .join(format!("{}.compound.json", selected[0].1.id));
+                    self.compound_to_path(&selected, &project, first_start, span, &path, cx);
                 }
             }
             "tts" => {
