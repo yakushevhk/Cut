@@ -181,6 +181,7 @@ struct Studio {
     export_quality: usize,
     export_size: usize,
     export_stream_copy: bool,
+    compare_view: bool,
     scrubbing: bool,
     audio_playback: Option<rustcut::audio_playback::AudioPlayback>,
     audio_mix_ready: bool,
@@ -338,6 +339,7 @@ impl Studio {
             export_format: "mp4".into(),
             export_quality: 1,
             export_stream_copy: false,
+            compare_view: false,
             export_size: 0,
             scrubbing: false,
             audio_playback: None,
@@ -733,6 +735,7 @@ impl Studio {
         let generation = self.render_generation;
         let project = self.project().clone();
         let time = self.playhead;
+        let compare = self.compare_view;
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -741,9 +744,23 @@ impl Studio {
                         preview_scale: 0.5,
                         ..ExportConfig::default()
                     };
-                    render_preview_ppm(&project, time, &config)
-                        .ok()
-                        .and_then(|ppm| ppm_to_render_image(&ppm).map(|img| (img, time)))
+                    let rendered = render_preview_ppm(&project, time, &config).ok();
+                    if let Some(ppm) = rendered {
+                        // compare mode renders the untreated project too and
+                        // bakes a split view: left original, right graded
+                        let ppm = if compare {
+                            let stripped = stripped_compare_project(&project);
+                            match render_preview_ppm(&stripped, time, &config).ok() {
+                                Some(before) => merge_compare_ppm(&before, &ppm).unwrap_or(ppm),
+                                None => ppm,
+                            }
+                        } else {
+                            ppm
+                        };
+                        ppm_to_render_image(&ppm).map(|img| (img, time))
+                    } else {
+                        None
+                    }
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -994,6 +1011,7 @@ impl Studio {
                 ("m ctrl+m", "add marker / jump to marker"),
                 ("ctrl+-/=", "zoom timeline"),
                 ("ctrl+0", "zoom to fit"),
+            ("a/b", "compare original vs graded"),
                 ("1-9", "multicam cut to angle"),
                 ("ctrl+a", "select all clips"),
             ]),
@@ -3905,6 +3923,13 @@ impl Studio {
             "zoomout" => self.px_per_second = (self.px_per_second / 1.25).max(10.0),
             "zoomfit" => self.zoom_timeline_to_fit(),
             "reframe" => self.auto_reframe_selected(cx),
+            "compare" => {
+                self.compare_view = !self.compare_view;
+                self.preview_cache.clear();
+                self.render_generation += 1;
+                self.preview_at = -1.0;
+                self.render_preview_frame(cx);
+            }
             "recordscreen" => self.toggle_screen_recording(cx),
             "importurl" => {
                 if let Some(url) = parts.next() {
@@ -5960,6 +5985,19 @@ impl Studio {
                                 format_timecode(self.playhead, frame_rate),
                                 format_timecode(duration, frame_rate),
                             )),
+                    )
+                    .child(
+                        Button::new("compare-toggle")
+                            .label(if self.compare_view { "A/B on" } else { "A/B" })
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.compare_view = !this.compare_view;
+                                this.preview_cache.clear();
+                                this.render_generation += 1;
+                                this.preview_at = -1.0;
+                                this.render_preview_frame(cx);
+                            })),
                     )
                     .child(
                         Button::new("add-video-track")
@@ -9898,6 +9936,55 @@ fn format_timecode(seconds: f64, frame_rate: f64) -> String {
 // zero-copy frame path: build a gpui RenderImage directly in its native
 // BGRA layout instead of encoding PNG and letting gpui decode it back —
 // the roundtrip cost 15-50ms per preview frame for zero benefit
+
+/// Effects-free clone of the project for the before/after compare view:
+/// every clip effect cleared and adjustment tracks removed, so the left
+/// half of the preview shows the untreated picture.
+fn stripped_compare_project(project: &rustcut::model::Project) -> rustcut::model::Project {
+    let mut stripped = project.clone();
+    stripped
+        .tracks
+        .retain(|track| track.kind != rustcut::model::TrackKind::Adjustment);
+    for track in stripped.tracks.iter_mut() {
+        for clip in track.clips.iter_mut() {
+            clip.effects.clear();
+        }
+    }
+    stripped
+}
+
+/// Split-screen merge of two same-sized frames: left half from `before`,
+/// right half from `after`, with a one-pixel white divider baked in.
+fn merge_compare_ppm(before: &[u8], after: &[u8]) -> Option<Vec<u8>> {
+    let (bw, bh, brgb) = parse_ppm_rgb(before)?;
+    let (aw, ah, argb) = parse_ppm_rgb(after)?;
+    if bw != aw || bh != ah {
+        return None;
+    }
+    let width = bw as usize;
+    let height = bh as usize;
+    let mut merged = vec![0u8; width * height * 3];
+    let mid = width / 2;
+    for y in 0..height {
+        for x in 0..width {
+            let index = (y * width + x) * 3;
+            if x == mid {
+                merged[index] = 255;
+                merged[index + 1] = 255;
+                merged[index + 2] = 255;
+            } else if x < mid {
+                merged[index..index + 3].copy_from_slice(&brgb[index..index + 3]);
+            } else {
+                merged[index..index + 3].copy_from_slice(&argb[index..index + 3]);
+            }
+        }
+    }
+    let header = format!("P6\n{} {}\n255\n", bw, bh);
+    let mut ppm = header.into_bytes();
+    ppm.extend_from_slice(&merged);
+    Some(ppm)
+}
+
 fn ppm_to_render_image(ppm: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
     let (width, height, rgba) = parse_ppm_rgba(ppm)?;
     let mut data = image::RgbaImage::from_raw(width, height, rgba)?;
@@ -9907,6 +9994,21 @@ fn ppm_to_render_image(ppm: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> 
     Some(std::sync::Arc::new(gpui::RenderImage::new(
         smallvec::SmallVec::from_elem(image::Frame::new(data), 1),
     )))
+}
+
+
+fn parse_ppm_rgb(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut parts = bytes.splitn(4, |byte| byte.is_ascii_whitespace());
+    if parts.next()? != b"P6" {
+        return None;
+    }
+    let width = std::str::from_utf8(parts.next()?).ok()?.parse::<u32>().ok()?;
+    let height = std::str::from_utf8(parts.next()?).ok()?.parse::<u32>().ok()?;
+    let rest = parts.next()?;
+    if rest.len() < 4 || !rest.starts_with(b"255") {
+        return None;
+    }
+    Some((width, height, rest[4..].to_vec()))
 }
 
 fn parse_ppm_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {

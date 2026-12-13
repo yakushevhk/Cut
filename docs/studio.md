@@ -310,6 +310,16 @@ seeks to the nearest keyframe before the cut point); anything beyond a plain
 trim silently falls back to the full re-encode pipeline. Export ranges
 disable passthrough.
 
+## A/B compare view
+
+The transport bar's **A/B** toggle turns the preview into a before/after
+split: left half renders the project with every effect and adjustment
+layer stripped, right half renders the full grade — one white divider
+baked between them. Standard colorist workflow for judging whether a
+treatment actually improves the picture. Control channel: `compare`
+
+![A/B compare view](screenshots/studio-compare.webp).
+
 ## Auto-reframe
 
 CapCut-style vertical conversion: the inspector's **auto reframe** button
