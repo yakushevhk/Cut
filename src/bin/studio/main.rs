@@ -134,6 +134,16 @@ struct Studio {
     _slider_subs: Vec<Subscription>,
 }
 
+fn is_still_image_codec(codec: Option<&str>) -> bool {
+    matches!(
+        codec,
+        Some(
+            "png" | "mjpeg" | "bmp" | "webp" | "tiff" | "qoi" | "dds" | "jpegxl"
+                | "ppm" | "pgm" | "targa" | "exr" | "jpeg2000"
+        )
+    )
+}
+
 impl Studio {
     fn new(project_path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let project = project_path
@@ -730,10 +740,32 @@ impl Studio {
         // first compatible track with room at the playhead; if everything
         // is occupied, a fresh track — inserting never fails with overlaps
         let playhead = self.playhead;
-        let duration = rustcut::media::probe_media_lenient(path)
-            .map(|info| info.duration)
-            .unwrap_or(5.0)
-            .max(0.5);
+        // the caller's media_type is a hint — the probe decides: stills get
+        // the NLE-standard 5s instead of their single frame length, and
+        // audio-only media never lands on a video track
+        let info = rustcut::media::probe_media_lenient(path).ok();
+        let is_image = info
+            .as_ref()
+            .is_some_and(|info| is_still_image_codec(info.video_codec.as_deref()));
+        let is_audio_only = info.as_ref().is_some_and(|info| {
+            info.video_codec.is_none() && info.audio_codec.is_some()
+        });
+        let media_type = if is_image {
+            AssetType::Image
+        } else if is_audio_only {
+            AssetType::Audio
+        } else {
+            media_type
+        };
+        let duration = if is_image {
+            5.0
+        } else {
+            info.as_ref()
+                .map(|info| info.duration)
+                .filter(|duration| duration.is_finite() && *duration > 0.1)
+                .unwrap_or(5.0)
+                .max(0.5)
+        };
         let want_audio = media_type == AssetType::Audio;
         let track_id = self
             .project()
@@ -741,7 +773,15 @@ impl Studio {
             .iter()
             .rev()
             .find(|track| {
-                (track.kind == rustcut::model::TrackKind::Audio) == want_audio
+                // audio media goes to audio tracks; visual media to video
+                // tracks — text/sticker/adjustment tracks are never targets
+                let kind_matches = if want_audio {
+                    track.kind == rustcut::model::TrackKind::Audio
+                } else {
+                    track.kind == rustcut::model::TrackKind::Video
+                };
+                kind_matches
+                    && !track.locked
                     && !track.clips.iter().any(|c| {
                         playhead < c.timeline_start + c.duration
                             && playhead + duration > c.timeline_start
@@ -799,7 +839,9 @@ impl Studio {
             cx.notify();
             return;
         }
-        let media_type = if info.video_codec.is_some() {
+        let media_type = if is_still_image_codec(info.video_codec.as_deref()) {
+            rustcut::model::AssetType::Image
+        } else if info.video_codec.is_some() {
             rustcut::model::AssetType::Video
         } else {
             rustcut::model::AssetType::Audio
@@ -820,20 +862,56 @@ impl Studio {
 
     fn add_media_to_timeline(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
         let media_path = path.to_string_lossy().into_owned();
-        let Some(track_id) = self
-            .project()
-            .primary_video_track()
-            .map(|track| track.id.clone())
-        else {
-            self.status = "no video track".into();
+        let probe = rustcut::media::probe_media_lenient(path).ok();
+        let is_audio_only = probe.as_ref().is_some_and(|info| {
+            info.video_codec.is_none() && info.audio_codec.is_some()
+        });
+        // audio media belongs on audio tracks, not the video track
+        let track_id = if is_audio_only {
+            self.project()
+                .tracks
+                .iter()
+                .find(|track| track.kind == rustcut::model::TrackKind::Audio && !track.locked)
+                .map(|track| track.id.clone())
+                .or_else(|| {
+                    self.project()
+                        .tracks
+                        .first()
+                        .map(|track| track.id.clone())
+                })
+        } else {
+            self.project()
+                .primary_video_track()
+                .map(|track| track.id.clone())
+        };
+        let Some(track_id) = track_id else {
+            self.status = "no track for media".into();
             cx.notify();
             return;
         };
         let start = self.duration();
-        let duration = rustcut::media::probe_media_lenient(path)
-            .map(|info| info.duration)
-            .unwrap_or(5.0)
-            .max(0.5);
+        let info = probe;
+        let is_image = info
+            .as_ref()
+            .is_some_and(|info| is_still_image_codec(info.video_codec.as_deref()));
+        // stills have no intrinsic timeline duration — ffprobe reports the
+        // single frame's length, so use the NLE-standard default instead
+        let duration = if is_image {
+            5.0
+        } else {
+            info.as_ref()
+                .map(|info| info.duration)
+                .filter(|duration| duration.is_finite() && *duration > 0.1)
+                .unwrap_or(5.0)
+                .max(0.5)
+        };
+        let media_type = if is_image {
+            rustcut::model::AssetType::Image
+        } else if is_audio_only {
+            rustcut::model::AssetType::Audio
+        } else {
+            rustcut::model::AssetType::Video
+        };
         let clip_id = format!("clip-{}", uuid_like());
         self.execute(
             Command::AddClip {
@@ -841,7 +919,7 @@ impl Studio {
                 clip: rustcut::model::Clip::new_media(
                     clip_id,
                     media_path,
-                    rustcut::model::AssetType::Video,
+                    media_type,
                     start,
                     duration,
                 ),
