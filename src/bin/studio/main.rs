@@ -771,10 +771,25 @@ impl Studio {
         time_offset: f64,
         cx: &mut Context<Self>,
     ) {
-        self.add_track(rustcut::model::TrackKind::Text, cx);
-        let Some(track_id) = self.project().tracks.last().map(|t| t.id.clone()) else {
-            return;
+        // one atomic undo step for the whole caption batch: a transcription
+        // or srt import producing 40 clips must not take 40 undos to revert
+        let count = self.project().tracks.len();
+        let track = rustcut::model::Track {
+            id: format!("track-{}", uuid_like()),
+            name: format!("text {}", count + 1),
+            kind: rustcut::model::TrackKind::Text,
+            muted: false,
+            visible: true,
+            solo: false,
+            locked: false,
+            volume: 1.0,
+            volume_keyframes: Vec::new(),
+            ducking: 0.0,
+            height: 42.0,
+            clips: Vec::new(),
         };
+        let track_id = track.id.clone();
+        let mut commands = vec![Command::AddTrack { track, index: None }];
         // captions belong in the lower third (NLE convention), not dead-center
         let caption_y = (self.project().canvas.height as f64) * 0.33;
         // real-world srt files overlap constantly; clips cannot overlap on a
@@ -827,14 +842,12 @@ impl Studio {
             let mut style = clip.text_style.clone().unwrap_or_default();
             style.font_size = 42.0;
             clip.text_style = Some(style);
-            self.execute(
-                Command::AddClip {
-                    track_id: track_id.clone(),
-                    clip,
-                },
-                cx,
-            );
+            commands.push(Command::AddClip {
+                track_id: track_id.clone(),
+                clip,
+            });
         }
+        self.execute(Command::Batch { commands }, cx);
     }
 
     // auto-captions, OpenCut/CapCut-style: extract the clip's used audio
@@ -924,6 +937,7 @@ impl Studio {
         })
         .detach();
     }
+
 
     fn add_media_at_playhead(&mut self, path: &str, media_type: AssetType, cx: &mut Context<Self>) {
         // first compatible track with room at the playhead; if everything
