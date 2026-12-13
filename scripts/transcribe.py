@@ -27,6 +27,7 @@ def main() -> int:
         return 2
     media, output = sys.argv[1], sys.argv[2]
     model_name = sys.argv[3] if len(sys.argv) > 3 else "tiny"
+    word_mode = len(sys.argv) > 4 and sys.argv[4] == "words"
     model = WhisperModel(model_name, device="cpu", compute_type="int8")
     segments, _info = model.transcribe(media, vad_filter=True, word_timestamps=True)
     # word-level chunking, CapCut-style: short fast captions of a few words
@@ -40,11 +41,13 @@ def main() -> int:
     blocks = []
     chunk = []
     for start, end, text in words:
-        if chunk and (start - chunk[-1][1] > 0.6 or len(chunk) >= 4):
+        # word mode: every word its own caption — the tiktok karaoke style
+        # where captions pop word by word exactly as spoken
+        if chunk and (word_mode or start - chunk[-1][1] > 0.6 or len(chunk) >= 4):
             blocks.append(chunk)
             chunk = []
         chunk.append((start, end, text))
-        if text.endswith((".", "!", "?", ",", ";", ":")) and len(chunk) >= 2:
+        if not word_mode and text.endswith((".", "!", "?", ",", ";", ":")) and len(chunk) >= 2:
             blocks.append(chunk)
             chunk = []
     if chunk:

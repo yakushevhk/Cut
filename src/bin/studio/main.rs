@@ -894,6 +894,10 @@ impl Studio {
     // the background, then drop the segments as caption clips offset to the
     // clip's position on the timeline
     fn transcribe_clip(&mut self, clip_id: &str, cx: &mut Context<Self>) {
+        self.transcribe_clip_mode(clip_id, false, cx);
+    }
+
+    fn transcribe_clip_mode(&mut self, clip_id: &str, word_mode: bool, cx: &mut Context<Self>) {
         let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t.clone(), c.clone())) else {
             return;
         };
@@ -948,8 +952,9 @@ impl Studio {
                     }
                     let script = std::env::var("RUSTCUT_TRANSCRIBE")
                         .unwrap_or_else(|_| "scripts/transcribe.py".into());
+                    let mode = if word_mode { "words" } else { "chunks" };
                     let run = std::process::Command::new("python3")
-                        .args([&script, &wav, &srt, "tiny"])
+                        .args([&script, &wav, &srt, "tiny", mode])
                         .output()
                         .ok()?;
                     let _ = std::fs::remove_file(&wav);
@@ -3446,6 +3451,73 @@ impl Studio {
                             );
                         }
                         column = column.child(color_row);
+                        // CapCut-style text templates: fully styled presets
+                        // in one click instead of tuning six sliders
+                        let styles: Vec<(&str, rustcut::model::TextStyle)> = vec![
+                            ("title", rustcut::model::TextStyle {
+                                font_size: 96.0,
+                                color: "white".into(),
+                                border_color: "black".into(),
+                                border_width: 4.0,
+                                shadow_y: 4.0,
+                                ..Default::default()
+                            }),
+                            ("subtitle", rustcut::model::TextStyle {
+                                font_size: 42.0,
+                                color: "white".into(),
+                                border_width: 0.0,
+                                background_color: "black@0.55".into(),
+                                box_padding: 10.0,
+                                shadow_y: 0.0,
+                                shadow_color: "black@0".into(),
+                                ..Default::default()
+                            }),
+                            ("neon", rustcut::model::TextStyle {
+                                font_size: 72.0,
+                                color: "#66ffcc".into(),
+                                border_color: "#00ff99@0.8".into(),
+                                border_width: 1.5,
+                                shadow_x: 0.0,
+                                shadow_y: 0.0,
+                                shadow_color: "#00ff99@0.9".into(),
+                                ..Default::default()
+                            }),
+                            ("impact", rustcut::model::TextStyle {
+                                font_size: 110.0,
+                                color: "yellow".into(),
+                                border_color: "black".into(),
+                                border_width: 8.0,
+                                shadow_x: 4.0,
+                                shadow_y: 6.0,
+                                shadow_color: "black@0.8".into(),
+                                ..Default::default()
+                            }),
+                        ];
+                        let mut style_row = h_flex().gap_1().items_center().child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("style"),
+                        );
+                        for (label, style) in styles {
+                            let clip_id_sty = clip_id_ts3.clone();
+                            let style = style.clone();
+                            style_row = style_row.child(
+                                Button::new(format!("tstyle-{}", label))
+                                    .label(label)
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.execute(
+                                            Command::SetTextStyle {
+                                                clip_id: clip_id_sty.clone(),
+                                                style: style.clone(),
+                                            },
+                                            cx,
+                                        );
+                                    })),
+                            );
+                        }
+                        column = column.child(style_row);
                     }
                 }
                 column = column.child(
@@ -4843,20 +4915,36 @@ impl Studio {
                 );
             mark_time += mark_step;
         }
-        for marker in &self.project().markers {
+        for marker in self.project().markers.clone() {
             let x = (marker.time as f32) * px_per_second - scroll;
             if x < -4.0 || x > viewport {
                 continue;
             }
+            let marker_id = marker.id.clone();
             ruler_marks = ruler_marks.child(
                 div()
+                    .id(format!("marker-{}", marker.id))
                     .absolute()
                     .left(px(x - 3.0))
                     .top(px(2.0))
                     .w(px(7.0))
                     .h(px(7.0))
                     .rounded(px(1.0))
-                    .bg(hsla(0.13, 0.9, 0.55, 1.0)),
+                    .bg(hsla(0.13, 0.9, 0.55, 1.0))
+                    // right-click removes the marker — the only way to get
+                    // rid of one, so it has to be discoverable-by-click
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, _, cx| {
+                            this.execute(
+                                Command::RemoveMarker {
+                                    marker_id: marker_id.clone(),
+                                },
+                                cx,
+                            );
+                            this.status = "marker removed".into();
+                        }),
+                    ),
             );
         }
         let ruler_entity = cx.entity();
