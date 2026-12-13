@@ -46,6 +46,12 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
   relative timing across tracks.
 - **Context menu** — right-click any clip: split/copy/duplicate/
   delete/ripple-delete/reverse/enable-disable at the cursor.
+- **Skimming** — hovering the timeline while paused moves the playhead
+  under the cursor, iMovie-style, on top of the filmstrip thumbnails.
+- **Audio fade handles** — one-click in/out/both/clear buttons in the
+  inspector write volume keyframe envelopes (undoable as one step).
+- **Chroma key** — green/blue-screen keying with similarity/blend/spill
+  controls, compositing verified pixel-exact against manual ffmpeg chains.
 - **Animation presets** — one-click ken burns (iMovie-style slow
   zoom+drift), fade/zoom/slide/rotate/spin/bounce/shake, synthesized
   into ordinary editable keyframes.
