@@ -6447,7 +6447,7 @@ impl Studio {
                                 div()
                                     .text_xs()
                                     .text_color(theme.muted_foreground)
-                                    .child("stabilize or attach to background"),
+                                    .child("track motion — stabilize or pin overlays"),
                             ),
                     );
                 }
