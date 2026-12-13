@@ -3396,8 +3396,14 @@ impl Studio {
                                         .h_full();
                                     let seconds = clip.duration.ceil() as usize;
                                     for second in 0..seconds.max(1) {
-                                        let source_time = clip.source_in
-                                            + second as f64 * clip.speed.max(0.01);
+                                        let offset = second as f64 * clip.speed.max(0.01);
+                                        let source_time = if clip.reverse {
+                                            // reversed clips play the tail first
+                                            (clip.source_in + clip.duration * clip.speed - offset)
+                                                .max(0.0)
+                                        } else {
+                                            clip.source_in + offset
+                                        };
                                         let frame_index = (source_time.floor() as usize)
                                             .min(frames.len().saturating_sub(1));
                                         let x = second as f32 * px_per_second;
@@ -3688,6 +3694,21 @@ impl Studio {
                     .flex_1()
                     .w_full()
                     .overflow_y_scroll()
+                    .on_scroll_wheel(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                        let delta = event.delta.pixel_delta(px(20.0));
+                        let dy: f32 = delta.y.into();
+                        let dx: f32 = delta.x.into();
+                        if event.modifiers.control {
+                            // editor convention: ctrl+wheel zooms the timeline
+                            let factor = if dy + dx > 0.0 { 1.15 } else { 1.0 / 1.15 };
+                            this.px_per_second = (this.px_per_second * factor).clamp(10.0, 640.0);
+                        } else {
+                            // vertical wheel scrolls horizontally in NLEs
+                            this.timeline_scroll =
+                                (this.timeline_scroll - dy - dx).max(0.0);
+                        }
+                        cx.notify();
+                    }))
                     .on_prepaint(move |bounds, _window, cx| {
                         rows_entity.update(cx, |state, _| {
                             state.timeline_bounds = Some(bounds);
