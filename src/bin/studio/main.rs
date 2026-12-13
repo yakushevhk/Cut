@@ -5185,10 +5185,22 @@ impl Studio {
         .detach();
     }
 
+    fn media_bin_width(&self) -> f32 {
+        // responsive: the bin yields width to keep the inspector visible
+        // when the window narrows; below 820px it collapses to a rail
+        if self.window_width < 820.0 {
+            120.0
+        } else if self.window_width < 1100.0 {
+            170.0
+        } else {
+            MEDIA_BIN_WIDTH
+        }
+    }
+
     fn media_bin(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let mut column = v_flex()
-            .w(px(MEDIA_BIN_WIDTH))
+            .w(px(self.media_bin_width()))
             .h_full()
             .bg(theme.sidebar)
             .border_r_1()
@@ -5583,7 +5595,8 @@ impl Studio {
             .child(
                 h_flex()
                     .w_full()
-                    .h(px(38.0))
+                    .min_h(px(38.0))
+                    .flex_wrap()
                     .px_2()
                     .items_center()
                     .gap_2()
@@ -7488,8 +7501,8 @@ impl Studio {
         let theme = cx.theme();
         let px_per_second = self.px_per_second;
         let scroll = self.timeline_scroll;
-        let viewport = (self.window_width - MEDIA_BIN_WIDTH - 280.0 - TRACK_HEADER_WIDTH - 60.0)
-            .max(200.0);
+        let viewport = (self.window_width - self.media_bin_width() - 280.0 - TRACK_HEADER_WIDTH - 60.0)
+            .max(160.0);
         let track_height = 44.0_f32;
         let duration = self.duration();
 
