@@ -1823,6 +1823,31 @@ impl Studio {
                 }
             }
         }
+        // multi-select: split every selected clip under the playhead as one undo step
+        let multi: Vec<String> = self
+            .multi_selection
+            .iter()
+            .filter(|id| {
+                self.project().find_clip(id).is_some_and(|(_, clip)| {
+                    time > clip.timeline_start + 0.001
+                        && time < clip.timeline_start + clip.duration - 0.001
+                })
+            })
+            .cloned()
+            .collect();
+        if multi.len() > 1 {
+            let commands: Vec<Command> = multi
+                .into_iter()
+                .map(|clip_id| Command::SplitClip {
+                    clip_id,
+                    at: time,
+                    left_id: format!("clip-{}", uuid_like()),
+                    right_id: format!("clip-{}", uuid_like()),
+                })
+                .collect();
+            self.execute(Command::Batch { commands }, cx);
+            return;
+        }
         let Some(clip_id) = target else {
             self.status = "nothing to split at playhead".into();
             cx.notify();
