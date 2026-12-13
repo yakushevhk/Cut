@@ -1494,8 +1494,12 @@ impl Studio {
             return false;
         };
         let local_time = (self.playhead - clip.timeline_start).max(0.0);
+        let canonical = canonical_keyframe_property(property);
         let mut keyframes = clip.keyframes.clone();
-        let Some(track_index) = keyframes.iter().position(|t| t.property == property) else {
+        let Some(track_index) = keyframes
+            .iter()
+            .position(|t| t.property == property || t.property == canonical)
+        else {
             return false;
         };
         let Some(point_index) = keyframes[track_index]
@@ -1507,7 +1511,7 @@ impl Studio {
         };
         keyframes[track_index].points[point_index].value = value;
         let point_time = keyframes[track_index].points[point_index].time;
-        if property == "transform.scale_x" {
+        if canonical == "transform.scale_x" {
             if let Some(y_index) = keyframes
                 .iter()
                 .position(|t| t.property == "transform.scale_y")
