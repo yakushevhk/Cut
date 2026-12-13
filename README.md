@@ -13,6 +13,8 @@ Timeline zoomed in with the playhead mid-project:
 
 ![Timeline zoom](docs/screenshots/studio-zoomed.png)
 
+![Clip context menu and text inspector](docs/screenshots/studio-contextmenu.png)
+
 Run it with:
 
 ```bash
