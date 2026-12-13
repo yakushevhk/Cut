@@ -63,6 +63,8 @@ pub fn write_otio(project: &Project) -> Result<String, serde_json::Error> {
                             "reverse": clip.reverse,
                             "effects": clip.effects,
                             "keyframes": clip.keyframes,
+                            "text_content": clip.text_content,
+                            "text_style": clip.text_style,
                         }
                     }
                 }));
@@ -237,8 +239,14 @@ pub fn read_otio(json_text: &str) -> Result<Project, String> {
                     proxy_path: None,
                     media_type,
                 },
-                text_content: None,
-                text_style: None,
+                text_content: rustcut
+                    .and_then(|value| value.get("text_content"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                text_style: rustcut
+                    .and_then(|value| value.get("text_style"))
+                    .cloned()
+                    .and_then(|value| serde_json::from_value(value).ok()),
                 timeline_start,
                 duration: clip_duration.max(0.001),
                 source_in,
