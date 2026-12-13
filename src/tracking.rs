@@ -390,3 +390,223 @@ pub fn track_center_motion(
         average_confidence,
     ))
 }
+
+pub fn track_face_motion(
+    clip: &Clip,
+    frame_rate: f64,
+    canvas_width: u32,
+    canvas_height: u32,
+    base_x: f64,
+    base_y: f64,
+    base_scale: f64,
+    base_rotation: f64,
+    invert: bool,
+) -> Result<(Vec<KeyframeTrack>, f64), String> {
+    let info = probe_media(&clip.asset.path).map_err(|error| error.to_string())?;
+    let source_width = info.width.ok_or("video width unavailable")?;
+    let source_height = info.height.ok_or("video height unavailable")?;
+    let analysis_width = source_width.clamp(64, 320) & !1;
+    let analysis_height = ((source_height as f64 * analysis_width as f64
+        / source_width.max(1) as f64)
+        .round() as u32)
+        .max(64)
+        & !1;
+    let fps = frame_rate.clamp(4.0, 10.0);
+    let duration = clip.source_duration().clamp(0.2, 20.0);
+    let output = ProcessCommand::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{:.6}", clip.source_in),
+            "-t",
+            &format!("{duration:.6}"),
+            "-i",
+            &clip.asset.path,
+            "-vf",
+            &format!(
+                "{}scale={analysis_width}:-2,fps={fps:.3},format=gray",
+                if clip.reverse { "reverse," } else { "" }
+            ),
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ])
+        .stdout(Stdio::piped())
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    let width = analysis_width as usize;
+    let height = analysis_height as usize;
+    let frame_size = width * height;
+    let frame_count = output.stdout.len() / frame_size;
+    if frame_count < 2 {
+        return Err("not enough frames decoded for face tracking".into());
+    }
+    let model_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/assets/seeta_fd_frontal_v1.0.bin"
+    );
+    let mut detector = rustface::create_detector(model_path)
+        .map_err(|error| format!("face detector model failed: {error}"))?;
+    detector.set_min_face_size(20);
+    detector.set_score_thresh(1.6);
+    detector.set_pyramid_scale_factor(0.8);
+    detector.set_slide_window_step(4, 4);
+
+    let mut detections = Vec::with_capacity(frame_count);
+    for frame_index in 0..frame_count {
+        let offset = frame_index * frame_size;
+        let image = rustface::ImageData::new(
+            &output.stdout[offset..offset + frame_size],
+            analysis_width,
+            analysis_height,
+        );
+        let mut faces = detector
+            .detect(&image)
+            .into_iter()
+            .map(|face| {
+                let bbox = face.bbox();
+                (
+                    bbox.x() as f64 + bbox.width() as f64 / 2.0,
+                    bbox.y() as f64 + bbox.height() as f64 / 2.0,
+                    bbox.width() as f64,
+                    face.score(),
+                )
+            })
+            .collect::<Vec<_>>();
+        faces.sort_by(|left, right| right.3.total_cmp(&left.3));
+        detections.push(faces);
+    }
+    let Some(initial_face) = detections
+        .iter()
+        .flatten()
+        .max_by(|left, right| (left.2 * left.3.max(0.1)).total_cmp(&(right.2 * right.3.max(0.1))))
+        .copied()
+    else {
+        return Err("no frontal face detected in the clip".into());
+    };
+    let initial_x = initial_face.0;
+    let initial_y = initial_face.1;
+    let initial_size = initial_face.2.max(1.0);
+    let mut smooth_x = initial_x;
+    let mut smooth_y = initial_y;
+    let mut smooth_size = initial_size;
+    let mut velocity_x = 0.0;
+    let mut velocity_y = 0.0;
+    let mut x_points = Vec::new();
+    let mut y_points = Vec::new();
+    let mut scale_x_points = Vec::new();
+    let mut scale_y_points = Vec::new();
+    let mut rotation_points = Vec::new();
+    let mut confidence_total = 0.0;
+    let mut confidence_count = 0usize;
+    let x_scale = canvas_width as f64 / width as f64;
+    let y_scale = canvas_height as f64 / height as f64;
+
+    for (frame_index, faces) in detections.iter().enumerate() {
+        let predicted_x = smooth_x + velocity_x;
+        let predicted_y = smooth_y + velocity_y;
+        let best = faces
+            .iter()
+            .copied()
+            .filter(|face| face.3 >= 1.6)
+            .min_by(|left, right| {
+                let left_distance =
+                    (left.0 - predicted_x).powi(2) + (left.1 - predicted_y).powi(2) - left.2 * 2.0;
+                let right_distance = (right.0 - predicted_x).powi(2)
+                    + (right.1 - predicted_y).powi(2)
+                    - right.2 * 2.0;
+                left_distance.total_cmp(&right_distance)
+            });
+        let confidence = if let Some(face) = best {
+            let score_confidence = (face.3 / (face.3 + 3.0)).clamp(0.0, 1.0);
+            let previous_x = smooth_x;
+            let previous_y = smooth_y;
+            smooth_x = smooth_x * 0.45 + face.0 * 0.55;
+            smooth_y = smooth_y * 0.45 + face.1 * 0.55;
+            smooth_size = (smooth_size * 0.7 + face.2.max(1.0) * 0.3).max(1.0);
+            velocity_x = velocity_x * 0.45 + (smooth_x - previous_x) * 0.55;
+            velocity_y = velocity_y * 0.45 + (smooth_y - previous_y) * 0.55;
+            score_confidence
+        } else {
+            smooth_x += velocity_x;
+            smooth_y += velocity_y;
+            velocity_x *= 0.82;
+            velocity_y *= 0.82;
+            0.0
+        };
+        confidence_total += confidence;
+        confidence_count += 1;
+        if frame_index % 2 == 0 || frame_index + 1 == frame_count {
+            let time = (frame_index as f64 / fps / clip.speed.max(0.000_001)).min(clip.duration);
+            let dx = (smooth_x - initial_x) * x_scale;
+            let dy = (smooth_y - initial_y) * y_scale;
+            let direction = if invert { -1.0 } else { 1.0 };
+            x_points.push(Keyframe {
+                time,
+                value: base_x + direction * dx,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+            y_points.push(Keyframe {
+                time,
+                value: base_y + direction * dy,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+            let size_ratio = (smooth_size / initial_size).clamp(0.5, 2.0);
+            let scale_factor = if invert {
+                1.0 / size_ratio.max(0.1)
+            } else {
+                size_ratio
+            };
+            scale_x_points.push(Keyframe {
+                time,
+                value: base_scale * scale_factor,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+            scale_y_points.push(Keyframe {
+                time,
+                value: base_scale * scale_factor,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+            rotation_points.push(Keyframe {
+                time,
+                value: base_rotation,
+                easing: Easing::Linear,
+                bezier: None,
+            });
+        }
+    }
+    Ok((
+        vec![
+            KeyframeTrack {
+                property: "transform.x".into(),
+                points: x_points,
+            },
+            KeyframeTrack {
+                property: "transform.y".into(),
+                points: y_points,
+            },
+            KeyframeTrack {
+                property: "transform.scale_x".into(),
+                points: scale_x_points,
+            },
+            KeyframeTrack {
+                property: "transform.scale_y".into(),
+                points: scale_y_points,
+            },
+            KeyframeTrack {
+                property: "transform.rotation_degrees".into(),
+                points: rotation_points,
+            },
+        ],
+        confidence_total / confidence_count.max(1) as f64,
+    ))
+}

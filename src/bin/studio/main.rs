@@ -1587,6 +1587,10 @@ impl Studio {
     }
 
     fn start_motion_tracking(&mut self, cx: &mut Context<Self>) {
+        self.start_motion_tracking_mode(false, cx);
+    }
+
+    fn start_motion_tracking_mode(&mut self, face: bool, cx: &mut Context<Self>) {
         // template-track the primary video's motion and apply it to the
         // selected clip: inverted (stabilize) when the selection IS the
         // primary clip, or attached (follow the background) for overlays
@@ -1639,7 +1643,9 @@ impl Studio {
         let base_scale = target_clip.transform.scale_x;
         let base_rotation = target_clip.transform.rotation_degrees;
         let invert = target_is_primary;
-        self.status = if invert {
+        self.status = if face {
+            "tracking faces...".into()
+        } else if invert {
             "stabilizing selected clip...".into()
         } else {
             "tracking background motion for overlay...".into()
@@ -1649,18 +1655,32 @@ impl Studio {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    rustcut::tracking::track_center_motion(
-                        &source_clip,
-                        frame_rate,
-                        canvas_width,
-                        canvas_height,
-                        None,
-                        base_x,
-                        base_y,
-                        base_scale,
-                        base_rotation,
-                        invert,
-                    )
+                    if face {
+                        rustcut::tracking::track_face_motion(
+                            &source_clip,
+                            frame_rate,
+                            canvas_width,
+                            canvas_height,
+                            base_x,
+                            base_y,
+                            base_scale,
+                            base_rotation,
+                            invert,
+                        )
+                    } else {
+                        rustcut::tracking::track_center_motion(
+                            &source_clip,
+                            frame_rate,
+                            canvas_width,
+                            canvas_height,
+                            None,
+                            base_x,
+                            base_y,
+                            base_scale,
+                            base_rotation,
+                            invert,
+                        )
+                    }
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -2168,6 +2188,9 @@ impl Studio {
             }
             "track" => {
                 self.start_motion_tracking(cx);
+            }
+            "trackface" => {
+                self.start_motion_tracking_mode(true, cx);
             }
             "compound" => {
                 // headless variant: writes next to the project with a fixed
@@ -4679,6 +4702,14 @@ impl Studio {
                         h_flex()
                             .gap_1()
                             .items_center()
+                            .child(
+                                Button::new("motion-track-face")
+                                    .label("track face")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.start_motion_tracking_mode(true, cx);
+                                    })),
+                            )
                             .child(
                                 Button::new("motion-track")
                                     .label("track motion")
