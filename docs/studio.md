@@ -221,6 +221,13 @@ vertical, 1:1 and 4:5 social formats, frame rate, snapping and guides.
 Guides overlay thirds, center cross and vertical-platform safe zones
 (TikTok/Reels UI margins) on the preview.
 
+![Rule-of-thirds guides over the preview](screenshots/studio-guides.png)
+
+Switching to the 9:16 vertical preset letterboxes landscape content
+inside the vertical canvas until clips are reframed or set to fill:
+
+![Vertical 9:16 canvas preset](screenshots/studio-vertical-canvas.png)
+
 ## Media bin libraries
 
 Beyond imports: 10 procedurally synthesized SFX (whoosh/pop/ding/riser…)
