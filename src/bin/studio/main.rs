@@ -106,6 +106,7 @@ struct Studio {
     preview_bounds: Option<Bounds<Pixels>>,
     preview_img_bounds: Option<Bounds<Pixels>>,
     preview_dragging: bool,
+    guide_mode: u8,
     drag_origin: Option<(gpui::Point<gpui::Pixels>, String)>,
     drag_base_transform: Option<(f64, f64)>,
     kf_dragging: Option<(String, usize)>,
@@ -225,6 +226,7 @@ impl Studio {
             preview_bounds: None,
             preview_img_bounds: None,
             preview_dragging: false,
+            guide_mode: 0,
             drag_origin: None,
             drag_base_transform: None,
             kf_dragging: None,
@@ -1091,6 +1093,20 @@ impl Studio {
             "play" => self.playing = true,
             "pause" => self.playing = false,
             "toggle" => self.playing = !self.playing,
+            "guide" => {
+                self.guide_mode = (self.guide_mode + 1) % 4;
+                self.status = format!(
+                    "guides: {}",
+                    match self.guide_mode {
+                        1 => "thirds",
+                        2 => "thirds + center",
+                        3 => "vertical platform safe zones",
+                        _ => "off",
+                    }
+                )
+                .into();
+                cx.notify();
+            }
             "scrub" => {
                 if let Some(time) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
                     self.scrub_to(time, cx);
@@ -2665,7 +2681,84 @@ impl Studio {
                                         .object_fit(ObjectFit::Contain)
                                         .w(px(img_w))
                                         .h(px(img_h)),
-                                ),
+                                )
+                                .when(self.guide_mode > 0, |el| {
+                                    // OpenCut-style composition guides over the
+                                    // preview: thirds grid, center crosshair,
+                                    // and vertical-platform safe zones so text
+                                    // is not placed under TikTok/Shorts UI chrome
+                                    let line = gpui::white().opacity(0.45);
+                                    let zone = gpui::red().opacity(0.18);
+                                    let zone_edge = gpui::red().opacity(0.55);
+                                    let mut overlay = div()
+                                        .absolute()
+                                        .top(px(0.0))
+                                        .left(px(0.0))
+                                        .w(px(img_w))
+                                        .h(px(img_h));
+                                    let vline = |x: f32, h: f32, color: gpui::Hsla| {
+                                        div()
+                                            .absolute()
+                                            .left(px(x))
+                                            .top(px(0.0))
+                                            .w(px(1.0))
+                                            .h(px(h))
+                                            .bg(color)
+                                    };
+                                    let hline = |y: f32, w: f32, color: gpui::Hsla| {
+                                        div()
+                                            .absolute()
+                                            .left(px(0.0))
+                                            .top(px(y))
+                                            .w(px(w))
+                                            .h(px(1.0))
+                                            .bg(color)
+                                    };
+                                    // rule-of-thirds in every mode
+                                    overlay = overlay
+                                        .child(vline(img_w / 3.0, img_h, line))
+                                        .child(vline(img_w * 2.0 / 3.0, img_h, line))
+                                        .child(hline(img_h / 3.0, img_w, line))
+                                        .child(hline(img_h * 2.0 / 3.0, img_w, line));
+                                    if self.guide_mode >= 2 {
+                                        // center crosshair
+                                        overlay = overlay
+                                            .child(vline(img_w / 2.0, img_h, line))
+                                            .child(hline(img_h / 2.0, img_w, line));
+                                    }
+                                    if self.guide_mode == 3 {
+                                        // vertical-platform safe zones: right
+                                        // action rail ~15% and bottom caption/
+                                        // description area ~22% (TikTok/Reels/
+                                        // Shorts all sit in these regions)
+                                        let rail_w = img_w * 0.15;
+                                        let bottom_h = img_h * 0.22;
+                                        overlay = overlay
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .left(px(img_w - rail_w))
+                                                    .top(px(0.0))
+                                                    .w(px(rail_w))
+                                                    .h(px(img_h))
+                                                    .bg(zone)
+                                                    .border_l_1()
+                                                    .border_color(zone_edge),
+                                            )
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .left(px(0.0))
+                                                    .top(px(img_h - bottom_h))
+                                                    .w(px(img_w))
+                                                    .h(px(bottom_h))
+                                                    .bg(zone)
+                                                    .border_t_1()
+                                                    .border_color(zone_edge),
+                                            );
+                                    }
+                                    el.child(overlay)
+                                }),
                         )
                     }),
             )
