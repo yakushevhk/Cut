@@ -138,6 +138,7 @@ struct Studio {
     preview_bounds: Option<Bounds<Pixels>>,
     preview_img_bounds: Option<Bounds<Pixels>>,
     preview_dragging: bool,
+    kf_section_open: bool,
     guide_mode: u8,
     transcribing: bool,
     drag_origin: Option<(gpui::Point<gpui::Pixels>, String)>,
@@ -289,6 +290,7 @@ impl Studio {
             preview_bounds: None,
             preview_img_bounds: None,
             preview_dragging: false,
+            kf_section_open: false,
             guide_mode: 0,
             transcribing: false,
             drag_origin: None,
@@ -6707,11 +6709,20 @@ impl Studio {
                 }
                 // keyframes: add/remove at playhead for animatable properties
                 column = column.child(
-                    div()
-                        .text_xs()
-                        .pt_2()
-                        .text_color(theme.muted_foreground)
-                        .child("keyframes at playhead"),
+                    div().pt_2().child(
+                        Button::new("kf-section-toggle")
+                            .label(if self.kf_section_open {
+                                "keyframes at playhead ▾"
+                            } else {
+                                "keyframes at playhead ▸"
+                            })
+                            .xsmall()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.kf_section_open = !this.kf_section_open;
+                                cx.notify();
+                            })),
+                    ),
                 );
                 let clip_id_kf = clip_id.clone();
                 // audio clips automate sound properties only — visual
@@ -6722,6 +6733,8 @@ impl Studio {
                     &["opacity", "scale", "position_x", "position_y", "rotation", "volume", "pan", "speed"]
                 };
                 let mut kf_column = v_flex().gap_1();
+                // collapsed by default — eight mostly-empty rows eat half the
+                // inspector; the header click toggles this open
                 for property in keyframe_props {
                     let clip_id_p = clip_id_kf.clone();
                     let existing = clip
@@ -6730,6 +6743,12 @@ impl Studio {
                         .find(|track| track.property == canonical_keyframe_property(property))
                         .map(|track| track.points.len())
                         .unwrap_or(0);
+                    // collapsed: rows that already hold keys stay visible so
+                    // active automation never hides behind the toggle — only
+                    // empty rows fold away
+                    if !self.kf_section_open && existing == 0 {
+                        continue;
+                    }
                     kf_column = kf_column.child(
                         h_flex()
                             .flex_wrap()
