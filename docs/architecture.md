@@ -50,8 +50,6 @@ silently masks pipeline fixes.
 - **Duplicate track** — ⧉ in the track header clones the lane with all
   clips (ids remapped) one position down
 
-## Editing workflow coverage
-
 - **Fit modes in the inspector** — fit / fill / blur-fill / stretch cycle
   per clip; blur-fill replaces letterbox black with a blurred copy of the
   video itself (vertical phone footage in landscape timelines)
