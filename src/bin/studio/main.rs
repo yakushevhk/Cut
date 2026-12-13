@@ -742,6 +742,30 @@ impl Studio {
                 self.add_track(kind, cx);
             }
             "addtext" => self.add_text_at_playhead(cx),
+            "effect" => {
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    let name = parts.next().unwrap_or("compressor").to_string();
+                    let kinds = rustcut::model::EffectKind::all_video()
+                        .into_iter()
+                        .chain(rustcut::model::EffectKind::all_audio())
+                        .collect::<Vec<_>>();
+                    if let Some(kind) = kinds.into_iter().find(|k| k.name() == name || format!("{:?}", k).to_lowercase() == name) {
+                        if let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t.clone(), c.clone())) {
+                            let mut effects = clip.effects.clone();
+                            effects.push(rustcut::model::Effect {
+                                id: format!("fx-{}", uuid_simple()),
+                                kind,
+                                enabled: true,
+                                params: serde_json::json!({}),
+                            });
+                            self.execute(Command::SetEffects { clip_id, effects }, cx);
+                        }
+                    } else {
+                        self.status = format!("unknown effect: {name}").into();
+                        cx.notify();
+                    }
+                }
+            }
             "duplicate" => self.duplicate_selected(cx),
             "nudge" => {
                 let frames: f64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(1.0);
@@ -2253,7 +2277,12 @@ impl Studio {
                         .child("add effect"),
                 );
                 let mut add_grid = v_flex().gap_1().id("fx-add-list").max_h(px(180.0)).overflow_y_scroll();
-                for kind in rustcut::model::EffectKind::all_video() {
+                let effect_kinds = if clip.asset.media_type == rustcut::model::AssetType::Audio {
+                    rustcut::model::EffectKind::all_audio()
+                } else {
+                    rustcut::model::EffectKind::all_video()
+                };
+                for kind in effect_kinds {
                     let kind = kind.clone();
                     let clip_id_add = clip_id_fx.clone();
                     add_grid = add_grid.child(

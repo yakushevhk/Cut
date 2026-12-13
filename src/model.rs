@@ -697,6 +697,32 @@ impl EffectKind {
         ]
     }
 
+    pub fn all_audio() -> Vec<EffectKind> {
+        vec![
+            EffectKind::Echo,
+            EffectKind::Compressor,
+            EffectKind::Bass,
+            EffectKind::Treble,
+            EffectKind::LoudnessNormalize,
+            EffectKind::NoiseReduction,
+            EffectKind::NoiseGate,
+            EffectKind::Deesser,
+            EffectKind::VoiceEnhance,
+            EffectKind::PitchShift,
+            EffectKind::Reverb,
+            EffectKind::Chorus,
+            EffectKind::Flanger,
+            EffectKind::Tremolo,
+            EffectKind::Vibrato,
+            EffectKind::Distortion,
+            EffectKind::ParametricEq,
+            EffectKind::AudioEcho,
+            EffectKind::Bitcrusher,
+            EffectKind::StereoWidth,
+            EffectKind::ChannelMapping,
+        ]
+    }
+
     pub fn name(&self) -> String {
         format!("{self:?}")
             .chars()
