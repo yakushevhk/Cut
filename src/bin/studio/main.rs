@@ -759,13 +759,19 @@ impl Studio {
         let Some(track_id) = self.project().tracks.last().map(|t| t.id.clone()) else {
             return;
         };
+        // captions belong in the lower third (NLE convention), not dead-center
+        let caption_y = (self.project().canvas.height as f64) * 0.33;
         for caption in captions {
-            let clip = rustcut::model::Clip::new_text(
+            let mut clip = rustcut::model::Clip::new_text(
                 format!("cap-{}", uuid_simple()),
                 caption.text,
                 caption.start,
                 (caption.end - caption.start).max(0.3),
             );
+            clip.transform.y = caption_y;
+            let mut style = clip.text_style.clone().unwrap_or_default();
+            style.font_size = 42.0;
+            clip.text_style = Some(style);
             self.execute(
                 Command::AddClip {
                     track_id: track_id.clone(),
