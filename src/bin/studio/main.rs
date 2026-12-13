@@ -748,26 +748,29 @@ impl Studio {
     }
 
     fn import_to_pool(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
+        if !path.exists() {
+            self.status = format!("import failed: {} does not exist", path.display()).into();
+            cx.notify();
+            return;
+        }
         let media_path = path.to_string_lossy().into_owned();
-        let media_type = rustcut::media::probe_media_lenient(path)
-            .map(|info| {
-                if info.video_codec.is_some() {
-                    rustcut::model::AssetType::Video
-                } else {
-                    rustcut::model::AssetType::Audio
-                }
-            })
-            .unwrap_or_else(|_| {
-                let ext = path
-                    .extension()
-                    .map(|e| e.to_string_lossy().to_lowercase())
-                    .unwrap_or_default();
-                if ["wav", "mp3", "aac", "flac", "ogg", "m4a"].contains(&ext.as_str()) {
-                    rustcut::model::AssetType::Audio
-                } else {
-                    rustcut::model::AssetType::Video
-                }
-            });
+        // if even the lenient probe cannot parse the file, no ffmpeg pipeline
+        // will read it either — refuse the import instead of binning garbage
+        let Ok(info) = rustcut::media::probe_media_lenient(path) else {
+            self.status = format!("import failed: {} is not readable media", path.display()).into();
+            cx.notify();
+            return;
+        };
+        if info.video_codec.is_none() && info.audio_codec.is_none() {
+            self.status = format!("import failed: {} has no media streams", path.display()).into();
+            cx.notify();
+            return;
+        }
+        let media_type = if info.video_codec.is_some() {
+            rustcut::model::AssetType::Video
+        } else {
+            rustcut::model::AssetType::Audio
+        };
         self.execute(
             Command::AddToMediaPool {
                 asset: rustcut::model::AssetRef {
