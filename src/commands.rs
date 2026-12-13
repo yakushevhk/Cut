@@ -236,6 +236,15 @@ pub enum Command {
         clip_id: String,
         preset: ClipAnimationPreset,
     },
+    /// iMovie-style audio fade handles: writes a volume keyframe envelope
+    /// 0 -> clip volume over `fade_in` seconds at the head and back to 0
+    /// over `fade_out` seconds at the tail. Replaces the clip's volume
+    /// keyframe track (undo restores it).
+    ApplyAudioFades {
+        clip_id: String,
+        fade_in: f64,
+        fade_out: f64,
+    },
     SetOpticalFlow {
         clip_id: String,
         optical_flow: bool,
@@ -1275,6 +1284,45 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::ApplyClipAnimation { clip_id, preset } => {
             mutate_clip(project, &clip_id, |clip| apply_clip_animation(clip, preset))?;
+        }
+        Command::ApplyAudioFades {
+            clip_id,
+            fade_in,
+            fade_out,
+        } => {
+            mutate_clip(project, &clip_id, |clip| {
+                clip.keyframes.retain(|track| track.property != "volume");
+                let fade_in = fade_in.clamp(0.0, clip.duration);
+                let fade_out = fade_out.clamp(0.0, clip.duration - fade_in);
+                if fade_in <= 0.000_001 && fade_out <= 0.000_001 {
+                    return;
+                }
+                let volume = clip.volume;
+                let end = clip.duration;
+                let mut points = Vec::new();
+                if fade_in > 0.000_001 {
+                    points.push((0.0, 0.0));
+                    points.push((fade_in, volume));
+                }
+                if fade_out > 0.000_001 {
+                    points.push(((end - fade_out).max(fade_in), volume));
+                    points.push((end, 0.0));
+                }
+                points.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                points.dedup_by(|a, b| (a.0 - b.0).abs() < 0.000_001);
+                clip.keyframes.push(crate::model::KeyframeTrack {
+                    property: "volume".into(),
+                    points: points
+                        .into_iter()
+                        .map(|(time, value)| crate::model::Keyframe {
+                            time,
+                            value,
+                            easing: crate::model::Easing::Linear,
+                            bezier: None,
+                        })
+                        .collect(),
+                });
+            })?;
         }
         Command::SetOpticalFlow {
             clip_id,

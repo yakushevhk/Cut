@@ -1077,6 +1077,13 @@ impl Studio {
                     cx.notify();
                 }
             }
+            "fade" => {
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    let fade_in = parts.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.5);
+                    let fade_out = parts.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.5);
+                    self.execute(Command::ApplyAudioFades { clip_id, fade_in, fade_out }, cx);
+                }
+            }
             "animate" => {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     let name = parts.next().unwrap_or("ken_burns");
@@ -2681,6 +2688,38 @@ impl Studio {
                     );
                 }
                 column = column.child(anim_row);
+                // iMovie-style fade handles: one-click volume envelope
+                let mut fade_row = h_flex().gap_1().items_center();
+                fade_row = fade_row.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("fades"),
+                );
+                for (label, fi, fo) in [
+                    ("in 0.5", 0.5, 0.0),
+                    ("out 0.5", 0.0, 0.5),
+                    ("both", 0.5, 0.5),
+                    ("clear", 0.0, 0.0),
+                ] {
+                    let clip_id_fade = clip_id.clone();
+                    fade_row = fade_row.child(
+                        Button::new(format!("fade-{}-{}", label, clip_id_fade))
+                            .label(label)
+                            .xsmall()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.execute(
+                                    Command::ApplyAudioFades {
+                                        clip_id: clip_id_fade.clone(),
+                                        fade_in: fi,
+                                        fade_out: fo,
+                                    },
+                                    cx,
+                                );
+                            })),
+                    );
+                }
+                column = column.child(fade_row);
                 // keyframes: add/remove at playhead for animatable properties
                 column = column.child(
                     div()
