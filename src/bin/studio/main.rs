@@ -9016,6 +9016,9 @@ fn snap_time(project: &Project, time: f64, exclude_clip: &str, threshold: f64, p
     };
     consider(time, playhead);
     consider(time, 0.0);
+    for marker in &project.markers {
+        consider(time, marker.time);
+    }
     for track in &project.tracks {
         for clip in &track.clips {
             if clip.id == exclude_clip {
