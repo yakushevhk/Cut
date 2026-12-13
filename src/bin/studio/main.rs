@@ -106,6 +106,8 @@ struct Studio {
     text_input_clip: Option<String>,
     export_progress: Option<Arc<rustcut::render::ffmpeg::ExportProgress>>,
     export_format: String,
+    export_quality: usize,
+    export_size: usize,
     scrubbing: bool,
     audio_playback: Option<rustcut::audio_playback::AudioPlayback>,
     audio_mix_ready: bool,
@@ -194,6 +196,8 @@ impl Studio {
             text_input_clip: None,
             export_progress: None,
             export_format: "mp4".into(),
+            export_quality: 1,
+            export_size: 0,
             scrubbing: false,
             audio_playback: None,
             audio_mix_ready: false,
@@ -354,6 +358,19 @@ impl Studio {
             Ok(()) => {
                 self.status = "edit applied".into();
                 self.audio_mix_dirty = true;
+                // drop dangling selection entries for clips the edit removed
+                if let Some(sel) = self.selected_clip.clone() {
+                    if self.project().find_clip(&sel).is_none() {
+                        self.selected_clip = None;
+                    }
+                }
+                let existing: std::collections::HashSet<String> = self
+                    .project()
+                    .tracks
+                    .iter()
+                    .flat_map(|t| t.clips.iter().map(|c| c.id.clone()))
+                    .collect();
+                self.multi_selection.retain(|id| existing.contains(id));
                 if self.dragging_clip.is_none() {
                     self.preview_at = -1.0;
                     self.render_preview_frame(cx);
@@ -455,6 +472,26 @@ impl Studio {
                             "gif" => "mov".into(),
                             _ => "mp4".into(),
                         };
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("export-quality")
+                    .label(["draft", "std", "high"][self.export_quality])
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.export_quality = (this.export_quality + 1) % 3;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("export-size")
+                    .label(["orig", "1080p", "720p", "480p"][self.export_size])
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.export_size = (this.export_size + 1) % 4;
                         cx.notify();
                     })),
             )
@@ -819,6 +856,14 @@ impl Studio {
             }
             "nextmarker" => self.jump_marker(true, cx),
             "newproject" => self.new_project(cx),
+            "exportq" => {
+                if let Some(q) = parts.next().and_then(|v| v.parse::<usize>().ok()) {
+                    self.export_quality = q.min(2);
+                }
+                if let Some(s) = parts.next().and_then(|v| v.parse::<usize>().ok()) {
+                    self.export_size = s.min(3);
+                }
+            }
             "locktrack" => {
                 let index: usize = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
                 if let Some(track) = self.project().tracks.get(index) {
@@ -1508,15 +1553,26 @@ impl Studio {
         // with the export panel milestone.
         let project = self.project().clone();
         let out = output.clone();
+        let quality = self.export_quality;
+        let size = self.export_size;
         let progress = Arc::new(rustcut::render::ffmpeg::ExportProgress::default());
         let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_progress = Some(progress.clone());
         cx.spawn(async move |this, cx| {
             let result = smol::unblock(move || {
+                let mut config = ExportConfig::default();
+                config.crf = [28u8, 23, 18][quality];
+                config.preset = ["ultrafast", "veryfast", "slow"][quality].to_string();
+                if size > 0 {
+                    let target_h = [0u32, 1080, 720, 480][size];
+                    let (cw, ch) = (project.canvas.width.max(1), project.canvas.height.max(1));
+                    let target_w = (cw as f64 * target_h as f64 / ch as f64).round() as u32 / 2 * 2;
+                    config.output_size = Some((target_w, target_h));
+                }
                 rustcut::render::ffmpeg::export_project_with_config_cancelled(
                     &project,
                     &out,
-                    &ExportConfig::default(),
+                    &config,
                     cancelled,
                     progress,
                 )
