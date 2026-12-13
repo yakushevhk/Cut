@@ -126,8 +126,10 @@ users.
 
 ## Verification harness
 
-Mouse input cannot be injected into the nested-weston development
-environment, so the studio exposes a debug control channel on
+Keyboard input cannot be injected into the nested-weston development
+environment (no virtual-keyboard protocol — mouse clicks work through
+xdotool once the weston window is raised), so the studio exposes a debug
+control channel on
 `127.0.0.1:7899` — one command per line:
 `play pause toggle scrub T split undo redo save export exportfmt FMT
 zoomin zoomout scroll PX select T ctrlselect T trim START END copy paste
