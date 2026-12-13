@@ -25,7 +25,7 @@ use std::time::Duration;
 const TRACK_HEADER_WIDTH: f32 = 110.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
-actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead]);
+actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, NextMarker, PrevMarker]);
 
 fn main() {
     gpui::application()
@@ -54,6 +54,11 @@ fn main() {
                 KeyBinding::new("ctrl-c", CopyClip, None),
                 KeyBinding::new("ctrl-v", PasteClip, None),
                 KeyBinding::new("shift-backspace", RippleDelete, None),
+                KeyBinding::new("ctrl-d", DuplicateClip, None),
+                KeyBinding::new("ctrl-left", NudgeLeft, None),
+                KeyBinding::new("ctrl-right", NudgeRight, None),
+                KeyBinding::new("ctrl-m", NextMarker, None),
+                KeyBinding::new("ctrl-shift-m", PrevMarker, None),
             ]);
             gpui::open_window(options, cx, move |window, cx| {
                 Theme::change(ThemeMode::Dark, Some(window), cx);
@@ -737,6 +742,12 @@ impl Studio {
                 self.add_track(kind, cx);
             }
             "addtext" => self.add_text_at_playhead(cx),
+            "duplicate" => self.duplicate_selected(cx),
+            "nudge" => {
+                let frames: f64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+                self.nudge_selected(frames / self.project().frame_rate.max(1.0), cx);
+            }
+            "nextmarker" => self.jump_marker(true, cx),
             "captions" => {
                 let path = parts.next().unwrap_or("/tmp/test.srt");
                 self.add_caption_track(std::path::Path::new(path), cx);
@@ -756,12 +767,17 @@ impl Studio {
             }
             "state" => {
                 eprintln!(
-                    "studio state: playhead={:.3} playing={} selected={:?} clips={} undo={}",
+                    "studio state: playhead={:.3} playing={} selected={:?} clips={} undo={} sel_start={}",
                     self.playhead,
                     self.playing,
                     self.selected_clip,
                     self.project().tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
                     self.project().tracks.len(),
+                    self.selected_clip
+                        .as_deref()
+                        .and_then(|id| self.project().find_clip(id))
+                        .map(|(_, c)| format!("{:.3}", c.timeline_start))
+                        .unwrap_or_else(|| "-".into()),
                 );
             }
             _ => {}
@@ -833,6 +849,62 @@ impl Studio {
             .ok();
         })
         .detach();
+    }
+
+    fn duplicate_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(clip_id) = self.selected_clip.clone() else { return };
+        let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t.clone(), c.clone())) else {
+            return;
+        };
+        let mut copy = clip.clone();
+        copy.id = format!("clip-{}", uuid_simple());
+        copy.transition_out = None;
+        let Some(track) = self
+            .project()
+            .tracks
+            .iter()
+            .find(|t| t.clips.iter().any(|c| c.id == clip_id))
+        else {
+            return;
+        };
+        copy.timeline_start = free_slot_on_track(track, clip.end(), clip.duration);
+        let track_id = track.id.clone();
+        let new_id = copy.id.clone();
+        self.execute(Command::AddClip { track_id, clip: copy }, cx);
+        if self.project().find_clip(&new_id).is_some() {
+            self.selected_clip = Some(new_id);
+        }
+    }
+
+    fn nudge_selected(&mut self, delta: f64, cx: &mut Context<Self>) {
+        let Some(clip_id) = self.selected_clip.clone() else { return };
+        let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t.clone(), c.clone())) else {
+            return;
+        };
+        let track_id = clip_track(self, &clip_id);
+        let new_start = (clip.timeline_start + delta).max(0.0);
+        self.execute(
+            Command::MoveClip {
+                clip_id,
+                target_track_id: track_id,
+                new_start,
+            },
+            cx,
+        );
+    }
+
+    fn jump_marker(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let mut times: Vec<f64> = self.project().markers.iter().map(|m| m.time).collect();
+        times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let epsilon = 0.001;
+        let target = if forward {
+            times.iter().copied().find(|t| *t > self.playhead + epsilon)
+        } else {
+            times.iter().copied().rev().find(|t| *t < self.playhead - epsilon)
+        };
+        if let Some(time) = target {
+            self.scrub_to(time, cx);
+        }
     }
 
     fn add_text_at_playhead(&mut self, cx: &mut Context<Self>) {
@@ -2797,6 +2869,21 @@ impl Render for Studio {
                 }
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &DuplicateClip, _, cx| {
+                this.duplicate_selected(cx);
+            }))
+            .on_action(cx.listener(|this, _: &NudgeLeft, _, cx| {
+                this.nudge_selected(-1.0 / this.project().frame_rate.max(1.0), cx);
+            }))
+            .on_action(cx.listener(|this, _: &NudgeRight, _, cx| {
+                this.nudge_selected(1.0 / this.project().frame_rate.max(1.0), cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextMarker, _, cx| {
+                this.jump_marker(true, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrevMarker, _, cx| {
+                this.jump_marker(false, cx);
+            }))
             .on_action(cx.listener(|this, _: &PasteClip, _, cx| {
                 this.paste_at_playhead(cx);
             }))
@@ -2900,6 +2987,25 @@ fn uuid_simple() -> u32 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
         .unwrap_or(0) % 1_000_000)
+}
+
+fn free_slot_on_track(track: &rustcut::model::Track, after: f64, duration: f64) -> f64 {
+    let mut start = after.max(0.0);
+    for _ in 0..64 {
+        let end = start + duration;
+        let conflict_end = track
+            .clips
+            .iter()
+            .filter(|c| c.timeline_start < end && c.end() > start)
+            .map(|c| c.end())
+            .fold(None::<f64>, |acc, e| Some(acc.map_or(e, |a: f64| a.max(e))));
+        match conflict_end {
+            None => break,
+            Some(next) if next > start => start = next,
+            Some(_) => break,
+        }
+    }
+    start
 }
 
 fn snap_time(project: &Project, time: f64, exclude_clip: &str, threshold: f64, playhead: f64) -> f64 {
