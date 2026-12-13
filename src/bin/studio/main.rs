@@ -1221,6 +1221,8 @@ impl Studio {
                 self.add_track(kind, cx);
             }
             "addtext" => self.add_text_at_playhead(cx),
+            "addadjust" => self.add_adjustment_at_playhead(cx),
+            "addadj" => self.add_adjustment_at_playhead(cx),
             "effect" => {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     let name = parts.next().unwrap_or("compressor").to_string();
@@ -1645,6 +1647,52 @@ impl Studio {
         let clip_id = clip.id.clone();
         self.execute(Command::AddClip { track_id, clip }, cx);
         self.selected_clip = Some(clip_id);
+        cx.notify();
+    }
+
+    /// CapCut-style adjustment layer: a generated clip whose effects apply
+    /// to everything beneath it. Lands on the topmost free visual track at
+    /// the playhead; effects are then added through the inspector palette.
+    fn add_adjustment_at_playhead(&mut self, cx: &mut Context<Self>) {
+        let playhead = self.playhead;
+        let track_id = self
+            .project()
+            .tracks
+            .iter()
+            .rev()
+            .find(|t| {
+                matches!(
+                    t.kind,
+                    rustcut::model::TrackKind::Adjustment
+                        | rustcut::model::TrackKind::Video
+                        | rustcut::model::TrackKind::Text
+                ) && !t.clips.iter().any(|c| {
+                    playhead >= c.timeline_start && playhead < c.timeline_start + c.duration
+                })
+            })
+            .map(|t| t.id.clone());
+        let track_id = match track_id {
+            Some(id) => id,
+            None => {
+                self.add_track(rustcut::model::TrackKind::Adjustment, cx);
+                match self.project().tracks.last() {
+                    Some(t) => t.id.clone(),
+                    None => return,
+                }
+            }
+        };
+        let mut clip = rustcut::model::Clip::new_media(
+            format!("clip-{}", uuid_simple()),
+            "",
+            rustcut::model::AssetType::Generated,
+            playhead,
+            3.0,
+        );
+        clip.name = "Adjustment".into();
+        let clip_id = clip.id.clone();
+        self.execute(Command::AddClip { track_id, clip }, cx);
+        self.selected_clip = Some(clip_id);
+        self.status = "adjustment layer added — add effects in the inspector".into();
         cx.notify();
     }
 
@@ -2553,6 +2601,24 @@ impl Studio {
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.add_text_at_playhead(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("add-adjustment-clip")
+                            .label("+adj")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.add_adjustment_at_playhead(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("add-adjustment-clip")
+                            .label("+adj")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.add_adjustment_at_playhead(cx);
                             })),
                     )
                     .child(
