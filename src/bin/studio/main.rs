@@ -25,7 +25,7 @@ use std::time::Duration;
 const TRACK_HEADER_WIDTH: f32 = 165.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
-actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, NextMarker, PrevMarker]);
+actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, EscapeBack]);
 
 fn main() {
     gpui::application()
@@ -59,6 +59,11 @@ fn main() {
                 KeyBinding::new("ctrl-right", NudgeRight, None),
                 KeyBinding::new("ctrl-m", NextMarker, None),
                 KeyBinding::new("ctrl-shift-m", PrevMarker, None),
+                KeyBinding::new("home", JumpStart, None),
+                KeyBinding::new("end", JumpEnd, None),
+                KeyBinding::new("delete", DeleteClip, None),
+                KeyBinding::new("ctrl-a", SelectAllClips, None),
+                KeyBinding::new("escape", EscapeBack, None),
             ]);
             gpui::open_window(options, cx, move |window, cx| {
                 Theme::change(ThemeMode::Dark, Some(window), cx);
@@ -3751,6 +3756,38 @@ impl Render for Studio {
             }))
             .on_action(cx.listener(|this, _: &PrevMarker, _, cx| {
                 this.jump_marker(false, cx);
+            }))
+            .on_action(cx.listener(|this, _: &JumpStart, _, cx| {
+                this.scrub_to(0.0, cx);
+            }))
+            .on_action(cx.listener(|this, _: &JumpEnd, _, cx| {
+                let end = this
+                    .project()
+                    .tracks
+                    .iter()
+                    .flat_map(|t| t.clips.iter())
+                    .map(|c| c.timeline_start + c.duration)
+                    .fold(0.0_f64, f64::max);
+                this.scrub_to(end, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectAllClips, _, cx| {
+                this.multi_selection = this
+                    .project()
+                    .tracks
+                    .iter()
+                    .flat_map(|t| t.clips.iter().map(|c| c.id.clone()))
+                    .collect();
+                this.selected_clip = this.multi_selection.first().cloned();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &EscapeBack, _, cx| {
+                if this.context_menu.is_some() {
+                    this.context_menu = None;
+                } else {
+                    this.selected_clip = None;
+                    this.multi_selection.clear();
+                }
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &PasteClip, _, cx| {
                 this.paste_at_playhead(cx);
