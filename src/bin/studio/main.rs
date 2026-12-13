@@ -1997,7 +1997,12 @@ impl Studio {
     }
 
     fn toggle_keyframe_at_playhead(&mut self, clip_id: &str, ui_property: &str, cx: &mut Context<Self>) {
-        let property = canonical_keyframe_property(ui_property);
+        let property = if ui_property.starts_with("effect.") {
+            ui_property.to_string()
+        } else {
+            canonical_keyframe_property(ui_property).to_string()
+        };
+        let property = property.as_str();
         let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t, c.clone())) else {
             return;
         };
@@ -2047,7 +2052,23 @@ impl Studio {
                 return;
             }
         }
+        let effect_value = if property.starts_with("effect.") {
+            let mut segments = property.splitn(3, '.');
+            let _ = segments.next();
+            let effect_name = segments.next().unwrap_or("");
+            let parameter = segments.next().unwrap_or("");
+            clip.effects.iter().find(|effect| {
+                serde_json::to_value(&effect.kind)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .as_deref()
+                    == Some(effect_name)
+            }).and_then(|effect| effect.params.get(parameter).and_then(|v| v.as_f64()))
+        } else {
+            None
+        };
         let value = match property {
+            _ if property.starts_with("effect.") => effect_value.unwrap_or(1.0),
             "opacity" => clip.opacity,
             "transform.scale_x" => clip.transform.scale_x,
             "transform.x" => clip.transform.x,
@@ -3740,6 +3761,36 @@ impl Studio {
                                     .text_xs()
                                     .text_color(theme.foreground)
                                     .child(format!("{:.2}", number)),
+                            );
+                            // keyframe diamond for this effect parameter —
+                            // the renderer consumes effect.<kind>.<param>
+                            // tracks, and preview bakes them per-frame
+                            let kind_key = serde_json::to_value(&effect.kind)
+                                .ok()
+                                .and_then(|v| v.as_str().map(str::to_owned))
+                                .unwrap_or_default();
+                            let kf_property = format!("effect.{}.{}", kind_key, key_name);
+                            let has_kf = clip
+                                .keyframes
+                                .iter()
+                                .any(|track| track.property == kf_property && !track.points.is_empty());
+                            let clip_id_k = clip_id_fx.clone();
+                            let kf_property_click = kf_property.clone();
+                            row = row.child(
+                                Button::new(format!("fxkf-{}-{}", effect_id_p, key_name))
+                                    .label("◆")
+                                    .xsmall()
+                                    .when(has_kf, |button| button.primary())
+                                    .when(!has_kf, |button| button.ghost())
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let clip_id_inner = clip_id_k.clone();
+                                        let property_inner = kf_property_click.clone();
+                                        this.toggle_keyframe_at_playhead(
+                                            &clip_id_inner,
+                                            &property_inner,
+                                            cx,
+                                        );
+                                    })),
                             );
                             param_rows = param_rows.child(row);
                         }
