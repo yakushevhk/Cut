@@ -5712,6 +5712,7 @@ impl Studio {
                 })
                 .child(
                     h_flex()
+                        .flex_wrap()
                         .gap_1()
                         .items_center()
                         .child({
@@ -5748,12 +5749,7 @@ impl Studio {
                                     this.tts_clip(&clip_id_tts, cx);
                                 }))
                         })
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme.muted_foreground)
-                                .child("auto-captions from speech"),
-                        ),
+
                 );
                 // motion tracking: template-follow the primary video and
                 // either stabilize this clip (when it is the primary) or
@@ -5762,6 +5758,7 @@ impl Studio {
                     let clip_id_mt = clip_id.clone();
                     column = column.child(
                         h_flex()
+                            .flex_wrap()
                             .gap_1()
                             .items_center()
                             .child(
@@ -5835,6 +5832,7 @@ impl Studio {
                     let clip_id_rm = clip_id_tr.clone();
                     column = column.child(
                         h_flex()
+                            .flex_wrap()
                             .gap_1()
                             .items_center()
                             .child(
@@ -6028,6 +6026,7 @@ impl Studio {
                         .unwrap_or(0);
                     kf_column = kf_column.child(
                         h_flex()
+                            .flex_wrap()
                             .gap_1()
                             .items_center()
                             .child(
@@ -6320,6 +6319,7 @@ impl Studio {
                     let clip_id_b = clip_id_tf.clone();
                     tf_column = tf_column.child(
                         h_flex()
+                            .flex_wrap()
                             .gap_1()
                             .items_center()
                             .child(
@@ -6362,6 +6362,7 @@ impl Studio {
                 let current_blend = format!("{:?}", clip.blend_mode);
                 column = column.child(
                     h_flex()
+                        .flex_wrap()
                         .gap_1()
                         .items_center()
                         .child(
@@ -6414,6 +6415,7 @@ impl Studio {
                     let clip_id_a = clip_id_cr.clone();
                     cr_row = cr_row.child(
                         h_flex()
+                            .flex_wrap()
                             .gap_1()
                             .items_center()
                             .child(
@@ -6692,6 +6694,7 @@ impl Studio {
                             .gap_1()
                             .child(
                         h_flex()
+                            .flex_wrap()
                             .gap_1()
                             .items_center()
                             .child(
