@@ -1940,7 +1940,16 @@ impl Studio {
             return;
         };
         match self.project().save_json(&path) {
-            Ok(()) => self.status = format!("saved {}", path.display()).into(),
+            Ok(()) => {
+                self.status = format!("saved {}", path.display()).into();
+                // the project file is authoritative now — drop the dirty flag
+                // and the autosave so reopening never recovers stale state
+                self.dirty_since = None;
+                let backup = path.with_extension("autosave.json");
+                if backup.exists() {
+                    let _ = std::fs::remove_file(&backup);
+                }
+            }
             Err(error) => self.status = format!("save failed: {error}").into(),
         }
         cx.notify();
