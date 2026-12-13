@@ -18,9 +18,9 @@ The interface adapts when the window narrows:
   inspector never gets pushed offscreen; at 700px the transport wraps
   into four compact rows with every control still reachable
 
-![responsive at 700px](screenshots/responsive-700px.png)
+![responsive at 700px](screenshots/responsive-700px.webp)
 
-![responsive at 900px](screenshots/responsive-900px.png)
+![responsive at 900px](screenshots/responsive-900px.webp)
 
 
 ## Panels
@@ -89,7 +89,7 @@ The interface adapts when the window narrows:
   timeline, with a status-bar count on project open. The inspector
   offers a relink action to point the clip at the file's new location;
   every clip referencing the same path is repaired at once.
-  ![offline media](screenshots/studio-offline-media.png)
+  ![offline media](screenshots/studio-offline-media.webp)
 - **Autosave + crash recovery** — edits mark the project dirty; five
   seconds later it is written to `<project>.autosave.json` (at most every
   10s). Opening a project with a newer autosave transparently recovers it,
@@ -221,12 +221,12 @@ vertical, 1:1 and 4:5 social formats, frame rate, snapping and guides.
 Guides overlay thirds, center cross and vertical-platform safe zones
 (TikTok/Reels UI margins) on the preview.
 
-![Rule-of-thirds guides over the preview](screenshots/studio-guides.png)
+![Rule-of-thirds guides over the preview](screenshots/studio-guides.webp)
 
 Switching to the 9:16 vertical preset letterboxes landscape content
 inside the vertical canvas until clips are reframed or set to fill:
 
-![Vertical 9:16 canvas preset](screenshots/studio-vertical-canvas.png)
+![Vertical 9:16 canvas preset](screenshots/studio-vertical-canvas.webp)
 
 ## Media bin libraries
 
@@ -309,4 +309,4 @@ exists at the playhead, and falls back to the static property otherwise —
 `setprop transform.rotation_degrees 25` on an unkeyframed clip just rotates
 it. Transform keyframes animate rotation per-frame in both pipelines.
 
-![Rotated title in the live preview](screenshots/studio-rotated-text.png)
+![Rotated title in the live preview](screenshots/studio-rotated-text.webp)

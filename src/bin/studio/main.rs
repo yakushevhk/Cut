@@ -454,7 +454,7 @@ impl Studio {
                             // windows and never tracks in narrow ones
                             let width_px = (this.window_width
                                 - this.media_bin_width()
-                                - 280.0
+                                - this.inspector_width()
                                 - TRACK_HEADER_WIDTH
                                 - 60.0)
                             .max(200.0);
@@ -3578,73 +3578,6 @@ impl Studio {
         }
     }
 
-    fn add_media_to_timeline(&mut self, path: &PathBuf, cx: &mut Context<Self>) {
-        let media_path = path.to_string_lossy().into_owned();
-        let probe = rustcut::media::probe_media_lenient(path).ok();
-        let is_audio_only = probe.as_ref().is_some_and(|info| {
-            info.video_codec.is_none() && info.audio_codec.is_some()
-        });
-        // audio media belongs on audio tracks, not the video track
-        let track_id = if is_audio_only {
-            self.project()
-                .tracks
-                .iter()
-                .find(|track| track.kind == rustcut::model::TrackKind::Audio && !track.locked)
-                .map(|track| track.id.clone())
-                .or_else(|| {
-                    self.project()
-                        .tracks
-                        .first()
-                        .map(|track| track.id.clone())
-                })
-        } else {
-            self.project()
-                .primary_video_track()
-                .map(|track| track.id.clone())
-        };
-        let Some(track_id) = track_id else {
-            self.status = "no track for media".into();
-            cx.notify();
-            return;
-        };
-        let start = self.duration();
-        let info = probe;
-        let is_image = info
-            .as_ref()
-            .is_some_and(|info| is_still_image_codec(info.video_codec.as_deref()));
-        // stills have no intrinsic timeline duration — ffprobe reports the
-        // single frame's length, so use the NLE-standard default instead
-        let duration = if is_image {
-            5.0
-        } else {
-            info.as_ref()
-                .map(|info| info.duration)
-                .filter(|duration| duration.is_finite() && *duration > 0.1)
-                .unwrap_or(5.0)
-                .max(0.5)
-        };
-        let media_type = if is_image {
-            rustcut::model::AssetType::Image
-        } else if is_audio_only {
-            rustcut::model::AssetType::Audio
-        } else {
-            rustcut::model::AssetType::Video
-        };
-        let clip_id = format!("clip-{}", uuid_like());
-        self.execute(
-            Command::AddClip {
-                track_id,
-                clip: rustcut::model::Clip::new_media(
-                    clip_id,
-                    media_path,
-                    media_type,
-                    start,
-                    duration,
-                ),
-            },
-            cx,
-        );
-    }
 
     fn cycle_aspect(&mut self, cx: &mut Context<Self>) {
         let (w, h) = (self.project().canvas.width, self.project().canvas.height);
@@ -6523,7 +6456,6 @@ impl Studio {
                         })
                         .when(has_sound, |row| {
                             row.child({
-                                let clip_id_cs = clip_id.clone();
                                 Button::new("cut-silence")
                                     .label("cut silence")
                                     .xsmall()
@@ -7739,7 +7671,7 @@ impl Studio {
         let theme = cx.theme();
         let px_per_second = self.px_per_second;
         let scroll = self.timeline_scroll;
-        let viewport = (self.window_width - self.media_bin_width() - 280.0 - TRACK_HEADER_WIDTH - 60.0)
+        let viewport = (self.window_width - self.media_bin_width() - self.inspector_width() - TRACK_HEADER_WIDTH - 60.0)
             .max(160.0);
         let track_height = 44.0_f32;
         let duration = self.duration();

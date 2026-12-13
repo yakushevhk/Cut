@@ -16,40 +16,40 @@ music bed):
 Editing the opening section — title over the city skyline, filmstrip
 thumbnails in the timeline, markers at section boundaries:
 
-![Cut Studio main window](docs/screenshots/studio-main.png)
+![Cut Studio main window](docs/screenshots/studio-main.webp)
 
 Clip selected — the inspector exposes speed, volume, opacity, transitions,
 animation presets, fades and AI tools for the clip:
 
-![Inspector with clip controls](docs/screenshots/studio-inspector.png)
+![Inspector with clip controls](docs/screenshots/studio-inspector.webp)
 
 Text editing — font, size, color, border, shadow and alignment controls
 for title clips:
 
-![Text clip editing](docs/screenshots/studio-text-editing.png)
+![Text clip editing](docs/screenshots/studio-text-editing.webp)
 
 Picture-in-picture — a rounded-mask inset keyed in over the forest section,
 with the end title fading in:
 
-![PiP inset and end title](docs/screenshots/studio-pip-overlay.png)
+![PiP inset and end title](docs/screenshots/studio-pip-overlay.webp)
 
 Mid-edit on the mountain section:
 
-![Editing the mountain section](docs/screenshots/studio-mountain.png)
+![Editing the mountain section](docs/screenshots/studio-mountain.webp)
 
 Right-click a clip — split, copy, duplicate, delete, ripple delete, reverse
 and enable/disable:
 
-![Clip context menu](docs/screenshots/studio-contextmenu.png)
+![Clip context menu](docs/screenshots/studio-contextmenu.webp)
 
 Settings — canvas presets for social platforms, frame rate, snapping and
 guides:
 
-![Settings overlay](docs/screenshots/studio-settings.png)
+![Settings overlay](docs/screenshots/studio-settings.webp)
 
 Keyboard shortcut cheat sheet (`?`):
 
-![Keyboard help overlay](docs/screenshots/studio-help.png)
+![Keyboard help overlay](docs/screenshots/studio-help.webp)
 
 Run it with:
 
@@ -75,6 +75,12 @@ Measured on an 8-core Intel Xeon (32 GB RAM, no GPU, ffmpeg 4.4.2, Ubuntu 22.04)
 | Preview frame render (cold) | ~700ms |
 | Studio incremental preview | frame cache + predictive prefetch pipeline during playback |
 
+Demo reel (12s real-photo Ken Burns footage, 3 clips with dissolves, PiP inset, titles, music — `examples/demo/demo.project.json`):
+
+| Metric | Value |
+| --- | --- |
+| Export wall time (cold cache) | **20.1s** (~1.7× realtime — dense photo detail compresses harder than generated content) |
+
 Screen-recording workflow (10s 1500×950 x11grab capture, typical tutorial content — mostly static UI):
 
 | Metric | Value |
@@ -98,15 +104,15 @@ All screenshots show the bundled example project (`examples/showcase/showcase.pr
 
 Composited realtime preview — fractal clip on the main track, rounded-mask picture-in-picture overlay animated by keyframes, and a bordered/shadowed text title, all composited live in the editor:
 
-![Composited preview with overlay, mask, and title](docs/screenshots/editor-composited-preview.jpg)
+![Composited preview with overlay, mask, and title](docs/screenshots/editor-composited-preview.webp)
 
 Clip inspector — transform/crop/mask controls, the searchable transition and effect browsers, keyframable properties, voice presets, and look presets for the selected clip:
 
-![Inspector with transition and effect browsers](docs/screenshots/editor-inspector-effects.jpg)
+![Inspector with transition and effect browsers](docs/screenshots/editor-inspector-effects.webp)
 
 Exported result — a frame from the actual H.264 export of the project above (FFmpeg frame-accurate multi-pass pipeline):
 
-![Frame from the exported video](docs/screenshots/exported-frame.jpg)
+![Frame from the exported video](docs/screenshots/exported-frame.webp)
 
 
 ## Linux build prerequisites
