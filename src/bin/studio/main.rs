@@ -148,6 +148,7 @@ struct Studio {
     context_menu: Option<(f32, f32, String)>,
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
+    snap_line: Option<f64>,
     last_clip_click: Option<(String, std::time::Instant)>,
     motion_track_mask_target: bool,
     trimming_clip: Option<(String, TrimSide)>,
@@ -300,6 +301,7 @@ impl Studio {
             context_menu: None,
             ruler_bounds: None,
             dragging_clip: None,
+            snap_line: None,
             last_clip_click: None,
             motion_track_mask_target: false,
             trimming_clip: None,
@@ -8519,6 +8521,14 @@ impl Studio {
                                 })
                                 .map(|t| t.id.clone())
                                 .unwrap_or(current_track);
+                            // surface the snap target while dragging — the
+                            // vertical line is the feedback that the drop is
+                            // aligned to an edge/marker/playhead
+                            this.snap_line = if (final_start - new_start).abs() > 0.0005 {
+                                Some(final_start)
+                            } else {
+                                None
+                            };
                             let delta = final_start - clip.timeline_start;
                             this.execute(
                                 Command::MoveClip {
@@ -8560,6 +8570,7 @@ impl Studio {
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             let ended_drag = this.dragging_clip.take().is_some();
+                            this.snap_line = None;
                             let ended_trim = this.trimming_clip.take().is_some();
                             this.scrubbing = false;
                             if ended_drag || ended_trim {
@@ -8578,7 +8589,21 @@ impl Studio {
                             .w(px(2.0))
                             .h_full()
                             .bg(gpui::red()),
-                    ),
+                    )
+                    // snap feedback while dragging: a cyan line at the edge
+                    // the clip is currently aligned to
+                    .when_some(self.snap_line, |el, snap_time_pos| {
+                        let snap_x = (snap_time_pos as f32) * px_per_second - scroll;
+                        el.child(
+                            div()
+                                .absolute()
+                                .left(px(snap_x))
+                                .top(px(0.0))
+                                .w(px(1.0))
+                                .h_full()
+                                .bg(gpui::rgba(0x44ddff88)),
+                        )
+                    }),
                 )
             })
             .child(
