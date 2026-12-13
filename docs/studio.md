@@ -44,6 +44,15 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
 - **Multi-select** — ctrl+click toggles clips in the selection set;
   delete/copy/paste/drag operate on the whole group, paste preserves
   relative timing across tracks.
+- **Context menu** — right-click any clip: split/copy/duplicate/
+  delete/ripple-delete/reverse/enable-disable at the cursor.
+- **Playback rate** — transport cycler 0.5x/1x/1.5x/2x applies to both
+  playhead clock and audio pitch-compensated speed.
+- **Export controls** — title bar cycles format (mp4/webm/gif/mov),
+  quality (draft/std/high → crf+preset) and resolution (orig/1080p/
+  720p/480p aspect-preserved).
+- **Track headers** — mute (M), visibility (V), lock (L — edits on the
+  track are rejected), solo (S — audio mix isolates soloed tracks).
 - **Captions** — import .srt/.vtt from the media bin; every caption
   becomes a timed text clip on a fresh text track.
 - **Direct manipulation** — dragging in the preview canvas moves the

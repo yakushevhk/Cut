@@ -93,6 +93,7 @@ struct Studio {
     drag_base_transform: Option<(f64, f64)>,
     kf_dragging: Option<(String, usize)>,
     kf_graph_bounds: std::collections::HashMap<String, Bounds<Pixels>>,
+    context_menu: Option<(f32, f32, String)>,
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
     trimming_clip: Option<(String, TrimSide)>,
@@ -183,6 +184,7 @@ impl Studio {
             drag_base_transform: None,
             kf_dragging: None,
             kf_graph_bounds: std::collections::HashMap::new(),
+            context_menu: None,
             ruler_bounds: None,
             dragging_clip: None,
             trimming_clip: None,
@@ -381,6 +383,106 @@ impl Studio {
             }
         }
         cx.notify();
+    }
+
+    fn render_context_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let popover_bg = theme.popover;
+        let border_c = theme.border;
+        if let Some((mx, my, clip_id)) = self.context_menu.clone() {
+            let items: Vec<(&str, &str)> = vec![
+                ("split", "split at playhead"),
+                ("copy", "copy"),
+                ("duplicate", "duplicate"),
+                ("delete", "delete"),
+                ("ripple", "ripple delete"),
+                ("reverse", "reverse"),
+                ("enable", "enable/disable"),
+            ];
+            let mut menu_col = v_flex().gap_1().p_1();
+            for (action, label) in items {
+                let clip_id_a = clip_id.clone();
+                menu_col = menu_col.child(
+                    Button::new(format!("ctx-{}", action))
+                        .label(label)
+                        .xsmall()
+                        .ghost()
+                        .w_full()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let clip_id = clip_id_a.clone();
+                            match action {
+                                "split" => this.split_at_playhead(cx),
+                                "copy" => this.copy_selection(),
+                                "duplicate" => this.duplicate_selected(cx),
+                                "delete" => {
+                                    this.execute(Command::RemoveClip { clip_id }, cx)
+                                }
+                                "ripple" => {
+                                    this.execute(Command::RippleDeleteClip { clip_id }, cx)
+                                }
+                                "reverse" => {
+                                    if let Some((_, clip)) = this
+                                        .project()
+                                        .find_clip(&clip_id)
+                                        .map(|(t, c)| (t.clone(), c.clone()))
+                                    {
+                                        this.execute(
+                                            Command::SetReverse {
+                                                clip_id,
+                                                reverse: !clip.reverse,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                }
+                                "enable" => {
+                                    if let Some((_, clip)) = this
+                                        .project()
+                                        .find_clip(&clip_id)
+                                        .map(|(t, c)| (t.clone(), c.clone()))
+                                    {
+                                        this.execute(
+                                            Command::SetClipEnabled {
+                                                clip_id,
+                                                enabled: !clip.enabled,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                }
+                                _ => {}
+                            }
+                            this.context_menu = None;
+                            cx.notify();
+                        })),
+                );
+            }
+            div()
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.context_menu = None;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(mx))
+                        .top(px(my))
+                        .w(px(150.0))
+                        .bg(popover_bg)
+                        .border_1()
+                        .border_color(border_c)
+                        .rounded(px(6.0))
+                        .shadow_lg()
+                        .child(menu_col),
+                )
+        } else {
+            div().w(px(0.0)).h(px(0.0)).invisible()
+        }
     }
 
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -856,6 +958,12 @@ impl Studio {
             }
             "nextmarker" => self.jump_marker(true, cx),
             "newproject" => self.new_project(cx),
+            "contextmenu" => {
+                if let Some(clip_id) = self.selected_clip.clone() {
+                    self.context_menu = Some((600.0, 400.0, clip_id));
+                    cx.notify();
+                }
+            }
             "exportq" => {
                 if let Some(q) = parts.next().and_then(|v| v.parse::<usize>().ok()) {
                     self.export_quality = q.min(2);
@@ -2928,6 +3036,7 @@ impl Studio {
                 let selected = self.multi_selection.iter().any(|id| id == &clip.id)
                     || self.selected_clip.as_deref() == Some(clip.id.as_str());
                 let clip_id = clip.id.clone();
+                let clip_id_ctx = clip_id.clone();
                 row = row.child(
                     div()
                         .id(format!("clip-{}", clip.id))
@@ -3059,6 +3168,21 @@ impl Studio {
                                             Some((clip_id.clone(), ((local_x + this.timeline_scroll) / px_per_second) as f64));
                                     }
                                 }
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                this.selected_clip = Some(clip_id_ctx.clone());
+                                if !this.multi_selection.iter().any(|id| id == &clip_id_ctx) {
+                                    this.multi_selection = vec![clip_id_ctx.clone()];
+                                }
+                                this.context_menu = Some((
+                                    event.position.x.into(),
+                                    event.position.y.into(),
+                                    clip_id_ctx.clone(),
+                                ));
                                 cx.notify();
                             }),
                         ),
@@ -3516,6 +3640,7 @@ impl Render for Studio {
                     .child(self.inspector(cx)),
             )
             .child(self.status_bar(cx))
+            .child(self.render_context_menu(cx))
     }
 }
 
