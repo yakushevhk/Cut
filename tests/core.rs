@@ -5068,3 +5068,102 @@ fn preview_renders_rotated_overlay_text() {
         "rotated text bbox {w}x{h} aspect {aspect:.2} — still upright in preview"
     );
 }
+
+#[test]
+fn screen_blend_produces_correct_colors() {
+    // ffmpeg's blend corrupts RGB when either side arrives in mismatched
+    // format or with alpha: screen of red+green went purple. Both inputs
+    // must be rgba with the fg alpha stripped (the alpha reconstruction
+    // downstream discards those pixels anyway)
+    let tmp = std::env::temp_dir();
+    for (name, color) in [("red", "red"), ("green", "green")] {
+        let path = tmp.join(format!("rustcut-blend-{name}.mp4"));
+        let generated = std::process::Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i"])
+            .arg(format!("color=c={color}:size=640x360:duration=2:rate=30"))
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(&path)
+            .output()
+            .expect("gen");
+        assert!(generated.status.success());
+    }
+    let mut project = rustcut::model::Project::new("t", "t", 1280, 720, 30.0);
+    let base = rustcut::model::Clip::new_media(
+        "base",
+        tmp.join("rustcut-blend-red.mp4").to_string_lossy().into_owned(),
+        rustcut::model::AssetType::Video,
+        0.0,
+        2.0,
+    );
+    let mut over = rustcut::model::Clip::new_media(
+        "over",
+        tmp.join("rustcut-blend-green.mp4").to_string_lossy().into_owned(),
+        rustcut::model::AssetType::Video,
+        0.0,
+        2.0,
+    );
+    over.transform.scale_x = 0.5;
+    over.transform.scale_y = 0.5;
+    over.blend_mode = rustcut::model::BlendMode::Screen;
+    let mut base_track = rustcut::model::Track {
+        id: "tb".into(),
+        name: "base".into(),
+        kind: rustcut::model::TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![base],
+    };
+    let mut over_track = base_track.clone();
+    over_track.id = "to".into();
+    over_track.clips = vec![over];
+    base_track.clips[0].asset.path = tmp
+        .join("rustcut-blend-red.mp4")
+        .to_string_lossy()
+        .into_owned();
+    project.tracks.push(base_track);
+    project.tracks.push(over_track);
+    project.validate().expect("valid");
+    let output = tmp.join("rustcut-blend-test.mp4");
+    rustcut::render::ffmpeg::export_project(&project, &output).expect("exports");
+    let frame = tmp.join("rustcut-blend-test.ppm");
+    let grabbed = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-ss", "1", "-i"])
+        .arg(&output)
+        .args(["-frames:v", "1"])
+        .arg(&frame)
+        .output()
+        .expect("grab");
+    assert!(grabbed.status.success());
+    let raw = std::fs::read(&frame).expect("frame");
+    let mut parts = raw.splitn(4, |b| *b == b'\n');
+    let dims: Vec<usize> = std::str::from_utf8(parts.nth(1).unwrap_or(b"0 0"))
+        .unwrap_or("0 0")
+        .split_whitespace()
+        .filter_map(|v| v.parse().ok())
+        .collect();
+    parts.next();
+    let data = parts.next().expect("raster");
+    let (w, h) = (dims[0], dims[1]);
+    let px = |x: usize, y: usize| {
+        let i = (y * w + x) * 3;
+        (data[i], data[i + 1], data[i + 2])
+    };
+    let (r, g, b) = px(w / 2, h / 2);
+    assert!(
+        r > 200 && (80..180).contains(&g) && b < 60,
+        "screen(red,green) center ({r},{g},{b}) — expect yellow ~(252,120,0)"
+    );
+    let (r, g, b) = px(30, 30);
+    assert!(
+        r > 150 && g < 80 && b < 60,
+        "corner ({r},{g},{b}) must stay base red — no overlay contamination"
+    );
+    let _ = std::fs::remove_file(&output);
+    let _ = std::fs::remove_file(&frame);
+}

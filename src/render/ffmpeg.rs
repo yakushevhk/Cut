@@ -3129,8 +3129,17 @@ fn push_preview_media_layer(
             "[{}]format=rgba,split=2[{}][{}]",
             positioned, positioned_a, positioned_b
         ));
+        // ffmpeg's blend corrupts RGB when the top input carries alpha
+        // (measured: screen of red+green through an alpha pipeline went
+        // purple) — the alpha reconstruction downstream discards those
+        // pixels anyway, so strip it before blending
         parts.push(format!(
-            "[{}][{}]blend=all_mode={}:all_opacity=1[{}]",
+            "[{}]colorchannelmixer=aa=1[{}opq]",
+            positioned_a, positioned_a
+        ));
+        parts.push(format!("[{}]format=rgba[{}bf]", blend_base, blend_base));
+        parts.push(format!(
+            "[{}bf][{}opq]blend=all_mode={}:all_opacity=1[{}]",
             blend_base,
             positioned_a,
             ffmpeg_blend_mode(clip.blend_mode),
@@ -3883,7 +3892,14 @@ fn append_visual_composite_filters(
                 let blend_rgb = format!("blendrgb{index}");
                 let masked = format!("masked{index}");
                 parts.push(format!(
-                    "[{}][{}]blend=all_mode={}:all_opacity=1[{}]",
+                    "[{}]colorchannelmixer=aa=1[{}opq]",
+                    positioned_split_a, positioned_split_a
+                ));
+                parts.push(format!(
+                    "[{}]format=rgba[{}bf]", blend_base, blend_base
+                ));
+                parts.push(format!(
+                    "[{}bf][{}opq]blend=all_mode={}:all_opacity=1[{}]",
                     blend_base,
                     positioned_split_a,
                     ffmpeg_blend_mode(clip.blend_mode),
