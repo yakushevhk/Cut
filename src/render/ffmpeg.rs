@@ -2944,13 +2944,41 @@ pub fn render_preview_ppm(
     {
         let input_index = index + 1;
         let clip = &media_inputs[index].0;
+        // stream-time-dependent fades cannot evaluate against the zeroed
+        // timestamps of single-frame preview; strip them from the chain and
+        // bake the gain into the alpha channel instead
+        let local_time = time - clip.timeline_start;
+        let fade_gain = fade_gain_at(clip, local_time);
+        let unfaded;
+        let clip = if fade_gain < 1.0
+            || clip
+                .effects
+                .iter()
+                .any(|effect| matches!(effect.kind, EffectKind::FadeIn | EffectKind::FadeOut))
+        {
+            unfaded = {
+                let mut proxy = clip.clone();
+                proxy
+                    .effects
+                    .retain(|effect| !matches!(effect.kind, EffectKind::FadeIn | EffectKind::FadeOut));
+                proxy
+            };
+            &unfaded
+        } else {
+            clip
+        };
         let chain = video_filter_chain(project, clip, config, 0.0, 0.0);
         let chain = if clip.reverse {
             chain.replacen("reverse,", "", 1)
         } else {
             chain
         };
-        parts.push(format!("[{input_index}:v]{chain},format=rgba[base]"));
+        // the base layer has nothing beneath it, so the fade must darken
+        // the pixels themselves (ffmpeg fade semantics), not just alpha
+        parts.push(format!(
+            "[{input_index}:v]{chain},format=rgba,colorchannelmixer=rr={0}:gg={0}:bb={0}[base]",
+            format_number(fade_gain)
+        ));
     } else {
         parts.push("[0:v]format=rgba[base]".to_string());
     }
@@ -2962,13 +2990,32 @@ pub fn render_preview_ppm(
             .find(|(_, (candidate, is_primary))| !*is_primary && candidate.id == incoming.id)
     {
             let input_index = media_index + 1;
+            let incoming_local = time - incoming.timeline_start;
+            let incoming_fade = fade_gain_at(incoming, incoming_local);
+            let unfaded_incoming;
+            let incoming = if incoming
+                .effects
+                .iter()
+                .any(|effect| matches!(effect.kind, EffectKind::FadeIn | EffectKind::FadeOut))
+            {
+                unfaded_incoming = {
+                    let mut proxy = incoming.clone();
+                    proxy
+                        .effects
+                        .retain(|effect| !matches!(effect.kind, EffectKind::FadeIn | EffectKind::FadeOut));
+                    proxy
+                };
+                &unfaded_incoming
+            } else {
+                incoming
+            };
             let chain = video_filter_chain(project, incoming, config, 0.0, 0.0);
             let chain = if incoming.reverse {
                 chain.replacen("reverse,", "", 1)
             } else {
                 chain
             };
-            let alpha = format_number(progress.clamp(0.0, 1.0));
+            let alpha = format_number((progress.clamp(0.0, 1.0) * incoming_fade).clamp(0.0, 1.0));
             parts.push(format!(
                 "[{input_index}:v]{chain},format=rgba,colorchannelmixer=aa={alpha}[transitionin]"
             ));
@@ -3074,6 +3121,57 @@ fn rotation_anchor_prefilter(clip: &Clip) -> Option<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
+
+/// FadeIn/FadeOut gain at a clip-local time, evaluated in Rust. The ffmpeg
+/// fade filter keys off stream timestamps, which preview zeroes out when it
+/// extracts single frames — so preview must bake the gain into opacity and
+/// keep the fade filters out of the graph.
+fn fade_gain_at(clip: &Clip, local_time: f64) -> f64 {
+    let mut gain = 1.0;
+    for effect in clip.effects.iter().filter(|effect| effect.enabled) {
+        match effect.kind {
+            EffectKind::FadeIn => {
+                let duration = effect
+                    .params
+                    .get("duration")
+                    .and_then(|value| value.as_f64())
+                    .unwrap_or(0.5)
+                    .clamp(0.01, clip.duration.max(0.01));
+                gain *= (local_time / duration).clamp(0.0, 1.0);
+            }
+            EffectKind::FadeOut => {
+                let duration = effect
+                    .params
+                    .get("duration")
+                    .and_then(|value| value.as_f64())
+                    .unwrap_or(0.5)
+                    .clamp(0.01, clip.duration.max(0.01));
+                gain *= ((clip.duration - local_time) / duration).clamp(0.0, 1.0);
+            }
+            _ => {}
+        }
+    }
+    gain
+}
+
+/// effect_filters variant for single-frame preview: FadeIn/FadeOut are
+/// time-based and meaningless against zeroed stream timestamps, so they are
+/// stripped here and re-applied as baked opacity via fade_gain_at.
+fn preview_effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String> {
+    if !clip
+        .effects
+        .iter()
+        .any(|effect| effect.enabled && matches!(effect.kind, EffectKind::FadeIn | EffectKind::FadeOut))
+    {
+        return effect_filters(clip, time_origin, frame_rate);
+    }
+    let mut proxy = clip.clone();
+    proxy
+        .effects
+        .retain(|effect| !matches!(effect.kind, EffectKind::FadeIn | EffectKind::FadeOut));
+    effect_filters(&proxy, time_origin, frame_rate)
+}
+
 fn push_preview_media_layer(
     project: &Project,
     time: f64,
@@ -3110,7 +3208,8 @@ fn push_preview_media_layer(
         None => 1.0,
     };
     let opacity = (animated_property(clip, "opacity", local_time, clip.opacity)
-        * envelope_opacity)
+        * envelope_opacity
+        * fade_gain_at(clip, local_time))
         .clamp(0.0, 1.0);
     let x = animated_property(clip, "transform.x", local_time, clip.transform.x);
     let y = animated_property(clip, "transform.y", local_time, clip.transform.y);
@@ -3155,7 +3254,7 @@ fn push_preview_media_layer(
     if let Some(mask) = mask_filter(clip, false, time - clip.timeline_start) {
         overlay_prefilters.push(mask);
     }
-    overlay_prefilters.extend(effect_filters(
+    overlay_prefilters.extend(preview_effect_filters(
         clip,
         time - clip.timeline_start,
         project.frame_rate,
