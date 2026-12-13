@@ -91,6 +91,8 @@ struct Studio {
     preview_dragging: bool,
     drag_origin: Option<(gpui::Point<gpui::Pixels>, String)>,
     drag_base_transform: Option<(f64, f64)>,
+    kf_dragging: Option<(String, usize)>,
+    kf_graph_bounds: std::collections::HashMap<String, Bounds<Pixels>>,
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
     trimming_clip: Option<(String, TrimSide)>,
@@ -176,6 +178,8 @@ impl Studio {
             preview_dragging: false,
             drag_origin: None,
             drag_base_transform: None,
+            kf_dragging: None,
+            kf_graph_bounds: std::collections::HashMap::new(),
             ruler_bounds: None,
             dragging_clip: None,
             trimming_clip: None,
@@ -1101,6 +1105,21 @@ impl Studio {
             return false;
         };
         keyframes[track_index].points[point_index].value = value;
+        let point_time = keyframes[track_index].points[point_index].time;
+        if property == "transform.scale_x" {
+            if let Some(y_index) = keyframes
+                .iter()
+                .position(|t| t.property == "transform.scale_y")
+            {
+                if let Some(yp) = keyframes[y_index]
+                    .points
+                    .iter_mut()
+                    .find(|p| (p.time - point_time).abs() < 0.05)
+                {
+                    yp.value = value;
+                }
+            }
+        }
         self.execute(
             Command::SetKeyframes {
                 clip_id: clip_id.to_string(),
@@ -1116,10 +1135,10 @@ impl Studio {
             return;
         };
         let kf_property = match field {
-            "x" => Some(("position_x", clip.transform.x)),
-            "y" => Some(("position_y", clip.transform.y)),
-            "scale" => Some(("scale", clip.transform.scale_x)),
-            "rotation" => Some(("rotation", clip.transform.rotation_degrees)),
+            "x" => Some(("transform.x", clip.transform.x)),
+            "y" => Some(("transform.y", clip.transform.y)),
+            "scale" => Some(("transform.scale_x", clip.transform.scale_x)),
+            "rotation" => Some(("transform.rotation_degrees", clip.transform.rotation_degrees)),
             _ => None,
         };
         if let Some((property, current)) = kf_property {
@@ -1152,7 +1171,8 @@ impl Studio {
         );
     }
 
-    fn toggle_keyframe_at_playhead(&mut self, clip_id: &str, property: &str, cx: &mut Context<Self>) {
+    fn toggle_keyframe_at_playhead(&mut self, clip_id: &str, ui_property: &str, cx: &mut Context<Self>) {
+        let property = canonical_keyframe_property(ui_property);
         let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t, c.clone())) else {
             return;
         };
@@ -1183,10 +1203,10 @@ impl Studio {
         }
         let value = match property {
             "opacity" => clip.opacity,
-            "scale" => clip.transform.scale_x,
-            "position_x" => clip.transform.x,
-            "position_y" => clip.transform.y,
-            "rotation" => clip.transform.rotation_degrees,
+            "transform.scale_x" => clip.transform.scale_x,
+            "transform.x" => clip.transform.x,
+            "transform.y" => clip.transform.y,
+            "transform.rotation_degrees" => clip.transform.rotation_degrees,
             _ => 1.0,
         };
         let point = rustcut::model::Keyframe {
@@ -1195,16 +1215,33 @@ impl Studio {
             easing: rustcut::model::Easing::Linear,
             bezier: None,
         };
+        let mirror_scale = property == "transform.scale_x";
         if let Some(index) = track_index {
-            keyframes[index].points.push(point);
+            keyframes[index].points.push(point.clone());
             keyframes[index]
                 .points
                 .sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
         } else {
             keyframes.push(rustcut::model::KeyframeTrack {
                 property: property.to_string(),
-                points: vec![point],
+                points: vec![point.clone()],
             });
+        }
+        if mirror_scale {
+            if let Some(index) = keyframes
+                .iter()
+                .position(|t| t.property == "transform.scale_y")
+            {
+                keyframes[index].points.push(point.clone());
+                keyframes[index]
+                    .points
+                    .sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+            } else {
+                keyframes.push(rustcut::model::KeyframeTrack {
+                    property: "transform.scale_y".to_string(),
+                    points: vec![point],
+                });
+            }
         }
         self.execute(
             Command::SetKeyframes {
@@ -2036,7 +2073,7 @@ impl Studio {
                     let existing = clip
                         .keyframes
                         .iter()
-                        .find(|track| track.property == property)
+                        .find(|track| track.property == canonical_keyframe_property(property))
                         .map(|track| track.points.len())
                         .unwrap_or(0);
                     kf_column = kf_column.child(
@@ -2061,6 +2098,161 @@ impl Studio {
                     );
                 }
                 column = column.child(kf_column);
+                // draggable keyframe graph per keyframed property
+                let graph_width = 248.0_f32;
+                let graph_height = 40.0_f32;
+                for track in clip.keyframes.iter() {
+                    if track.points.is_empty() {
+                        continue;
+                    }
+                    let property = track.property.clone();
+                    let clip_duration = clip.duration.max(0.01);
+                    let (mut vmin, mut vmax) = (f64::INFINITY, f64::NEG_INFINITY);
+                    for point in &track.points {
+                        vmin = vmin.min(point.value);
+                        vmax = vmax.max(point.value);
+                    }
+                    if (vmax - vmin).abs() < 0.001 {
+                        vmax = vmin + 1.0;
+                    }
+                    let pad = (vmax - vmin) * 0.15;
+                    vmin -= pad;
+                    vmax += pad;
+                    let graph_entity = cx.entity();
+                    let prop_bounds = property.clone();
+                    let mut graph = div()
+                        .relative()
+                        .w(px(graph_width))
+                        .h(px(graph_height))
+                        .bg(theme.background)
+                        .border_1()
+                        .border_color(theme.border)
+                        .rounded(px(3.0))
+                        .on_prepaint(move |bounds, _window, cx| {
+                            graph_entity.update(cx, |state, _| {
+                                state
+                                    .kf_graph_bounds
+                                    .insert(prop_bounds.clone(), bounds);
+                            })
+                        });
+                    let track_points = track.points.clone();
+                    for (point_index, point) in track.points.iter().enumerate() {
+                        let x = ((point.time / clip_duration) as f32 * graph_width)
+                            .clamp(0.0, graph_width - 8.0);
+                        let frac = ((point.value - vmin) / (vmax - vmin)) as f32;
+                        let y = (1.0 - frac) * (graph_height - 8.0);
+                        let prop_drag = property.clone();
+                        let clip_id_drag = clip_id.clone();
+                        graph = graph.child(
+                            div()
+                                .id(format!("kfpt-{}-{}", property, point_index))
+                                .absolute()
+                                .left(px(x))
+                                .top(px(y))
+                                .w(px(8.0))
+                                .h(px(8.0))
+                                .bg(hsla(0.5, 0.8, 0.6, 1.0))
+                                .rounded(px(2.0))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.kf_dragging =
+                                            Some((prop_drag.clone(), point_index));
+                                        let _ = &clip_id_drag;
+                                        cx.notify();
+                                    }),
+                                ),
+                        );
+                    }
+                    // drag surface: move/up handlers on the graph box
+                    let prop_move = property.clone();
+                    let clip_id_move = clip_id.clone();
+                    let graph = graph
+                        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                            let Some((prop, point_index)) = this.kf_dragging.clone() else {
+                                return;
+                            };
+                            if prop != prop_move {
+                                return;
+                            }
+                            // position within the graph: use the event position
+                            // relative to the inspector content origin. The graph
+                            // width/height are fixed constants.
+                            let Some((_, clip)) = this
+                                .project()
+                                .find_clip(&clip_id_move)
+                                .map(|(t, c)| (t, c.clone()))
+                            else {
+                                return;
+                            };
+                            let Some(bounds) = this.kf_graph_bounds.get(&prop_move).copied() else {
+                                return;
+                            };
+                            let local_x: f32 = (event.position.x - bounds.origin.x).into();
+                            let local_y: f32 = (event.position.y - bounds.origin.y).into();
+                            let mut keyframes = clip.keyframes.clone();
+                            let Some(track) = keyframes
+                                .iter_mut()
+                                .find(|t| t.property == prop_move)
+                            else {
+                                return;
+                            };
+                            if point_index >= track.points.len() {
+                                return;
+                            }
+                            // recompute normalization from current points
+                            let (mut vmin, mut vmax) = (f64::INFINITY, f64::NEG_INFINITY);
+                            for p in &track.points {
+                                vmin = vmin.min(p.value);
+                                vmax = vmax.max(p.value);
+                            }
+                            if (vmax - vmin).abs() < 0.001 {
+                                vmax = vmin + 1.0;
+                            }
+                            let pad = (vmax - vmin) * 0.15;
+                            vmin -= pad;
+                            vmax += pad;
+                            let duration = clip.duration.max(0.01);
+                            let frac_x = (local_x / graph_width).clamp(0.0, 1.0) as f64;
+                            let frac_y = (1.0 - (local_y / graph_height)).clamp(0.0, 1.0) as f64;
+                            let mut new_time = (frac_x * duration).clamp(0.0, duration);
+                            if point_index > 0 {
+                                new_time = new_time.max(track.points[point_index - 1].time + 0.01);
+                            }
+                            if point_index + 1 < track.points.len() {
+                                new_time = new_time.min(track.points[point_index + 1].time - 0.01);
+                            }
+                            track.points[point_index].time = new_time;
+                            track.points[point_index].value = vmin + frac_y * (vmax - vmin);
+                            this.execute(
+                                Command::SetKeyframes {
+                                    clip_id: clip_id_move.clone(),
+                                    keyframes,
+                                },
+                                cx,
+                            );
+                        }))
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                if this.kf_dragging.is_some() {
+                                    this.kf_dragging = None;
+                                    cx.notify();
+                                }
+                            }),
+                        );
+                    column = column.child(
+                        v_flex()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("{} curve", property)),
+                            )
+                            .child(graph),
+                    );
+                }
                 // transform steppers: position / scale / rotation
                 column = column.child(
                     div()
@@ -3212,6 +3404,23 @@ fn free_slot_on_track(track: &rustcut::model::Track, after: f64, duration: f64) 
         }
     }
     start
+}
+
+// Canonical keyframe property keys — must match the renderer
+// (transform.x / transform.scale_x / ...), anything else is silently ignored.
+fn canonical_keyframe_property(ui_property: &str) -> &'static str {
+    match ui_property {
+        "opacity" => "opacity",
+        "scale" => "transform.scale_x",
+        "position_x" => "transform.x",
+        "position_y" => "transform.y",
+        "rotation" => "transform.rotation_degrees",
+        "transform.x" => "transform.x",
+        "transform.y" => "transform.y",
+        "transform.scale_x" => "transform.scale_x",
+        "transform.rotation_degrees" => "transform.rotation_degrees",
+        _ => "opacity",
+    }
 }
 
 fn snap_time(project: &Project, time: f64, exclude_clip: &str, threshold: f64, playhead: f64) -> f64 {
