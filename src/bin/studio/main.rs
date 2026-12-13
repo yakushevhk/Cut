@@ -25,7 +25,11 @@ use std::time::Duration;
 const TRACK_HEADER_WIDTH: f32 = 165.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
-actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, EscapeBack]);
+actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, EscapeBack,
+    SetExportIn,
+    SetExportOut,
+    ClearExportRange,
+]);
 
 fn main() {
     gpui::application()
@@ -51,6 +55,9 @@ fn main() {
                 KeyBinding::new("ctrl-s", SaveProject, None),
                 KeyBinding::new("ctrl-o", OpenProject, None),
                 KeyBinding::new("m", AddMarkerAtPlayhead, None),
+                KeyBinding::new("i", SetExportIn, None),
+                KeyBinding::new("o", SetExportOut, None),
+                KeyBinding::new("shift-x", ClearExportRange, None),
                 KeyBinding::new("ctrl-c", CopyClip, None),
                 KeyBinding::new("ctrl-v", PasteClip, None),
                 KeyBinding::new("shift-backspace", RippleDelete, None),
@@ -118,6 +125,8 @@ struct Studio {
     text_input: Entity<InputState>,
     text_input_clip: Option<String>,
     export_progress: Option<Arc<rustcut::render::ffmpeg::ExportProgress>>,
+    export_in: Option<f64>,
+    export_out: Option<f64>,
     export_format: String,
     export_quality: usize,
     export_size: usize,
@@ -239,6 +248,8 @@ impl Studio {
             text_input,
             text_input_clip: None,
             export_progress: None,
+            export_in: None,
+            export_out: None,
             export_format: "mp4".into(),
             export_quality: 1,
             export_size: 0,
@@ -1253,6 +1264,19 @@ impl Studio {
                 self.nudge_selected(frames / self.project().frame_rate.max(1.0), cx);
             }
             "nextmarker" => self.jump_marker(true, cx),
+            "markin" => {
+                self.export_in = Some(self.playhead);
+                cx.notify();
+            }
+            "markout" => {
+                self.export_out = Some(self.playhead);
+                cx.notify();
+            }
+            "clearrange" => {
+                self.export_in = None;
+                self.export_out = None;
+                cx.notify();
+            }
             "newproject" => self.new_project(cx),
             "import" => {
                 if let Some(path) = parts.next() {
@@ -1288,6 +1312,8 @@ impl Studio {
                             self.project_path = Some(std::path::PathBuf::from(path));
                             self.selected_clip = None;
                             self.multi_selection.clear();
+                            self.export_in = None;
+                            self.export_out = None;
                             self.playhead = 0.0;
                             self.playing = false;
                             self.preview_at = -1.0;
@@ -1757,6 +1783,8 @@ impl Studio {
             clips: Vec::new(),
         });
         self.engine = CommandEngine::new(project);
+        self.export_in = None;
+        self.export_out = None;
         self.project_path = None;
         self.selected_clip = None;
         self.multi_selection.clear();
@@ -2159,6 +2187,8 @@ impl Studio {
                                 this.engine = CommandEngine::new(project);
                                 this.project_path = Some(path.clone());
                                 this.selected_clip = None;
+                                this.export_in = None;
+                                this.export_out = None;
                                 this.playhead = 0.0;
                                 this.preview_at = -1.0;
                                 this.waveforms.clear();
@@ -2253,12 +2283,16 @@ impl Studio {
         let out = output.clone();
         let quality = self.export_quality;
         let size = self.export_size;
+        let export_in = self.export_in;
+        let export_out = self.export_out;
         let progress = Arc::new(rustcut::render::ffmpeg::ExportProgress::default());
         let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_progress = Some(progress.clone());
         cx.spawn(async move |this, cx| {
             let result = smol::unblock(move || {
                 let mut config = ExportConfig::default();
+                config.export_start = export_in;
+                config.export_end = export_out;
                 config.crf = [28u8, 23, 18][quality];
                 config.preset = ["ultrafast", "veryfast", "slow"][quality].to_string();
                 if size > 0 {
@@ -4567,6 +4601,29 @@ impl Render for Studio {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| {
                 this.playing = !this.playing;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &SetExportIn, _, cx| {
+                this.export_in = Some(this.playhead);
+                if let Some(out) = this.export_out && out < this.playhead {
+                    this.export_out = None;
+                }
+                this.status = format!("export in: {:.2}s", this.playhead).into();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &SetExportOut, _, cx| {
+                if this.export_in.is_some_and(|start| this.playhead <= start) {
+                    this.status = "export out must be after export in".into();
+                } else {
+                    this.export_out = Some(this.playhead);
+                    this.status = format!("export out: {:.2}s", this.playhead).into();
+                }
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ClearExportRange, _, cx| {
+                this.export_in = None;
+                this.export_out = None;
+                this.status = "export range cleared".into();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &SplitAtPlayhead, _, cx| {
