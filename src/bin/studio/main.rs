@@ -819,6 +819,14 @@ impl Studio {
             }
             "nextmarker" => self.jump_marker(true, cx),
             "newproject" => self.new_project(cx),
+            "locktrack" => {
+                let index: usize = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+                if let Some(track) = self.project().tracks.get(index) {
+                    let track_id = track.id.clone();
+                    let locked = !track.locked;
+                    self.execute(Command::SetTrackLocked { track_id, locked }, cx);
+                }
+            }
             "rate" => {
                 if let Some(r) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
                     self.playback_rate = r.clamp(0.25, 4.0);
@@ -3021,6 +3029,7 @@ impl Studio {
                     let track_id = track.id.clone();
                     let muted = track.muted;
                     let visible = track.visible;
+                    let locked_t = track.locked;
                     headers = headers.child(
                         h_flex()
                             .w_full()
