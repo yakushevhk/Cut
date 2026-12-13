@@ -934,7 +934,7 @@ impl Studio {
         let sections: Vec<(&str, Vec<(&str, &str)>)> = vec![
             ("playback", vec![
                 ("space", "play / pause"),
-                ("j k l", "shuttle reverse / pause / forward (double-tap for faster)"),
+                ("j k l", "shuttle reverse / pause / forward"),
                 ("left right", "step one frame"),
                 ("home end", "jump to start / end"),
                 ("up down", "jump to previous / next edit point"),
@@ -942,20 +942,20 @@ impl Studio {
             ]),
             ("editing", vec![
                 ("s", "split at playhead"),
-                ("q w", "ripple-trim clip start / end to playhead"),
-                ("ctrl+c ctrl+v", "copy / paste clip"),
+                ("q w", "ripple-trim start / end to playhead"),
+                ("ctrl+c/v", "copy / paste clip"),
                 ("ctrl+d", "duplicate clip"),
                 ("delete", "delete clip"),
                 ("shift+backspace", "ripple delete"),
                 ("ctrl+arrows", "nudge clip one frame"),
                 ("alt+arrows", "slip clip content"),
                 ("n", "toggle snapping"),
-                ("ctrl+z ctrl+shift+z", "undo / redo"),
+                ("ctrl+z/shift+z", "undo / redo"),
             ]),
             ("timeline", vec![
-                ("i o shift+x", "export in / out / clear"),
-                ("m ctrl+m", "add marker / jump to next marker"),
-                ("ctrl+- ctrl+=", "zoom timeline"),
+                ("i o shift+x", "export in/out/clear"),
+                ("m ctrl+m", "add marker / jump to marker"),
+                ("ctrl+-/=", "zoom timeline"),
                 ("1-9", "multicam cut to angle"),
                 ("ctrl+a", "select all clips"),
             ]),
@@ -971,7 +971,7 @@ impl Studio {
                 .font_weight(gpui::FontWeight::BOLD)
                 .child("keyboard shortcuts"),
         );
-        let mut columns = h_flex().gap_6().items_start();
+        let mut columns = h_flex().gap_6().items_start().flex_wrap();
         for (title, entries) in sections {
             let mut col = v_flex().gap_1();
             col = col.child(
@@ -987,7 +987,7 @@ impl Studio {
                         .gap_2()
                         .child(
                             div()
-                                .w(px(130.0))
+                                .w(px(118.0))
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(key),
