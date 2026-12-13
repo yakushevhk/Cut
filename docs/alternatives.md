@@ -58,6 +58,7 @@ Cut's layered track model is deliberate (CapCut/iMovie convention).
 | screen recording into media bin | Shotcut capture panel | shipped |
 | stream-copy passthrough export | LosslessCut | shipped |
 | network stream import (http/rtsp/rtmp) | Shotcut | shipped |
+| lottie vector animation clips | Shotcut/lottie-web ecosystem | shipped |
 
 ## Permanent non-goals (unchanged)
 

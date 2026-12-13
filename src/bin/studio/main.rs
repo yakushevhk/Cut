@@ -3403,6 +3403,11 @@ impl Studio {
         };
         let duration = if is_image {
             5.0
+        } else if media_type == AssetType::Lottie {
+            rustcut::lottie::probe(std::path::Path::new(path))
+                .map(|info| info.frames as f64 / info.fps.max(1.0))
+                .unwrap_or(5.0)
+                .max(0.5)
         } else {
             info.as_ref()
                 .map(|info| info.duration)
@@ -3566,6 +3571,27 @@ impl Studio {
             return;
         }
         let media_path = path.to_string_lossy().into_owned();
+        // lottie animations are json, not media — detect before the probe
+        // rejects them; rlottie handles the parsing from here on
+        if rustcut::lottie::is_lottie_json(path) {
+            if rustcut::lottie::probe(path).is_ok() {
+                self.execute(
+                    Command::AddToMediaPool {
+                        asset: rustcut::model::AssetRef {
+                            path: media_path.clone(),
+                            proxy_path: None,
+                            media_type: rustcut::model::AssetType::Lottie,
+                        },
+                    },
+                    cx,
+                );
+                self.status = format!("imported lottie {}", path.display()).into();
+            } else {
+                self.status = format!("import failed: {} is not a valid lottie", path.display()).into();
+            }
+            cx.notify();
+            return;
+        }
         // if even the lenient probe cannot parse the file, no ffmpeg pipeline
         // will read it either — refuse the import instead of binning garbage
         let Ok(info) = rustcut::media::probe_media_lenient(path) else {
@@ -8007,6 +8033,7 @@ impl Studio {
                         AssetType::Text => hsla(0.75, 0.45, 0.50, 1.0),
                         AssetType::Generated => hsla(0.62, 0.50, 0.48, 1.0),
                         AssetType::Compound => hsla(0.90, 0.40, 0.48, 1.0),
+                        AssetType::Lottie => hsla(0.45, 0.65, 0.52, 1.0),
                     }
                 };
                 let selected = self.multi_selection.iter().any(|id| id == &clip.id)

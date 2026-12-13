@@ -608,6 +608,9 @@ pub enum AssetType {
     Text,
     Generated,
     Compound,
+    /// Lottie vector animation JSON — rasterized frame-by-frame through
+    /// rlottie at render time, composited with alpha like any overlay.
+    Lottie,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -1922,6 +1922,32 @@ fn prepare_compound_clips(
     }
     for track_index in 0..project.tracks.len() {
         for clip_index in 0..project.tracks[track_index].clips.len() {
+            // lottie clips rasterize+transcode into qtrle movs first, then
+            // ride the exact same rewrite compound clips get — the graph
+            // downstream only ever sees ordinary video
+            let lottie_rewrite = {
+                let clip = &project.tracks[track_index].clips[clip_index];
+                clip.asset.media_type == crate::model::AssetType::Lottie
+            };
+            if lottie_rewrite {
+                let clip = &mut project.tracks[track_index].clips[clip_index];
+                let cache = work.join("lottie-cache");
+                match crate::lottie::transcode_to_video(
+                    std::path::Path::new(&clip.asset.path),
+                    &cache,
+                ) {
+                    Ok(mov) => {
+                        clip.asset.path = mov.to_string_lossy().into_owned();
+                        clip.asset.media_type = crate::model::AssetType::Video;
+                    }
+                    Err(error) => {
+                        return Err(ExportError::InvalidInput(format!(
+                            "lottie transcode failed: {error}"
+                        )));
+                    }
+                }
+                continue;
+            }
             let (compound_path, clip_id) = {
                 let clip = &project.tracks[track_index].clips[clip_index];
                 if clip.asset.media_type != crate::model::AssetType::Compound {
@@ -2278,7 +2304,20 @@ pub fn compound_cache_render(
     }
 }
 
+fn preview_lottie_source(clip: &Clip) -> Option<String> {
+    if clip.asset.media_type != crate::model::AssetType::Lottie {
+        return None;
+    }
+    let cache = std::env::temp_dir().join(".rustcut-render-cache");
+    crate::lottie::transcode_to_video(std::path::Path::new(&clip.asset.path), &cache)
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
 fn preview_compound_source(clip: &Clip, project: &Project) -> Option<String> {
+    if clip.asset.media_type == crate::model::AssetType::Lottie {
+        return preview_lottie_source(clip);
+    }
     if clip.asset.media_type != crate::model::AssetType::Compound {
         return None;
     }

@@ -8,6 +8,7 @@ pub mod edl;
 pub mod fcpxml;
 pub mod gpu;
 pub mod graph;
+pub mod lottie;
 pub mod media;
 pub mod model;
 pub mod multicam;

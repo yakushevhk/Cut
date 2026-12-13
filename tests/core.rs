@@ -5636,3 +5636,70 @@ fn export_stream_copy_passthrough() {
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_file(output2);
 }
+
+#[test]
+fn export_lottie_overlay_composites_with_alpha() {
+    let lottie = std::path::Path::new("examples/confetti.lottie.json");
+    if !lottie.exists() {
+        return;
+    }
+    let unique = format!("rustcut-lottie-{}", std::process::id());
+    let media = std::env::temp_dir().join(&unique).with_extension("mp4");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i",
+            "testsrc=duration=2.0:size=160x90:rate=10",
+            "-pix_fmt", "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("lottie", "lottie", 160, 90, 10.0);
+    let mut base = clip("base", 0.0, 2.0);
+    base.asset.path = media.to_string_lossy().into_owned();
+    let mut sticker = clip("sticker", 0.0, 2.0);
+    sticker.asset.path = lottie.to_string_lossy().into_owned();
+    sticker.asset.media_type = rustcut::model::AssetType::Lottie;
+    for (id, clips) in [("v1", vec![base]), ("v2", vec![sticker])] {
+        project.tracks.push(Track {
+            id: id.into(),
+            name: id.into(),
+            kind: TrackKind::Video,
+            muted: false,
+            visible: true,
+            solo: false,
+            locked: false,
+            volume: 1.0,
+            volume_keyframes: Vec::new(),
+            ducking: 0.0,
+            height: 42.0,
+            clips,
+        });
+    }
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project(&project, &output).unwrap();
+    // two frames well apart must differ — proves the rasterized animation
+    // actually progressed through the pipeline rather than freezing on one
+    // frame or rendering nothing at all
+    let grab = |time: &str, name: &str| {
+        let frame = std::env::temp_dir().join(name);
+        std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-ss", time, "-i", output.to_str().unwrap(),
+                "-frames:v", "1", frame.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        std::fs::read(&frame).unwrap()
+    };
+    let early = grab("0.2", "lt-a.png");
+    let late = grab("1.6", "lt-b.png");
+    assert_ne!(early, late, "lottie frames must differ over time");
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(output);
+}

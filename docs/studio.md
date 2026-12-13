@@ -310,6 +310,16 @@ seeks to the nearest keyframe before the cut point); anything beyond a plain
 trim silently falls back to the full re-encode pipeline. Export ranges
 disable passthrough.
 
+## Lottie animations
+
+Lottie vector animations (`.json` in the format lottie-web popularized)
+import straight into the media pool and drop onto the timeline like any
+clip. At render time rlottie rasterizes the animation frame-by-frame into a
+lossless qtrle intermediate with alpha — cached by content hash — so the
+whole pipeline (seeking, scaling, overlay compositing, transitions, export)
+treats it as ordinary video. Native size is used for rasterization, so very
+large upscaling softens the result; typical sticker/overlay sizes are crisp.
+
 ## Network stream import
 
 Media pool imports accept network URLs (`http(s)://`, `rtsp://`, `rtmp://`) —
