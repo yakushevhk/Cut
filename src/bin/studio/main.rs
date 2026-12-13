@@ -985,6 +985,17 @@ impl Studio {
                 ("ctrl+s", "save project"),
                 ("ctrl+o", "open project"),
             ]),
+            ("mouse", vec![
+                ("drag clip", "move — selection follows as a group"),
+                ("drag empty area", "marquee-select clips"),
+                ("drag clip edge", "trim in/out"),
+                ("hover timeline", "skim preview without clicking"),
+                ("drag in preview", "move clip transform"),
+                ("ctrl+wheel", "zoom timeline"),
+                ("wheel", "scroll timeline horizontally"),
+                ("right-click clip", "context menu"),
+                ("double-click compound", "edit nested project"),
+            ]),
         ];
         let mut panel = v_flex().gap_3().p_4();
         panel = panel.child(
