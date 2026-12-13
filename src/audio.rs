@@ -110,10 +110,26 @@ pub(crate) fn audio_effect_filter_chain(clip: &Clip) -> Vec<String> {
             EffectKind::Echo => {
                 let delay = number_param(&effect.params, "delay", 120.0).clamp(1.0, 5000.0);
                 let decay = number_param(&effect.params, "decay", 0.35).clamp(0.0, 0.95);
+                // feedback-style echo: repeating decaying taps until inaudible,
+                // not a single FIR repeat — NLE users expect the classic tail
+                let mut delays = Vec::new();
+                let mut decays = Vec::new();
+                let mut tap_decay = decay;
+                let mut tap = 1;
+                while tap_decay > 0.02 && tap <= 12 {
+                    delays.push(format_number(delay * tap as f64));
+                    decays.push(format_number(tap_decay));
+                    tap_decay *= decay;
+                    tap += 1;
+                }
+                if delays.is_empty() {
+                    delays.push(format_number(delay));
+                    decays.push(format_number(decay.max(0.02)));
+                }
                 filters.push(format!(
                     "aecho=0.8:0.88:{}:{}",
-                    format_number(delay),
-                    format_number(decay)
+                    delays.join("|"),
+                    decays.join("|")
                 ));
             }
             EffectKind::Compressor => {
