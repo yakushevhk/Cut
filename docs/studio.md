@@ -41,6 +41,16 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
   auto-follow, vertical scroll for many tracks, transition diamonds,
   keyframe diamonds, audio waveforms, markers on the ruler.
 - **Track headers** — per-track mute (M) and visibility (V) toggles.
+- **Multi-select** — ctrl+click toggles clips in the selection set;
+  delete/copy/paste/drag operate on the whole group, paste preserves
+  relative timing across tracks.
+- **Captions** — import .srt/.vtt from the media bin; every caption
+  becomes a timed text clip on a fresh text track.
+- **Direct manipulation** — dragging in the preview canvas moves the
+  selected clip's transform in canvas pixels.
+- **Effects** — the inspector picker follows the clip type: 28 video
+  effects for video/image/text, 21 audio effects for audio clips; every
+  numeric parameter gets steppers that coalesce into single undo steps.
 - **Title bar** — undo/redo/save/play, export format cycler
   (mp4/webm/gif/mov) and export button with live stage+percent progress
   in the status bar.
@@ -53,7 +63,10 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
 | left/right | step one frame |
 | s | split clip at playhead |
 | ctrl+z / ctrl+shift+z | undo/redo |
-| ctrl+c / ctrl+v | copy/paste clip at playhead |
+| ctrl+c / ctrl+v | copy/paste clip(s) at playhead — multi-clip copies keep relative timing across tracks |
+| ctrl+d | duplicate clip into the first free slot after it |
+| ctrl+left/right | nudge selected clip one frame |
+| ctrl+m / ctrl+shift+m | jump to next/previous marker |
 | backspace | delete selected clip |
 | shift+backspace | ripple delete |
 | ctrl+- / ctrl+= | timeline zoom |
@@ -70,9 +83,10 @@ Mouse input cannot be injected into the nested-weston development
 environment, so the studio exposes a debug control channel on
 `127.0.0.1:7899` — one command per line:
 `play pause toggle scrub T split undo redo save export exportfmt FMT
-zoomin zoomout scroll PX select T trim START END copy paste
+zoomin zoomout scroll PX select T ctrlselect T trim START END copy paste
 rippledelete delete transition KIND keyframe PROP marker state addtrack
-reverse closegap`
+reverse closegap addtext captions PATH effect KIND duplicate nudge F
+nextmarker`
 
 Every editing interaction above was verified end-to-end through this
 channel against the same code paths the input handlers use.
