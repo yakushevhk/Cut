@@ -3721,6 +3721,7 @@ impl Studio {
                                 let effect_id_d = effect_id_p.clone();
                                 let clip_id_d = clip_id_p.clone();
                                 let _effects_d = effects_base.clone();
+                                let fx_kind_d = effect.kind.clone();
                                 row = row.child(
                                     Button::new(format!("fxp-{}-{}{}", effect_id_p, key_name, label))
                                         .label(label)
@@ -3733,6 +3734,7 @@ impl Studio {
                                                 .map(|(t, c)| (t, c.clone()))
                                             {
                                                 let mut effects = clip.effects.clone();
+                                                let mut new_value = 0.0;
                                                 if let Some(fx) =
                                                     effects.iter_mut().find(|e| e.id == effect_id_d)
                                                     && let Some(obj) = fx.params.as_object_mut() {
@@ -3740,9 +3742,10 @@ impl Studio {
                                                             .get(&key_d)
                                                             .and_then(|v| v.as_f64())
                                                             .unwrap_or(0.0);
+                                                        new_value = cur + delta;
                                                         obj.insert(
                                                             key_d.clone(),
-                                                            serde_json::json!((cur + delta)),
+                                                            serde_json::json!(new_value),
                                                         );
                                                     }
                                                 this.execute(
@@ -3752,6 +3755,64 @@ impl Studio {
                                                     },
                                                     cx,
                                                 );
+                                                // when the parameter is keyframed the static
+                                                // value is overridden everywhere — stepping
+                                                // would look dead. Write the step into the
+                                                // keyframe point at the playhead instead,
+                                                // matching how setprop handles automation
+                                                let kind_key = serde_json::to_value(&fx_kind_d)
+                                                    .ok()
+                                                    .and_then(|v| v.as_str().map(str::to_owned))
+                                                    .unwrap_or_default();
+                                                let kf_property =
+                                                    format!("effect.{}.{}", kind_key, key_d);
+                                                let mut keyframes = clip.keyframes.clone();
+                                                if let Some(track) = keyframes
+                                                    .iter_mut()
+                                                    .find(|track| track.property == kf_property)
+                                                {
+                                                    let local_time = (this.playhead
+                                                        - clip.timeline_start)
+                                                        .max(0.0);
+                                                    if let Some(point) = track
+                                                        .points
+                                                        .iter_mut()
+                                                        .min_by(|a, b| {
+                                                            (a.time - local_time)
+                                                                .abs()
+                                                                .partial_cmp(
+                                                                    &(b.time - local_time).abs(),
+                                                                )
+                                                                .unwrap_or(std::cmp::Ordering::Equal)
+                                                        })
+                                                        .filter(|point| {
+                                                            (point.time - local_time).abs() < 0.05
+                                                        })
+                                                    {
+                                                        point.value = new_value;
+                                                    } else {
+                                                        track.points.push(
+                                                            rustcut::model::Keyframe {
+                                                                time: local_time,
+                                                                value: new_value,
+                                                                easing: rustcut::model::Easing::Linear,
+                                                                bezier: None,
+                                                            },
+                                                        );
+                                                        track.points.sort_by(|a, b| {
+                                                            a.time
+                                                                .partial_cmp(&b.time)
+                                                                .unwrap_or(std::cmp::Ordering::Equal)
+                                                        });
+                                                    }
+                                                    this.execute(
+                                                        Command::SetKeyframes {
+                                                            clip_id: clip_id_d.clone(),
+                                                            keyframes,
+                                                        },
+                                                        cx,
+                                                    );
+                                                }
                                             }
                                         })),
                                 );
