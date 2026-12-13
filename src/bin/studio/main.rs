@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-const TRACK_HEADER_WIDTH: f32 = 110.0;
+const TRACK_HEADER_WIDTH: f32 = 165.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
 actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, NextMarker, PrevMarker]);
@@ -3210,6 +3210,7 @@ impl Studio {
                     let muted = track.muted;
                     let visible = track.visible;
                     let locked_t = track.locked;
+                    let track_solo = track.solo;
                     headers = headers.child(
                         h_flex()
                             .w_full()
@@ -3272,6 +3273,56 @@ impl Studio {
                                                 Command::SetTrackVisible {
                                                     track_id: track_id.clone(),
                                                     visible: !current,
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Button::new(format!("lock-{}", track.id))
+                                    .label(if locked_t { "L·" } else { "L" })
+                                    .xsmall()
+                                    .when(locked_t, |b| b.primary())
+                                    .on_click(cx.listener({
+                                        let track_id = track_id.clone();
+                                        move |this, _, _, cx| {
+                                            let current = this
+                                                .project()
+                                                .tracks
+                                                .iter()
+                                                .find(|t| t.id == track_id)
+                                                .map(|t| t.locked)
+                                                .unwrap_or(false);
+                                            this.execute(
+                                                Command::SetTrackLocked {
+                                                    track_id: track_id.clone(),
+                                                    locked: !current,
+                                                },
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Button::new(format!("solo-{}", track.id))
+                                    .label(if track_solo { "S·" } else { "S" })
+                                    .xsmall()
+                                    .when(track_solo, |b| b.primary())
+                                    .on_click(cx.listener({
+                                        let track_id = track_id.clone();
+                                        move |this, _, _, cx| {
+                                            let current = this
+                                                .project()
+                                                .tracks
+                                                .iter()
+                                                .find(|t| t.id == track_id)
+                                                .map(|t| t.solo)
+                                                .unwrap_or(false);
+                                            this.execute(
+                                                Command::SetTrackSolo {
+                                                    track_id: track_id.clone(),
+                                                    solo: !current,
                                                 },
                                                 cx,
                                             );
