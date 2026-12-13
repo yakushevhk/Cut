@@ -187,6 +187,7 @@ struct Studio {
     playback_rate: f64,
     loop_playback: bool,
     render_in_flight: bool,
+    render_generation: u64,
     control_rx: std::sync::mpsc::Receiver<String>,
     opacity_slider: Entity<SliderState>,
     volume_slider: Entity<SliderState>,
@@ -342,6 +343,7 @@ impl Studio {
             playback_rate: 1.0,
             loop_playback: false,
             render_in_flight: false,
+            render_generation: 0,
             control_rx: spawn_control_listener(),
             opacity_slider,
             volume_slider,
@@ -660,6 +662,7 @@ impl Studio {
                 continue;
             }
             self.prefetch_in_flight.insert(key);
+            let generation = self.render_generation;
             let project = self.project().clone();
             let time = t;
             cx.spawn(async move |this, cx| {
@@ -678,6 +681,12 @@ impl Studio {
                 this.update(cx, |this, cx| {
                     let key = (time * 30.0).round() as u32;
                     this.prefetch_in_flight.remove(&key);
+                    if generation != this.render_generation {
+                        if this.playing {
+                            this.prefetch_preview_frames(cx);
+                        }
+                        return;
+                    }
                     if let Some((image, _rendered_time)) = result {
                         this.preview_cache.insert(key, image);
                         this.preview_cache_order.push_back(key);
@@ -714,6 +723,7 @@ impl Studio {
             return;
         }
         self.render_in_flight = true;
+        let generation = self.render_generation;
         let project = self.project().clone();
         let time = self.playhead;
         cx.spawn(async move |this, cx| {
@@ -731,6 +741,15 @@ impl Studio {
                 .await;
             this.update(cx, |this, cx| {
                 this.render_in_flight = false;
+                // drop frames rendered from a pre-edit project — otherwise a
+                // mutation mid-render reinserts stale pixels into the fresh
+                // cache and the preview lies about the edit
+                if generation != this.render_generation {
+                    if this.playing {
+                        this.prefetch_preview_frames(cx);
+                    }
+                    return;
+                }
                 if let Some((image, rendered_time)) = result {
                     let key = (rendered_time * 30.0).round() as u32;
                     this.preview_cache.insert(key, image.clone());
@@ -788,6 +807,7 @@ impl Studio {
                 if self.dragging_clip.is_none() {
                     self.preview_at = -1.0;
                     self.preview_cache.clear();
+        self.render_generation += 1;
                     self.preview_cache_order.clear();
                     self.render_preview_frame(cx);
                 }
@@ -1203,6 +1223,7 @@ impl Studio {
                         if this.engine.undo() {
                             this.preview_at = -1.0;
                             this.preview_cache.clear();
+                        this.render_generation += 1;
                             this.preview_cache_order.clear();
                             this.render_preview_frame(cx);
                             this.status = "undo".into();
@@ -1219,6 +1240,7 @@ impl Studio {
                         if this.engine.redo() {
                             this.preview_at = -1.0;
                             this.preview_cache.clear();
+                        this.render_generation += 1;
                             this.preview_cache_order.clear();
                             this.render_preview_frame(cx);
                             this.status = "redo".into();
@@ -3316,6 +3338,7 @@ impl Studio {
                 self.playing = false;
                 self.preview_at = -1.0;
                 self.preview_cache.clear();
+        self.render_generation += 1;
                 self.preview_cache_order.clear();
                 self.preview = None;
                 self.waveforms.clear();
@@ -3559,6 +3582,7 @@ impl Studio {
         if touched {
             self.preview_at = -1.0;
             self.preview_cache.clear();
+        self.render_generation += 1;
             self.preview_cache_order.clear();
             cx.notify();
         }
@@ -3621,6 +3645,7 @@ impl Studio {
                 if self.engine.undo() {
                     self.preview_at = -1.0;
                     self.preview_cache.clear();
+        self.render_generation += 1;
                     self.preview_cache_order.clear();
                     self.render_preview_frame(cx);
                 }
@@ -3629,6 +3654,7 @@ impl Studio {
                 if self.engine.redo() {
                     self.preview_at = -1.0;
                     self.preview_cache.clear();
+        self.render_generation += 1;
                     self.preview_cache_order.clear();
                     self.render_preview_frame(cx);
                 }
@@ -4548,6 +4574,7 @@ impl Studio {
         self.playing = false;
         self.preview_at = -1.0;
         self.preview_cache.clear();
+        self.render_generation += 1;
         self.preview_cache_order.clear();
         self.preview = None;
         self.waveforms.clear();
@@ -4973,6 +5000,7 @@ impl Studio {
                                 this.playhead = 0.0;
                                 this.preview_at = -1.0;
                                 this.preview_cache.clear();
+                        this.render_generation += 1;
                                 this.preview_cache_order.clear();
                                 this.waveforms.clear();
                                 this.filmstrips.clear();
@@ -9161,6 +9189,7 @@ impl Render for Studio {
                     this.status = "undo".into();
                     this.preview_at = -1.0;
                     this.preview_cache.clear();
+                        this.render_generation += 1;
                     this.preview_cache_order.clear();
                     this.render_preview_frame(cx);
                     cx.notify();
@@ -9171,6 +9200,7 @@ impl Render for Studio {
                     this.status = "redo".into();
                     this.preview_at = -1.0;
                     this.preview_cache.clear();
+                        this.render_generation += 1;
                     this.preview_cache_order.clear();
                     this.render_preview_frame(cx);
                     cx.notify();
