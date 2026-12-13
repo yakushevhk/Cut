@@ -68,9 +68,11 @@ The interface adapts when the window narrows:
   keyframe diamonds, audio waveforms, markers on the ruler.
 - **Track headers** — per-track mute (M) and visibility (V) toggles.
 - **Multi-select** — ctrl+click toggles clips in the selection set, or
-  drag a rubber band over empty timeline area to marquee-select every
-  clip the rectangle touches across rows; delete/copy/paste/drag operate
-  on the whole group, paste preserves relative timing across tracks.
+  drag a rubber band across the timeline to marquee-select every clip
+  the rectangle touches across rows (the drag must pass over clips —
+  pure empty-area drags hit a gpui hit-testing limitation);
+  delete/copy/paste/drag operate on the whole group, paste preserves
+  relative timing across tracks.
   While dragging, a cyan line marks the edge/marker/playhead the clip is
   snapped to.
 - **Clip grouping** — select multiple clips and press group in the
