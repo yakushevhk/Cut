@@ -46,11 +46,12 @@ Animated crop on overlay video uses per-frame crop filter expressions
 (the sendcmd approach was inert: command times are clip-local while export
 streams run on timeline time).
 
-Known limitation: the preview renders text overlays through a CPU-sampled
-single-frame path that applies transform/opacity keyframes but not masks
-or effects — a typewriter reveal previews as fully-revealed text while the
-export animates correctly. Export is the source of truth; preview parity
-for animated masks on text is outstanding.
+Preview parity: text overlays with masks, effects or crop render through
+the rasterized preview path, where the mask coverage expression evaluates
+its keyframe curves at the requested timeline instant substituted as a
+constant — a typewriter reveal animates identically in preview and export
+(verified: half-revealed at mid-animation in both). Effects on text apply
+in preview through the same rasterized chain.
 
 ## Editing workflow coverage
 

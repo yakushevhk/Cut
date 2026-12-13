@@ -3520,7 +3520,13 @@ fn push_preview_text_layer(
         local_time_for_rotation,
         clip.transform.rotation_degrees,
     );
-    if rotation.abs() > 0.000_001 {
+    let needs_mask_or_effects = clip.mask.is_some()
+        || clip.effects.iter().any(|effect| effect.enabled)
+        || clip.crop.left.abs() > 0.000_001
+        || clip.crop.top.abs() > 0.000_001
+        || clip.crop.right.abs() > 0.000_001
+        || clip.crop.bottom.abs() > 0.000_001;
+    if rotation.abs() > 0.000_001 || needs_mask_or_effects {
         // drawtext cannot rotate: rasterize the text centered onto a
         // transparent canvas, then rotate/scale/position it like any
         // other overlay layer so preview matches export
@@ -3575,12 +3581,21 @@ fn push_preview_text_layer(
             text_align_x_base(style.align),
             src
         ));
+        let mask_segment = mask_filter_with_var(
+            clip,
+            false,
+            clip.timeline_start,
+            &format_number(time),
+        )
+        .map(|mask| format!(",{mask}"))
+        .unwrap_or_default();
         parts.push(format!(
-            "[{src}]rotate='{}*PI/180':c=none,scale=w='max(2,trunc(iw*({})/2)*2)':h='max(2,trunc(ih*({})/2)*2)':eval=frame,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'[{}]",
+            "[{src}]rotate='{}*PI/180':c=none,scale=w='max(2,trunc(iw*({})/2)*2)':h='max(2,trunc(ih*({})/2)*2)':eval=frame,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'{}[{}]",
             format_number(rotation),
             format_number(scale_x),
             format_number(scale_y),
             format_number(opacity),
+            mask_segment,
             fg
         ));
         parts.push(format!(
@@ -5399,15 +5414,24 @@ fn ffmpeg_blend_mode(mode: BlendMode) -> &'static str {
 }
 
 fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<String> {
+    mask_filter_with_var(clip, multiply_rgb, time_origin, "T")
+}
+
+fn mask_filter_with_var(
+    clip: &Clip,
+    multiply_rgb: bool,
+    time_origin: f64,
+    time_var: &str,
+) -> Option<String> {
     let mask = clip.mask.as_ref()?;
-    let mask_x = keyframed_time_expression_with_var(clip, "mask.x", mask.x, time_origin, "T");
-    let mask_y = keyframed_time_expression_with_var(clip, "mask.y", mask.y, time_origin, "T");
+    let mask_x = keyframed_time_expression_with_var(clip, "mask.x", mask.x, time_origin, time_var);
+    let mask_y = keyframed_time_expression_with_var(clip, "mask.y", mask.y, time_origin, time_var);
     let mask_width =
-        keyframed_time_expression_with_var(clip, "mask.width", mask.width, time_origin, "T");
+        keyframed_time_expression_with_var(clip, "mask.width", mask.width, time_origin, time_var);
     let mask_height =
-        keyframed_time_expression_with_var(clip, "mask.height", mask.height, time_origin, "T");
+        keyframed_time_expression_with_var(clip, "mask.height", mask.height, time_origin, time_var);
     let mask_feather =
-        keyframed_time_expression_with_var(clip, "mask.feather", mask.feather, time_origin, "T");
+        keyframed_time_expression_with_var(clip, "mask.feather", mask.feather, time_origin, time_var);
     let x0 = format!("({mask_x})*W");
     let y0 = format!("({mask_y})*H");
     let x1 = format!("({mask_x}+{mask_width})*W");
@@ -5419,7 +5443,7 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<Stri
         "mask.rotation",
         mask.rotation_degrees,
         time_origin,
-        "T",
+        time_var,
     );
     let radians = format!("(({rotation_degrees})*PI/180)");
     let cos = format!("cos({radians})");
@@ -5549,7 +5573,7 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<Stri
                             &format!("mask.point.{point_index}.{axis_name}"),
                             base,
                             time_origin,
-                            "T",
+                            time_var,
                         )
                     };
                     let next_index = (index + 1) % points.len();
