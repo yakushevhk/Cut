@@ -41,7 +41,7 @@ pub fn write_fcpxml(project: &Project) -> String {
     ));
     let mut spine = String::new();
     let mut asset_index = 2usize;
-    let mut write_visual_clip = |clip: &crate::model::Clip,
+    let write_visual_clip = |clip: &crate::model::Clip,
                                  lane: Option<i32>,
                                  resources: &mut String,
                                  spine: &mut String,

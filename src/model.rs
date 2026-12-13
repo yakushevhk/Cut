@@ -1098,13 +1098,11 @@ impl Project {
     fn relativize_assets(&mut self, dir: &Path) {
         let relativize = |path: &mut String| {
             let p = Path::new(path.as_str());
-            if p.is_absolute() {
-                if let Ok(canonical) = p.canonicalize() {
-                    if let Ok(relative) = canonical.strip_prefix(dir) {
+            if p.is_absolute()
+                && let Ok(canonical) = p.canonicalize()
+                    && let Ok(relative) = canonical.strip_prefix(dir) {
                         *path = relative.to_string_lossy().into_owned();
                     }
-                }
-            }
         };
         for track in &mut self.tracks {
             for clip in &mut track.clips {

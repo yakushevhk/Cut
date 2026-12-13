@@ -3768,11 +3768,11 @@ fn collect_audio_clips(project: &Project) -> Vec<(Clip, f64)> {
 }
 
 fn text_layer_needs_input(clip: &Clip) -> bool {
-    let rotated = clip.transform.rotation_degrees.abs() > 0.000_001
+    
+    clip.transform.rotation_degrees.abs() > 0.000_001
         || clip.keyframes.iter().any(|track| {
             track.property == "transform.rotation_degrees" && !track.points.is_empty()
-        });
-    rotated
+        })
 }
 
 fn append_visual_composite_filters(

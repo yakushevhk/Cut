@@ -970,7 +970,7 @@ fn parse_edit_operation(
             // command expects `at` inside the gap, while the clip's own
             // start is already inside the clip — aim at the gap midpoint.
             let track = project
-                .track(&track_id)
+                .track(track_id)
                 .ok_or_else(|| format!("track not found: {track_id}"))?;
             let previous_end = track
                 .clips

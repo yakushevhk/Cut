@@ -4908,7 +4908,7 @@ fn overlay_dissolve_has_no_background_bleedthrough() {
     let data_start = raw
         .windows(2)
         .position(|window| window == b"\n2")
-        .map(|pos| {
+        .map(|_pos| {
             // locate pixel data after the third newline (P6 header)
             let mut seen = 0;
             let mut index = 0;
@@ -4991,7 +4991,7 @@ fn primary_inline_text_renders_shadow_and_box() {
     parts.next(); parts.next(); parts.next();
     let data = parts.next().expect("raster");
     let lime = data
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .filter(|px| px[1] > 150 && px[0] < 100 && px[2] < 100)
         .count();
     assert!(lime > 300, "lime shadow pixels {lime} — shadow dropped in inline primary text");
@@ -5052,7 +5052,7 @@ fn preview_renders_rotated_overlay_text() {
     let mut min_y = usize::MAX;
     let mut max_y = 0usize;
     let width = 1280usize;
-    for (i, px) in data.chunks_exact(3).enumerate() {
+    for (i, px) in data.as_chunks::<3>().0.iter().enumerate() {
         if px[0] > 200 && px[1] > 200 && px[2] > 200 {
             let x = i % width;
             let y = i / width;

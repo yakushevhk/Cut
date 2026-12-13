@@ -6,7 +6,6 @@
 extern crate gpui_kit as gpui;
 
 use gpui::component::button::{Button, ButtonVariants};
-use gpui::component::label::Label;
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::slider::{Slider, SliderEvent, SliderState};
 use gpui::component::theme::{Theme, ThemeMode};
@@ -187,33 +186,29 @@ impl Studio {
         });
         let text_input = cx.new(|cx| InputState::new(window, cx).placeholder("text"));
         let text_sub = cx.subscribe(&text_input, |this, _state, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                if let Some(clip_id) = this.text_input_clip.clone() {
-                    if this.selected_clip.as_deref() == Some(clip_id.as_str()) {
+            if matches!(event, InputEvent::Change)
+                && let Some(clip_id) = this.text_input_clip.clone()
+                    && this.selected_clip.as_deref() == Some(clip_id.as_str()) {
                         let value = this.text_input.read(cx).value().to_string();
                         this.execute(Command::SetTextContent { clip_id, text: value }, cx);
                     }
-                }
-            }
         });
         let mut subs = Vec::new();
         subs.push(cx.subscribe(&opacity_slider, |this, _state, event: &SliderEvent, cx| {
-            if matches!(event, SliderEvent::Change(_)) {
-                if let Some(clip_id) = this.selected_clip.clone() {
+            if matches!(event, SliderEvent::Change(_))
+                && let Some(clip_id) = this.selected_clip.clone() {
                     let value = this.opacity_slider.read(cx).value().start() as f64;
                     if !this.write_property(&clip_id, "opacity", value, cx) {
                         this.execute(Command::SetOpacity { clip_id, opacity: value }, cx);
                     }
                 }
-            }
         }));
         subs.push(cx.subscribe(&volume_slider, |this, _state, event: &SliderEvent, cx| {
-            if matches!(event, SliderEvent::Change(_)) {
-                if let Some(clip_id) = this.selected_clip.clone() {
+            if matches!(event, SliderEvent::Change(_))
+                && let Some(clip_id) = this.selected_clip.clone() {
                     let value = this.volume_slider.read(cx).value().start() as f64;
                     this.execute(Command::SetVolume { clip_id, volume: value }, cx);
                 }
-            }
         }));
         let mut this = Self {
             engine: CommandEngine::new(project),
@@ -328,17 +323,14 @@ impl Studio {
                         let since = this.dirty_since.unwrap();
                         if since.elapsed() > Duration::from_secs(5)
                             && this.last_autosave.elapsed() > Duration::from_secs(10)
-                        {
-                            if let Some(path) = &this.project_path {
+                            && let Some(path) = &this.project_path {
                                 let backup = path.with_extension("autosave.json");
-                                if let Ok(json) = serde_json::to_vec_pretty(this.project()) {
-                                    if std::fs::write(&backup, json).is_ok() {
+                                if let Ok(json) = serde_json::to_vec_pretty(this.project())
+                                    && std::fs::write(&backup, json).is_ok() {
                                         this.dirty_since = None;
                                         this.last_autosave = std::time::Instant::now();
                                     }
-                                }
                             }
-                        }
                     }
                     if this.playing {
                         if let Some((instant, anchor)) = this.playback_anchor {
@@ -449,11 +441,10 @@ impl Studio {
                 self.audio_mix_dirty = true;
                 self.dirty_since = Some(std::time::Instant::now());
                 // drop dangling selection entries for clips the edit removed
-                if let Some(sel) = self.selected_clip.clone() {
-                    if self.project().find_clip(&sel).is_none() {
+                if let Some(sel) = self.selected_clip.clone()
+                    && self.project().find_clip(&sel).is_none() {
                         self.selected_clip = None;
                     }
-                }
                 let existing: std::collections::HashSet<String> = self
                     .project()
                     .tracks
@@ -728,7 +719,7 @@ impl Studio {
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = paths.await {
                 this.update(cx, |this, cx| {
-                    if let Some(path) = paths.iter().next() {
+                    if let Some(path) = paths.first() {
                         this.add_caption_track(path, cx);
                     }
                 })
@@ -1411,11 +1402,10 @@ impl Studio {
                 if let (Some(clip_id), Some(speed)) = (
                     self.selected_clip.clone(),
                     parts.next().and_then(|v| v.parse::<f64>().ok()),
-                ) {
-                    if (0.1..=10.0).contains(&speed) {
+                )
+                    && (0.1..=10.0).contains(&speed) {
                         self.execute(Command::SetSpeed { clip_id, speed }, cx);
                     }
-                }
             }
             "trd" => {
                 if let (Some(clip_id), Some(duration)) = (
@@ -1456,12 +1446,11 @@ impl Studio {
                 if let (Some(index), Some(amount)) = (
                     parts.next().and_then(|v| v.parse::<usize>().ok()),
                     parts.next().and_then(|v| v.parse::<f64>().ok()),
-                ) {
-                    if let Some(track) = self.project().tracks.get(index) {
+                )
+                    && let Some(track) = self.project().tracks.get(index) {
                         let track_id = track.id.clone();
                         self.execute(Command::SetTrackDucking { track_id, amount }, cx);
                     }
-                }
             }
             "locktrack" => {
                 let index: usize = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -1523,8 +1512,8 @@ impl Studio {
                 }
             }
             "dumpkf" => {
-                if let Some(clip_id) = self.selected_clip.clone() {
-                    if let Some((_, clip)) = self.project().find_clip(&clip_id) {
+                if let Some(clip_id) = self.selected_clip.clone()
+                    && let Some((_, clip)) = self.project().find_clip(&clip_id) {
                         for track in &clip.keyframes {
                             let points: Vec<String> = track
                                 .points
@@ -1534,24 +1523,22 @@ impl Studio {
                             eprintln!("kf {}: {}", track.property, points.join(" "));
                         }
                     }
-                }
             }
             "captions" => {
                 let path = parts.next().unwrap_or("/tmp/test.srt");
                 self.add_caption_track(std::path::Path::new(path), cx);
             }
             "reverse" => {
-                if let Some(clip_id) = self.selected_clip.clone() {
-                    if let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t, c.clone())) {
+                if let Some(clip_id) = self.selected_clip.clone()
+                    && let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t, c.clone())) {
                         self.execute(Command::SetReverse { clip_id, reverse: !clip.reverse }, cx);
                     }
-                }
             }
             "freeze" => {
                 // freeze at the playhead position inside the selected clip;
                 // toggling: a second freeze clears it
-                if let Some(clip_id) = self.selected_clip.clone() {
-                    if let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t, c.clone())) {
+                if let Some(clip_id) = self.selected_clip.clone()
+                    && let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t, c.clone())) {
                         let local = (self.playhead - clip.timeline_start).clamp(0.0, clip.duration);
                         let freeze = if clip.freeze_frame.is_some() { None } else { Some(local) };
                         self.execute(Command::SetFreezeFrame { clip_id, freeze_frame: freeze }, cx);
@@ -1561,7 +1548,6 @@ impl Studio {
                             "freeze cleared".into()
                         };
                     }
-                }
             }
             "delete" => {
                 let targets: Vec<String> = if self.multi_selection.len() > 1 {
@@ -1611,8 +1597,8 @@ impl Studio {
     }
 
     fn step_font_size(&mut self, clip_id: &str, delta: f64, cx: &mut Context<Self>) {
-        if let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t, c.clone())) {
-            if let Some(mut style) = clip.text_style.clone() {
+        if let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t, c.clone()))
+            && let Some(mut style) = clip.text_style.clone() {
                 style.font_size = (style.font_size + delta).max(8.0);
                 self.execute(
                     Command::SetTextStyle {
@@ -1622,7 +1608,6 @@ impl Studio {
                     cx,
                 );
             }
-        }
     }
 
     fn audio_mix_path() -> PathBuf {
@@ -1949,20 +1934,17 @@ impl Studio {
         };
         keyframes[track_index].points[point_index].value = value;
         let point_time = keyframes[track_index].points[point_index].time;
-        if canonical == "transform.scale_x" {
-            if let Some(y_index) = keyframes
+        if canonical == "transform.scale_x"
+            && let Some(y_index) = keyframes
                 .iter()
                 .position(|t| t.property == "transform.scale_y")
-            {
-                if let Some(yp) = keyframes[y_index]
+                && let Some(yp) = keyframes[y_index]
                     .points
                     .iter_mut()
                     .find(|p| (p.time - point_time).abs() < 0.05)
                 {
                     yp.value = value;
                 }
-            }
-        }
         self.execute(
             Command::SetKeyframes {
                 clip_id: clip_id.to_string(),
@@ -2043,8 +2025,8 @@ impl Studio {
                 }
                 // scale writes mirror into scale_y — removal must too, or
                 // the orphaned mirror keeps animating on its own
-                if property == "transform.scale_x" {
-                    if let Some(y_index) = keyframes
+                if property == "transform.scale_x"
+                    && let Some(y_index) = keyframes
                         .iter()
                         .position(|t| t.property == "transform.scale_y")
                     {
@@ -2055,7 +2037,6 @@ impl Studio {
                             keyframes.remove(y_index);
                         }
                     }
-                }
                 self.execute(
                     Command::SetKeyframes {
                         clip_id: clip_id.to_string(),
@@ -2127,13 +2108,11 @@ impl Studio {
                 entries.push((track.id.clone(), clip.clone()));
             }
         }
-        if entries.is_empty() {
-            if let Some(selected) = &self.selected_clip {
-                if let Some((track, clip)) = self.project().find_clip(selected) {
+        if entries.is_empty()
+            && let Some(selected) = &self.selected_clip
+                && let Some((track, clip)) = self.project().find_clip(selected) {
                     entries.push((track.id.clone(), clip.clone()));
                 }
-            }
-        }
         entries.sort_by(|a, b| {
             a.1.timeline_start
                 .partial_cmp(&b.1.timeline_start)
@@ -2169,7 +2148,7 @@ impl Studio {
                     .tracks
                     .iter()
                     .find(|track| {
-                        track.clips.iter().next().map(|c| &c.asset.media_type)
+                        track.clips.first().map(|c| &c.asset.media_type)
                             == Some(&template.asset.media_type)
                     })
                     .map(|track| track.id.clone())
@@ -2211,15 +2190,13 @@ impl Studio {
     fn split_at_playhead(&mut self, cx: &mut Context<Self>) {
         let time = self.playhead;
         let mut target = None;
-        if let Some(selected) = &self.selected_clip {
-            if let Some((_, clip)) = self.project().find_clip(selected) {
-                if time > clip.timeline_start + 0.001
+        if let Some(selected) = &self.selected_clip
+            && let Some((_, clip)) = self.project().find_clip(selected)
+                && time > clip.timeline_start + 0.001
                     && time < clip.timeline_start + clip.duration - 0.001
                 {
                     target = Some(selected.clone());
                 }
-            }
-        }
         if target.is_none() {
             for track in &self.project().tracks {
                 for clip in &track.clips {
@@ -2284,8 +2261,8 @@ impl Studio {
             prompt: Some("Open project".into()),
         });
         cx.spawn(async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = paths.await {
-                if let Some(path) = paths.first() {
+            if let Ok(Ok(Some(paths))) = paths.await
+                && let Some(path) = paths.first() {
                     let path = path.clone();
                     this.update(cx, |this, cx| {
                         match load_project_recovering(&path) {
@@ -2315,7 +2292,6 @@ impl Studio {
                     })
                     .ok();
                 }
-            }
         })
         .detach();
     }
@@ -2608,8 +2584,8 @@ impl Studio {
                                 .on_mouse_down(
                                     gpui::MouseButton::Left,
                                     cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                                        if let Some(sel) = this.selected_clip.clone() {
-                                            if this
+                                        if let Some(sel) = this.selected_clip.clone()
+                                            && this
                                                 .project()
                                                 .find_clip(&sel)
                                                 .map(|(_, c)| c.asset.media_type != rustcut::model::AssetType::Audio)
@@ -2619,7 +2595,6 @@ impl Studio {
                                                 this.drag_origin = Some((event.position, sel));
                                                 cx.notify();
                                             }
-                                        }
                                     }),
                                 )
                                 .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
@@ -2931,8 +2906,7 @@ impl Studio {
                                             .project()
                                             .find_clip(&clip_id_c)
                                             .map(|(t, c)| (t, c.clone()))
-                                        {
-                                            if let Some(mut style) = clip.text_style.clone() {
+                                            && let Some(mut style) = clip.text_style.clone() {
                                                 style.color = color_string.clone();
                                                 this.execute(
                                                     Command::SetTextStyle {
@@ -2942,7 +2916,6 @@ impl Studio {
                                                     cx,
                                                 );
                                             }
-                                        }
                                     })),
                             );
                         }
@@ -3360,7 +3333,7 @@ impl Studio {
                                     .insert(prop_bounds.clone(), bounds);
                             })
                         });
-                    let track_points = track.points.clone();
+                    let _track_points = track.points.clone();
                     for (point_index, point) in track.points.iter().enumerate() {
                         let x = ((point.time / clip_duration) as f32 * graph_width)
                             .clamp(0.0, graph_width - 8.0);
@@ -3726,7 +3699,7 @@ impl Studio {
                                 let key_d = key_name.clone();
                                 let effect_id_d = effect_id_p.clone();
                                 let clip_id_d = clip_id_p.clone();
-                                let effects_d = effects_base.clone();
+                                let _effects_d = effects_base.clone();
                                 row = row.child(
                                     Button::new(format!("fxp-{}-{}{}", effect_id_p, key_name, label))
                                         .label(label)
@@ -3741,8 +3714,7 @@ impl Studio {
                                                 let mut effects = clip.effects.clone();
                                                 if let Some(fx) =
                                                     effects.iter_mut().find(|e| e.id == effect_id_d)
-                                                {
-                                                    if let Some(obj) = fx.params.as_object_mut() {
+                                                    && let Some(obj) = fx.params.as_object_mut() {
                                                         let cur = obj
                                                             .get(&key_d)
                                                             .and_then(|v| v.as_f64())
@@ -3752,7 +3724,6 @@ impl Studio {
                                                             serde_json::json!((cur + delta)),
                                                         );
                                                     }
-                                                }
                                                 this.execute(
                                                     Command::SetEffects {
                                                         clip_id: clip_id_d.clone(),
@@ -4426,8 +4397,7 @@ impl Studio {
                             && !this.scrubbing
                             && this.dragging_clip.is_none()
                             && this.trimming_clip.is_none()
-                        {
-                            if let Some(bounds) = this.timeline_bounds {
+                            && let Some(bounds) = this.timeline_bounds {
                                 let within_x = event.position.x >= bounds.origin.x
                                     && event.position.x <= bounds.origin.x + bounds.size.width;
                                 let within_y = event.position.y >= bounds.origin.y
@@ -4442,7 +4412,6 @@ impl Studio {
                                     }
                                 }
                             }
-                        }
                         if this.scrubbing && this.dragging_clip.is_none() && this.trimming_clip.is_none() {
                             if let Some(bounds) = this.timeline_bounds {
                                 let local_x: f32 = (event.position.x - bounds.origin.x).into();
@@ -5124,11 +5093,10 @@ fn load_project_recovering(
             }
             _ => false,
         };
-        if backup_newer {
-            if let Ok(project) = Project::load_json(&backup) {
+        if backup_newer
+            && let Ok(project) = Project::load_json(&backup) {
                 return Ok((project, true));
             }
-        }
     }
     Project::load_json(path).map(|project| (project, false))
 }
@@ -5256,7 +5224,7 @@ fn parse_ppm_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         return None;
     }
     let mut rgba = Vec::with_capacity(pixels * 4);
-    for px in rgb[..pixels * 3].chunks_exact(3) {
+    for px in rgb[..pixels * 3].as_chunks::<3>().0 {
         // RenderImage expects BGRA byte order.
         rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
     }
