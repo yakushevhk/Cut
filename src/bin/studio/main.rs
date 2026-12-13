@@ -29,6 +29,9 @@ actions!(studio, [TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteC
     SetExportIn,
     SetExportOut,
     ClearExportRange,
+    ShuttleReverse,
+    ShuttlePause,
+    ShuttleForward,
 ]);
 
 fn main() {
@@ -58,6 +61,9 @@ fn main() {
                 KeyBinding::new("i", SetExportIn, None),
                 KeyBinding::new("o", SetExportOut, None),
                 KeyBinding::new("shift-x", ClearExportRange, None),
+                KeyBinding::new("j", ShuttleReverse, None),
+                KeyBinding::new("k", ShuttlePause, None),
+                KeyBinding::new("l", ShuttleForward, None),
                 KeyBinding::new("ctrl-c", CopyClip, None),
                 KeyBinding::new("ctrl-v", PasteClip, None),
                 KeyBinding::new("shift-backspace", RippleDelete, None),
@@ -291,13 +297,17 @@ impl Studio {
                 cx.background_executor().timer(Duration::from_millis(33)).await;
                 let alive = this.update(cx, |this, cx| {
                     // audio follows playback state
-                    if this.playing && this.audio_playback.is_none() {
+                    // audio plays only forward — reverse shuttle is silent,
+                    // matching every NLE's J-key behavior
+                    if this.playing && this.playback_rate > 0.0 && this.audio_playback.is_none() {
                         if this.audio_mix_dirty {
                             this.rebuild_audio_mix(cx);
                         } else {
                             this.start_audio();
                         }
-                    } else if !this.playing && this.audio_playback.is_some() {
+                    } else if (!this.playing || this.playback_rate < 0.0)
+                        && this.audio_playback.is_some()
+                    {
                         this.stop_audio();
                     }
                     if let Some(progress) = &this.export_progress {
@@ -341,8 +351,12 @@ impl Studio {
                                     this.playing = false;
                                     this.playback_anchor = None;
                                     this.stop_audio();
+                                } else if raw <= 0.0 && this.playback_rate < 0.0 {
+                                    this.playhead = 0.0;
+                                    this.playing = false;
+                                    this.playback_anchor = None;
                                 } else {
-                                    this.playhead = raw;
+                                    this.playhead = raw.max(0.0);
                                 }
                             }
                             this.render_preview_frame(cx);
@@ -1439,7 +1453,11 @@ impl Studio {
             }
             "rate" => {
                 if let Some(r) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
-                    self.playback_rate = r.clamp(0.25, 4.0);
+                    self.playback_rate = if r < 0.0 {
+                        r.clamp(-4.0, -0.25)
+                    } else {
+                        r.clamp(0.25, 4.0)
+                    };
                     cx.notify();
                 }
             }
@@ -4666,6 +4684,31 @@ impl Render for Studio {
                 this.export_in = None;
                 this.export_out = None;
                 this.status = "export range cleared".into();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ShuttleReverse, _, cx| {
+                // classic NLE shuttle: repeated presses step up reverse speed
+                this.playback_rate = if this.playing && this.playback_rate < 0.0 {
+                    (this.playback_rate * 2.0).max(-4.0)
+                } else {
+                    -1.0
+                };
+                this.playing = true;
+                this.playback_anchor = Some((std::time::Instant::now(), this.playhead));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ShuttlePause, _, cx| {
+                this.playing = false;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ShuttleForward, _, cx| {
+                this.playback_rate = if this.playing && this.playback_rate > 0.0 {
+                    (this.playback_rate * 2.0).min(4.0)
+                } else {
+                    1.0
+                };
+                this.playing = true;
+                this.playback_anchor = Some((std::time::Instant::now(), this.playhead));
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &SplitAtPlayhead, _, cx| {
