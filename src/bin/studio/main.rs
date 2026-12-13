@@ -1092,7 +1092,26 @@ impl Studio {
                                 "copy" => this.copy_selection(),
                                 "duplicate" => this.duplicate_selected(cx),
                                 "delete" => {
-                                    this.execute(Command::RemoveClip { clip_id }, cx)
+                                    // editor convention: when the clicked clip is
+                                    // part of a multi-selection, the operation
+                                    // applies to the whole selection
+                                    let targets: Vec<String> =
+                                        if this.multi_selection.len() > 1
+                                            && this.multi_selection.iter().any(|id| id == &clip_id)
+                                        {
+                                            this.multi_selection.clone()
+                                        } else {
+                                            vec![clip_id]
+                                        };
+                                    this.execute(
+                                        Command::Batch {
+                                            commands: targets
+                                                .into_iter()
+                                                .map(|clip_id| Command::RemoveClip { clip_id })
+                                                .collect(),
+                                        },
+                                        cx,
+                                    )
                                 }
                                 "ripple" => {
                                     this.execute(Command::RippleDeleteClip { clip_id }, cx)

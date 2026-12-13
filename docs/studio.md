@@ -67,9 +67,12 @@ The interface adapts when the window narrows:
   auto-follow, vertical scroll for many tracks, transition diamonds,
   keyframe diamonds, audio waveforms, markers on the ruler.
 - **Track headers** — per-track mute (M) and visibility (V) toggles.
-- **Multi-select** — ctrl+click toggles clips in the selection set;
-  delete/copy/paste/drag operate on the whole group, paste preserves
-  relative timing across tracks.
+- **Multi-select** — ctrl+click toggles clips in the selection set, or
+  drag a rubber band over empty timeline area to marquee-select every
+  clip the rectangle touches across rows; delete/copy/paste/drag operate
+  on the whole group, paste preserves relative timing across tracks.
+  While dragging, a cyan line marks the edge/marker/playhead the clip is
+  snapped to.
 - **Clip grouping** — select multiple clips and press group in the
   inspector; clicking any member then selects the whole group
   (CapCut/Premiere behavior). ungroup releases them. Multicam angle
