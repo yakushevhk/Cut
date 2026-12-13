@@ -4694,10 +4694,10 @@ impl Studio {
                         ("deep", vec![(rustcut::model::EffectKind::PitchShift, serde_json::json!({"semitones": -5.0}))]),
                         ("robot", vec![
                             (rustcut::model::EffectKind::Bitcrusher, serde_json::json!({"bits": 6.0})),
-                            (rustcut::model::EffectKind::Vibrato, serde_json::json!({"rate": 9.0, "depth": 0.35})),
+                            (rustcut::model::EffectKind::Vibrato, serde_json::json!({"frequency": 9.0, "depth": 0.35})),
                         ]),
                         ("radio", vec![
-                            (rustcut::model::EffectKind::ParametricEq, serde_json::json!({"low_cut": 400.0, "high_cut": 3500.0})),
+                            (rustcut::model::EffectKind::ParametricEq, serde_json::json!({"frequency": 1500.0, "gain": 9.0, "width": 3.0})),
                             (rustcut::model::EffectKind::Distortion, serde_json::json!({"drive": 8.0})),
                         ]),
                     ];

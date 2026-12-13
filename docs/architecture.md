@@ -30,6 +30,38 @@ Any change to the export segment pipeline must bump `CACHE_SCHEMA_VERSION`
 in `src/render/ffmpeg.rs` — the segment cache keys on it, and a stale cache
 silently masks pipeline fixes.
 
+## Editing workflow coverage
+
+- **Fit modes in the inspector** — fit / fill / blur-fill / stretch cycle
+  per clip; blur-fill replaces letterbox black with a blurred copy of the
+  video itself (vertical phone footage in landscape timelines)
+- **Optical flow toggle and flip buttons** — smooth slow-motion
+  interpolation and horizontal mirroring are one click per clip. Flip is
+  applied exactly once in the clip filter chain; the transform graph
+  deliberately does not re-apply it (a double application used to cancel
+  the mirror entirely — regression test `export_flip_horizontal_actually_mirrors`)
+- **Clip color labels** — swatch row in the inspector; the timeline
+  renders labeled clips in their tint for visual organization
+- **Text-to-speech** — the tts button narrates a text clip through ffmpeg
+  flite, persists the wav next to the project file, and drops it on an
+  audio track aligned to the text position
+- **Voice presets** — chipmunk / deep / robot / radio one-click effect
+  chains for audio clips (pitch shift, bitcrusher+vibrato, eq+distortion)
+- **Slip editing** — alt+left/right shifts the source window inside a
+  fixed timeline span (pro-NLE slip), one frame per keypress
+- **Track volume** — audio track headers carry a cycle button
+  (100/50/25/150%) next to mute/solo/lock/ducking
+- **Relink missing media** — clips whose source file vanishes render red
+  with an "(offline)" badge, and selecting one surfaces a relink button
+  at the very top of the inspector; relinking repoints every clip that
+  referenced the missing path in one undoable step
+- **Full effect palette** — every implemented effect kind is reachable
+  from the inspector (an audit found 19 implemented effects — glitch,
+  vhs, emboss, scanlines, lens distortion… — with no way to add them)
+- **Heart and diamond masks** — implicit-curve heart and polygonal
+  diamond join rectangle/ellipse/linear/mirror/rounded/star/polygon in
+  both the ffmpeg export path and the CPU compositor
+
 ## Studio libraries and captioning
 
 - **Bundled libraries in the media bin** — license-free procedural assets:
