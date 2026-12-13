@@ -659,6 +659,7 @@ impl Studio {
                             "gif" => "mov".into(),
                             "mov" => "mp3".into(),
                             "mp3" => "wav".into(),
+                            "wav" => "png".into(),
                             _ => "mp4".into(),
                         };
                         cx.notify();
@@ -1420,6 +1421,12 @@ impl Studio {
             }
             "save" => self.save_project(cx),
             "export" => self.export_project_headless(cx),
+            "fmt" => {
+                if let Some(format) = parts.next() {
+                    self.export_format = format.into();
+                    cx.notify();
+                }
+            }
             "exportfmt" => {
                 if let Some(fmt) = parts.next() {
                     self.export_format = fmt.to_string();
@@ -2716,6 +2723,48 @@ impl Studio {
         // with the export panel milestone.
         let project = self.project().clone();
         let out = output.clone();
+        // png "export" is a frame snapshot at the playhead — CapCut's
+        // export-still workflow, full canvas resolution
+        if self.export_format == "png" {
+            let time = self.playhead;
+            let config = ExportConfig::default();
+            match rustcut::render::ffmpeg::render_preview_ppm(&project, time, &config) {
+                Ok(ppm) => {
+                    // render_preview_ppm returns a raw P6 ppm; re-encode as png
+                    let parsed = image::load_from_memory_with_format(
+                        &ppm,
+                        image::ImageFormat::Pnm,
+                    );
+                    match parsed {
+                        Ok(img) => {
+                            let mut png = std::io::Cursor::new(Vec::new());
+                            if img
+                                .write_to(&mut png, image::ImageFormat::Png)
+                                .is_ok()
+                                && std::fs::write(&out, png.into_inner()).is_ok()
+                            {
+                                self.status = format!(
+                                    "frame at {:.2}s exported to {}",
+                                    time,
+                                    out.display()
+                                )
+                                .into();
+                            } else {
+                                self.status = "frame export failed: write error".into();
+                            }
+                        }
+                        Err(_) => {
+                            self.status = "frame export failed: decode error".into();
+                        }
+                    }
+                }
+                Err(error) => {
+                    self.status = format!("frame export failed: {error}").into();
+                }
+            }
+            cx.notify();
+            return;
+        }
         let quality = self.export_quality;
         let size = self.export_size;
         let export_in = self.export_in;
@@ -5475,6 +5524,25 @@ impl Studio {
                                         }
                                     })),
                             )
+                            .child({
+                                // duplicate the whole track with all clips —
+                                // the fastest way to build a variation of an
+                                // overlay or title lane
+                                let track_id_dup = track_id.clone();
+                                Button::new(format!("dup-{}", track.id))
+                                    .label("⧉")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.execute(
+                                            Command::DuplicateTrack {
+                                                track_id: track_id_dup.clone(),
+                                                new_track_id: format!("track-{}", uuid_like()),
+                                            },
+                                            cx,
+                                        );
+                                        this.status = "track duplicated".into();
+                                    }))
+                            })
                             .child(
                                 Button::new(format!("solo-{}", track.id))
                                     .label(if track_solo { "S·" } else { "S" })
