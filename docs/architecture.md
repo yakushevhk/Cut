@@ -1,6 +1,6 @@
-# Rustcut architecture
+# Cut architecture
 
-Rustcut is a clean-room Rust implementation plan for a CapCut-class video editor. It uses the reverse-engineering archive as architectural evidence, not copied ByteDance code.
+Cut is a clean-room Rust implementation plan for a CapCut-class video editor. It uses the reverse-engineering archive as architectural evidence, not copied ByteDance code.
 
 ## Preview/export parity
 

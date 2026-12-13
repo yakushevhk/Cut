@@ -1,4 +1,4 @@
-# Rustcut Studio — gpui-kit interface
+# Cut Studio — gpui-kit interface
 
 `rustcut-studio` is the native gpui-kit UI for the rustcut editor core
 (`cargo run --bin studio -- path/to/project.json`). It shares the full

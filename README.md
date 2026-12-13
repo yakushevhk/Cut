@@ -1,23 +1,49 @@
-# rustcut
+# Cut
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Clean-room open-source Rust video editor — a full nonlinear editor with live preview, multitrack timeline, keyframes, effects, transitions, motion tracking, multicam, and auto-captions. Inspired by the architecture reverse-engineered from CapCut. It does not contain or copy ByteDance proprietary code, assets, telemetry, ads, account enforcement, signing keys, or server logic.
 
-## Rustcut Studio (gpui-kit UI)
+## Cut Studio — native UI
 
-The new native gpui-kit interface — live composited preview, media bin,
-inspector with property sliders, transport, and multi-track timeline:
+The native gpui-kit interface — live composited preview, media bin,
+inspector with property sliders, transport, and multi-track timeline.
+All screenshots below show the bundled demo project
+(`examples/demo/demo.project.json` — cinematic Ken Burns footage with
+dissolve transitions, a picture-in-picture inset, animated titles and a
+music bed):
 
-![Rustcut Studio](docs/screenshots/studio-main.png)
+Editing the opening section — title over the city skyline, filmstrip
+thumbnails in the timeline, markers at section boundaries:
 
-Timeline zoomed in with the playhead mid-project:
+![Cut Studio main window](docs/screenshots/studio-main.png)
 
-![Timeline zoom](docs/screenshots/studio-zoomed.png)
+Clip selected — the inspector exposes speed, volume, opacity, transitions,
+animation presets, fades and AI tools for the clip:
 
-![Clip context menu and text inspector](docs/screenshots/studio-contextmenu.png)
+![Inspector with clip controls](docs/screenshots/studio-inspector.png)
 
-Settings overlay — canvas presets for social platforms, frame rate, snapping and guides:
+Text editing — font, size, color, border, shadow and alignment controls
+for title clips:
+
+![Text clip editing](docs/screenshots/studio-text-editing.png)
+
+Picture-in-picture — a rounded-mask inset keyed in over the forest section,
+with the end title fading in:
+
+![PiP inset and end title](docs/screenshots/studio-pip-overlay.png)
+
+Mid-edit on the mountain section:
+
+![Editing the mountain section](docs/screenshots/studio-mountain.png)
+
+Right-click a clip — split, copy, duplicate, delete, ripple delete, reverse
+and enable/disable:
+
+![Clip context menu](docs/screenshots/studio-contextmenu.png)
+
+Settings — canvas presets for social platforms, frame rate, snapping and
+guides:
 
 ![Settings overlay](docs/screenshots/studio-settings.png)
 
@@ -28,8 +54,12 @@ Keyboard shortcut cheat sheet (`?`):
 Run it with:
 
 ```bash
-cargo run --bin studio -- examples/showcase/showcase.project.json
+cargo run --bin studio -- examples/demo/demo.project.json
 ```
+
+An older generated-fractal showcase project lives at
+`examples/showcase/showcase.project.json`; it exercises speed ramps and
+heavier effect chains and is used in the benchmarks below.
 
 ## Benchmarks
 
@@ -89,7 +119,7 @@ sudo apt-get install -y ffmpeg pkg-config libasound2-dev
 
 ## Current state
 
-Rustcut is now a broad working native video editor, though still not a one-for-one CapCut clone.
+Cut is now a broad working native video editor, though still not a one-for-one CapCut clone.
 
 Implemented:
 

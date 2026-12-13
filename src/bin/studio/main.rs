@@ -1196,7 +1196,7 @@ impl Studio {
                 div()
                     .text_color(theme.foreground)
                     .font_weight(FontWeight::BOLD)
-                    .child("Rustcut Studio"),
+                    .child("Cut"),
             )
             .child(
                 Button::new("new-project")
