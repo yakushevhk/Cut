@@ -693,6 +693,7 @@ impl EffectKind {
             EffectKind::ColorBalance,
             EffectKind::SelectiveColor,
             EffectKind::CornerPin,
+            EffectKind::ChromaKey,
             EffectKind::ChromaticAberration,
             EffectKind::Mirror,
             EffectKind::Lut,

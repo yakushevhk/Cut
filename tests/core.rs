@@ -4444,3 +4444,97 @@ fn webm_output_forces_vp9_and_opus() {
         "libx264"
     );
 }
+
+#[test]
+fn chroma_key_overlay_composites_with_true_transparency() {
+    // regression: despill alpha=true left residual alpha on keyed pixels,
+    // darkening the background instead of showing it through cleanly
+    let unique = format!("rustcut-ck-{}", std::process::id());
+    let dir = std::env::temp_dir().join(&unique);
+    std::fs::create_dir_all(&dir).unwrap();
+    let green = dir.join("green.mp4");
+    let blue = dir.join("blue.mp4");
+    for (path, graph) in [
+        (&green, "color=green:size=160x120:duration=2,drawbox=x=50:y=40:w=40:h=40:c=red:t=fill"),
+        (&blue, "color=blue:size=160x120:duration=2"),
+    ] {
+        let generated = std::process::Command::new("ffmpeg")
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i", graph, "-pix_fmt", "yuv420p"])
+            .arg(path)
+            .output();
+        let Ok(generated) = generated else { return };
+        if !generated.status.success() {
+            return;
+        }
+    }
+    let mut project = Project::new("ck", "ck", 160, 120, 30.0);
+    let mut bg = clip("bg", 0.0, 2.0);
+    bg.asset.path = blue.to_str().unwrap().into();
+    let mut fg = clip("fg", 0.0, 2.0);
+    fg.asset.path = green.to_str().unwrap().into();
+    fg.effects.push(Effect {
+        id: "ck".into(),
+        kind: EffectKind::ChromaKey,
+        enabled: true,
+        params: serde_json::json!({
+            "color": "green",
+            "similarity": 0.3,
+            "blend": 0.1,
+        }),
+    });
+    let mut main_track = Track {
+        id: "main".into(),
+        name: "main".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![bg],
+    };
+    main_track.clips[0].duration = 2.0;
+    let overlay_track = Track {
+        id: "overlay".into(),
+        name: "overlay".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![fg],
+    };
+    project.tracks.push(main_track);
+    project.tracks.push(overlay_track);
+
+    let out = dir.join("out.mp4");
+    rustcut::render::export_project(&project, &out).unwrap();
+    let frame = dir.join("frame.png");
+    let grabbed = std::process::Command::new("ffmpeg")
+        .args(["-y", "-v", "error", "-ss", "1", "-i"])
+        .arg(&out)
+        .args(["-frames:v", "1"])
+        .arg(&frame)
+        .output()
+        .unwrap();
+    assert!(grabbed.status.success());
+    let bytes = std::fs::read(&frame).unwrap();
+    let img = image::load_from_memory(&bytes).unwrap().to_rgb8();
+    // keyed green area must show the underlying blue, not darkened blue
+    let keyed = img.get_pixel(10, 10);
+    assert!(
+        keyed[2] > 200 && keyed[0] < 60,
+        "keyed area should be blue, got {:?}",
+        keyed
+    );
+    // red square survives the key
+    let red = img.get_pixel(70, 60);
+    assert!(red[0] > 180 && red[2] < 80, "square should be red, got {:?}", red);
+}

@@ -6039,7 +6039,7 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                         "green"
                     };
                     filters.push(format!(
-                        "despill=type={}:mix={}:expand=0.15:alpha=true",
+                        "despill=type={}:mix={}:expand=0.15",
                         screen_type,
                         format_number(spill)
                     ));
