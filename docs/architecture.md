@@ -2,6 +2,34 @@
 
 Rustcut is a clean-room Rust implementation plan for a CapCut-class video editor. It uses the reverse-engineering archive as architectural evidence, not copied ByteDance code.
 
+## Preview/export parity
+
+The scrubbing preview and the export pipeline are verified pixel-by-pixel
+against each other; both must stay within codec noise (mean abs diff ~10 or
+less on the showcase). Parity coverage, each verified empirically:
+
+- fade in/out effects: preview bakes the fade gain in Rust because ffmpeg's
+  fade filter keys off stream timestamps, which single-frame extraction
+  zeroes. RGB scaling for the primary layer, alpha for overlays.
+- keyframed effect parameters: preview samples every `effect.*` keyframe
+  track in Rust at the requested local time and bakes constants, since the
+  generated time expressions likewise cannot evaluate against zeroed PTS.
+- transitions: the composition flips at the cut point (incoming becomes the
+  base, outgoing overlays with inverted alpha) because decoding the outgoing
+  clip at or beyond its end produces one frame at most, which ffmpeg 4.4's
+  overlay frame-sync cannot composite reliably. Inputs start with black
+  keep-alive padding (`tpad` add-mode — clone mode segfaults on few-frame
+  inputs), and seeks clamp a full frame before the source out-point because
+  accurate-seek discards frames whose pts precedes the target.
+- reverse, speed and velocity ramps: source-time mapping is computed in
+  Rust (`speed_ramp_source_offset`) and identical on both paths.
+- alpha-carrying PNG/image overlays, text titles, masks, adjustment layers,
+  gaps (black frames) and blend modes.
+
+Any change to the export segment pipeline must bump `CACHE_SCHEMA_VERSION`
+in `src/render/ffmpeg.rs` — the segment cache keys on it, and a stale cache
+silently masks pipeline fixes.
+
 ## Implemented now
 
 The implementation is a broad working native editor rather than only a plan:
