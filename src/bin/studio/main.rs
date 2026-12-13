@@ -443,10 +443,22 @@ impl Studio {
                                 }
                             }
                             this.render_preview_frame(cx);
-                            let width_px = 800.0_f32;
+                            // follow the playhead inside the actual viewport —
+                            // a hardcoded width stops tracking early in wide
+                            // windows and never tracks in narrow ones
+                            let width_px = (this.window_width
+                                - this.media_bin_width()
+                                - 280.0
+                                - TRACK_HEADER_WIDTH
+                                - 60.0)
+                            .max(200.0);
                             let playhead_px = (this.playhead as f32) * this.px_per_second;
                             if playhead_px - this.timeline_scroll > width_px * 0.8 {
                                 this.timeline_scroll = (playhead_px - width_px * 0.2).max(0.0);
+                            } else if playhead_px < this.timeline_scroll + width_px * 0.1 {
+                                // reverse playback / jump-to-start: keep the
+                                // playhead inside the left edge as well
+                                this.timeline_scroll = (playhead_px - width_px * 0.3).max(0.0);
                             }
                             cx.notify();
                         } else {
