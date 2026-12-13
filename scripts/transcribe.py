@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Transcribe a media file to SRT captions with faster-whisper.
+
+Usage: transcribe.py INPUT_MEDIA OUTPUT.srt [model]
+
+Designed to be called by rustcut-studio for the auto-captions feature:
+audio is extracted by the caller, segments become caption clips. The
+model defaults to `tiny` for CPU interactivity; base/small give better
+accuracy at 4-10x the time. Models download once to the HF cache.
+"""
+import sys
+
+from faster_whisper import WhisperModel
+
+
+def format_srt_time(time: float) -> str:
+    millis = round(max(0.0, time) * 1000.0)
+    hours, millis = divmod(millis, 3_600_000)
+    minutes, millis = divmod(millis, 60_000)
+    seconds, millis = divmod(millis, 1000)
+    return f"{hours:02}:{minutes:02}:{seconds:02},{millis:03}"
+
+
+def main() -> int:
+    if len(sys.argv) < 3:
+        print("usage: transcribe.py INPUT OUTPUT.srt [model]", file=sys.stderr)
+        return 2
+    media, output = sys.argv[1], sys.argv[2]
+    model_name = sys.argv[3] if len(sys.argv) > 3 else "tiny"
+    model = WhisperModel(model_name, device="cpu", compute_type="int8")
+    segments, _info = model.transcribe(media, vad_filter=True)
+    blocks = []
+    for segment in segments:
+        text = segment.text.strip()
+        if text and segment.end > segment.start:
+            blocks.append((segment.start, segment.end, text))
+    if not blocks:
+        print("no speech detected", file=sys.stderr)
+        return 1
+    with open(output, "w") as fh:
+        for index, (start, end, text) in enumerate(blocks, 1):
+            fh.write(
+                f"{index}\n{format_srt_time(start)} --> {format_srt_time(end)}\n{text}\n\n"
+            )
+    print(f"transcribed {len(blocks)} segments")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

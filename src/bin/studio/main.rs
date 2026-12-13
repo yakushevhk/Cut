@@ -107,6 +107,7 @@ struct Studio {
     preview_img_bounds: Option<Bounds<Pixels>>,
     preview_dragging: bool,
     guide_mode: u8,
+    transcribing: bool,
     drag_origin: Option<(gpui::Point<gpui::Pixels>, String)>,
     drag_base_transform: Option<(f64, f64)>,
     kf_dragging: Option<(String, usize)>,
@@ -227,6 +228,7 @@ impl Studio {
             preview_img_bounds: None,
             preview_dragging: false,
             guide_mode: 0,
+            transcribing: false,
             drag_origin: None,
             drag_base_transform: None,
             kf_dragging: None,
@@ -754,6 +756,21 @@ impl Studio {
             return;
         }
         let count = captions.len();
+        self.add_captions(captions, 0.0, cx);
+        self.status = format!("imported {} captions", count).into();
+        cx.notify();
+    }
+
+    // shared caption-clip creation for the import dialog and transcription:
+    // captions are placed on a fresh text track in the lower third, shifted
+    // by `time_offset` (zero for file import, the clip start for per-clip
+    // transcription), with overlaps truncated to the next caption start
+    fn add_captions(
+        &mut self,
+        captions: Vec<rustcut::captions::Caption>,
+        time_offset: f64,
+        cx: &mut Context<Self>,
+    ) {
         self.add_track(rustcut::model::TrackKind::Text, cx);
         let Some(track_id) = self.project().tracks.last().map(|t| t.id.clone()) else {
             return;
@@ -778,7 +795,7 @@ impl Studio {
             let mut clip = rustcut::model::Clip::new_text(
                 format!("cap-{}", uuid_simple()),
                 caption.text,
-                caption.start,
+                caption.start + time_offset,
                 (caption.end - caption.start).max(0.3),
             );
             clip.transform.y = caption_y;
@@ -793,8 +810,94 @@ impl Studio {
                 cx,
             );
         }
-        self.status = format!("imported {} captions", count).into();
+    }
+
+    // auto-captions, OpenCut/CapCut-style: extract the clip's used audio
+    // range, transcribe it with faster-whisper (scripts/transcribe.py) in
+    // the background, then drop the segments as caption clips offset to the
+    // clip's position on the timeline
+    fn transcribe_clip(&mut self, clip_id: &str, cx: &mut Context<Self>) {
+        let Some((_, clip)) = self.project().find_clip(clip_id).map(|(t, c)| (t.clone(), c.clone())) else {
+            return;
+        };
+        if !matches!(
+            clip.asset.media_type,
+            rustcut::model::AssetType::Video | rustcut::model::AssetType::Audio
+        ) {
+            self.status = "transcribe needs audio or video media".into();
+            cx.notify();
+            return;
+        }
+        if self.transcribing {
+            self.status = "transcription already running".into();
+            cx.notify();
+            return;
+        }
+        self.transcribing = true;
+        self.status = "transcribing…".into();
         cx.notify();
+        let path = clip.asset.path.clone();
+        let source_in = clip.source_in;
+        let duration = clip.duration * clip.speed.max(0.01);
+        let timeline_start = clip.timeline_start;
+        cx.spawn(async move |this, cx| {
+            let captions = cx
+                .background_executor()
+                .spawn(async move {
+                    let id = uuid_simple();
+                    let wav = format!("/tmp/rustcut-transcribe-{id}.wav");
+                    let srt = format!("/tmp/rustcut-transcribe-{id}.srt");
+                    let extract = std::process::Command::new("ffmpeg")
+                        .args([
+                            "-y", "-v", "error",
+                            "-ss", &format!("{source_in}"),
+                            "-i", &path,
+                            "-t", &format!("{duration}"),
+                            "-vn", "-ac", "1", "-ar", "16000",
+                            &wav,
+                        ])
+                        .output()
+                        .ok()?;
+                    if !extract.status.success() {
+                        return None;
+                    }
+                    let script = std::env::var("RUSTCUT_TRANSCRIBE")
+                        .unwrap_or_else(|_| "scripts/transcribe.py".into());
+                    let run = std::process::Command::new("python3")
+                        .args([&script, &wav, &srt, "tiny"])
+                        .output()
+                        .ok()?;
+                    let _ = std::fs::remove_file(&wav);
+                    if !run.status.success() {
+                        return None;
+                    }
+                    let contents = std::fs::read_to_string(&srt).ok()?;
+                    let _ = std::fs::remove_file(&srt);
+                    let captions = rustcut::captions::parse_srt(&contents);
+                    if captions.is_empty() {
+                        None
+                    } else {
+                        Some(captions)
+                    }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.transcribing = false;
+                match captions {
+                    Some(captions) => {
+                        let count = captions.len();
+                        this.add_captions(captions, timeline_start, cx);
+                        this.status = format!("transcribed {} captions", count).into();
+                    }
+                    None => {
+                        this.status = "transcription found no speech".into();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn add_media_at_playhead(&mut self, path: &str, media_type: AssetType, cx: &mut Context<Self>) {
@@ -3306,7 +3409,28 @@ impl Studio {
                                         );
                                     }
                                 }))
-                        }),
+                        })
+
+                )
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .child({
+                            let clip_id_tr = clip_id.clone();
+                            Button::new("clip-transcribe")
+                                .label("transcribe")
+                                .xsmall()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.transcribe_clip(&clip_id_tr, cx);
+                                }))
+                        })
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("auto-captions from speech"),
+                        ),
                 );
                 // transitions
                 let clip_id_tr = clip_id.clone();
