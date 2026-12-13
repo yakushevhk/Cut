@@ -4266,6 +4266,13 @@ impl Studio {
                         .unwrap_or_else(|| "-".into()),
                     self.multi_selection.len(),
                 );
+                eprintln!(
+                    "preview debug: panel={:?} img={:?} win={}x{}",
+                    self.preview_bounds.map(|b| (f32::from(b.size.width) as i32, f32::from(b.size.height) as i32, f32::from(b.origin.x) as i32, f32::from(b.origin.y) as i32)),
+                    self.preview_img_bounds.map(|b| (f32::from(b.size.width) as i32, f32::from(b.size.height) as i32, f32::from(b.origin.x) as i32, f32::from(b.origin.y) as i32)),
+                    self.window_width as i32,
+                    self.window_height as i32,
+                );
             }
             _ => {}
         }
@@ -9022,6 +9029,11 @@ impl Render for Studio {
             .child(
                 h_flex()
                     .flex_1()
+                    // row must shrink below its tallest child's content —
+                    // a fully populated inspector is far taller than the
+                    // window, and without this it stretches the row (and the
+                    // preview inside it) past the window bottom
+                    .min_h(px(0.0))
                     .w_full()
                     .child(self.media_bin(cx))
                     .child({
