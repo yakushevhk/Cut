@@ -5138,6 +5138,13 @@ impl Studio {
     }
 
     fn export_project_to(&mut self, output: PathBuf, cx: &mut Context<Self>) {
+        if self.project().tracks.iter().all(|t| t.clips.is_empty()) {
+            // ffmpeg on an empty graph fails minutes later with a cryptic
+            // filter error — refuse early with an actionable message
+            self.status = "nothing to export — add clips to the timeline first".into();
+            cx.notify();
+            return;
+        }
         self.status = format!("exporting to {}", output.display()).into();
         cx.notify();
         // v1: synchronous export of the current project; progress UI lands
