@@ -112,6 +112,7 @@ struct Studio {
     audio_mix_dirty: bool,
     _text_sub: Subscription,
     playback_anchor: Option<(std::time::Instant, f64)>,
+    playback_rate: f64,
     render_in_flight: bool,
     control_rx: std::sync::mpsc::Receiver<String>,
     opacity_slider: Entity<SliderState>,
@@ -199,6 +200,7 @@ impl Studio {
             audio_mix_dirty: true,
             _text_sub: text_sub,
             playback_anchor: None,
+            playback_rate: 1.0,
             render_in_flight: false,
             control_rx: spawn_control_listener(),
             opacity_slider,
@@ -255,8 +257,14 @@ impl Studio {
                         if let Some((instant, anchor)) = this.playback_anchor {
                             let duration = this.duration();
                             if duration > 0.0 {
+                                let previous = this.playhead;
                                 this.playhead =
-                                    (anchor + instant.elapsed().as_secs_f64()) % duration;
+                                    (anchor + instant.elapsed().as_secs_f64() * this.playback_rate)
+                                        % duration;
+                                if this.playhead < previous - 0.05 {
+                                    // looped back to the start — resync audio
+                                    this.stop_audio();
+                                }
                             }
                             this.render_preview_frame(cx);
                             let width_px = 800.0_f32;
@@ -333,6 +341,9 @@ impl Studio {
     fn scrub_to(&mut self, time: f64, cx: &mut Context<Self>) {
         self.stop_audio();
         self.playhead = time.clamp(0.0, self.duration());
+        if self.playing {
+            self.playback_anchor = Some((std::time::Instant::now(), self.playhead));
+        }
         self.preview_at = -1.0;
         self.render_preview_frame(cx);
         cx.notify();
@@ -371,6 +382,15 @@ impl Studio {
                     .text_color(theme.foreground)
                     .font_weight(FontWeight::BOLD)
                     .child("Rustcut Studio"),
+            )
+            .child(
+                Button::new("new-project")
+                    .label("New")
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.new_project(cx);
+                    })),
             )
             .child(div().flex_1())
             .child(
@@ -798,6 +818,13 @@ impl Studio {
                 self.nudge_selected(frames / self.project().frame_rate.max(1.0), cx);
             }
             "nextmarker" => self.jump_marker(true, cx),
+            "newproject" => self.new_project(cx),
+            "rate" => {
+                if let Some(r) = parts.next().and_then(|v| v.parse::<f64>().ok()) {
+                    self.playback_rate = r.clamp(0.25, 4.0);
+                    cx.notify();
+                }
+            }
             "setprop" => {
                 if let Some(clip_id) = self.selected_clip.clone() {
                     let property = parts.next().unwrap_or("opacity").to_string();
@@ -891,6 +918,7 @@ impl Studio {
         }
         let path = Self::audio_mix_path();
         if let Ok(playback) = rustcut::audio_playback::AudioPlayback::start(path, self.playhead) {
+            playback.set_speed(self.playback_rate as f32);
             self.audio_playback = Some(playback);
         }
     }
@@ -1054,6 +1082,51 @@ impl Studio {
             self.status = "no gap at playhead".into();
             cx.notify();
         }
+    }
+
+    fn new_project(&mut self, cx: &mut Context<Self>) {
+        let mut project = Project::new("untitled", "Untitled project", 1920, 1080, 30.0);
+        project.tracks.push(rustcut::model::Track {
+            id: "track-v1".into(),
+            name: "video 1".into(),
+            kind: rustcut::model::TrackKind::Video,
+            muted: false,
+            visible: true,
+            solo: false,
+            locked: false,
+            volume: 1.0,
+            volume_keyframes: Vec::new(),
+            ducking: 0.0,
+            height: 42.0,
+            clips: Vec::new(),
+        });
+        project.tracks.push(rustcut::model::Track {
+            id: "track-a1".into(),
+            name: "audio 1".into(),
+            kind: rustcut::model::TrackKind::Audio,
+            muted: false,
+            visible: true,
+            solo: false,
+            locked: false,
+            volume: 1.0,
+            volume_keyframes: Vec::new(),
+            ducking: 0.0,
+            height: 42.0,
+            clips: Vec::new(),
+        });
+        self.engine = CommandEngine::new(project);
+        self.project_path = None;
+        self.selected_clip = None;
+        self.multi_selection.clear();
+        self.playhead = 0.0;
+        self.playing = false;
+        self.preview_at = -1.0;
+        self.preview = None;
+        self.waveforms.clear();
+        self.audio_mix_dirty = true;
+        self.audio_mix_ready = false;
+        self.status = "new project — import media to start".into();
+        cx.notify();
     }
 
     fn add_track(&mut self, kind: rustcut::model::TrackKind, cx: &mut Context<Self>) {
@@ -1743,6 +1816,29 @@ impl Studio {
                                 this.split_at_playhead(cx);
                             })),
                     )
+                    .child({
+                        let rate_label = format!("{}x", self.playback_rate);
+                        Button::new("playback-rate")
+                            .label(rate_label)
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.playback_rate = match this.playback_rate {
+                                    r if r < 0.75 => 1.0,
+                                    r if r < 1.25 => 1.5,
+                                    r if r < 1.75 => 2.0,
+                                    _ => 0.5,
+                                };
+                                if this.playing {
+                                    this.playback_anchor =
+                                        Some((std::time::Instant::now(), this.playhead));
+                                    if let Some(playback) = &this.audio_playback {
+                                        playback.set_speed(this.playback_rate as f32);
+                                    }
+                                }
+                                cx.notify();
+                            }))
+                    })
                     .child(div().flex_1())
                     .child(
                         Button::new("zoom-out")
