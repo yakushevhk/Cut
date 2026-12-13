@@ -4558,13 +4558,32 @@ impl Studio {
                     let target_w = (cw as f64 * target_h as f64 / ch as f64).round() as u32 / 2 * 2;
                     config.output_size = Some((target_w, target_h));
                 }
-                rustcut::render::ffmpeg::export_project_with_config_cancelled(
+                // render next to the target under a temp name and move over it
+                // only once finished — anything watching the output path either
+                // sees the old file or the complete new one, never a truncated
+                // half-muxed mp4
+                let temp_out = out.with_extension(format!(
+                    "partial{}",
+                    out.extension()
+                        .and_then(|ext| ext.to_str())
+                        .map(|ext| format!(".{ext}"))
+                        .unwrap_or_default()
+                ));
+                let result = rustcut::render::ffmpeg::export_project_with_config_cancelled(
                     &project,
-                    &out,
+                    &temp_out,
                     &config,
                     cancelled,
                     progress,
-                )
+                );
+                result.and_then(|report| {
+                    std::fs::rename(&temp_out, &out)
+                        .map(|_| report)
+                        .map_err(|error| {
+                            let _ = std::fs::remove_file(&temp_out);
+                            error.into()
+                        })
+                })
             })
             .await;
             this.update(cx, |this, cx| {
