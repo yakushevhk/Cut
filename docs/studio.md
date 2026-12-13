@@ -44,6 +44,10 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
 - **Multi-select** — ctrl+click toggles clips in the selection set;
   delete/copy/paste/drag operate on the whole group, paste preserves
   relative timing across tracks.
+- **Clip grouping** — select multiple clips and press group in the
+  inspector; clicking any member then selects the whole group
+  (CapCut/Premiere behavior). ungroup releases them. Multicam angle
+  groups use the same mechanism internally.
 - **Context menu** — right-click any clip: split/copy/duplicate/
   delete/ripple-delete/reverse/enable-disable at the cursor.
 - **Editing proxies** — imported video above 1280px wide gets a

@@ -1658,6 +1658,33 @@ impl Studio {
         .detach();
     }
 
+    fn expand_selection_with_groups(&mut self) {
+        // clicking any member of a clip group selects the whole group —
+        // the CapCut/Premiere grouping behavior multicam already relies on
+        let project = self.project().clone();
+        let mut group_ids: Vec<String> = self
+            .multi_selection
+            .iter()
+            .filter_map(|id| project.find_clip(id).and_then(|(_, c)| c.group_id.clone()))
+            .collect();
+        group_ids.sort();
+        group_ids.dedup();
+        if group_ids.is_empty() {
+            return;
+        }
+        let mut additions = Vec::new();
+        for track in &project.tracks {
+            for clip in &track.clips {
+                if let Some(group) = &clip.group_id {
+                    if group_ids.contains(group) && !self.multi_selection.contains(&clip.id) {
+                        additions.push(clip.id.clone());
+                    }
+                }
+            }
+        }
+        self.multi_selection.extend(additions);
+    }
+
     fn compound_selected_clips(&mut self, cx: &mut Context<Self>) {
         // nest the selected clips into a compound clip: the selection is
         // written to a standalone project file next to the current project
@@ -3691,6 +3718,7 @@ impl Studio {
                     self.selected_clip = found.clone();
                     if let Some(id) = found {
                         self.multi_selection = vec![id];
+                        self.expand_selection_with_groups();
                     }
                 }
             }
@@ -3858,6 +3886,7 @@ impl Studio {
                             self.multi_selection.push(id.clone());
                         }
                         self.selected_clip = Some(id);
+                        self.expand_selection_with_groups();
                     }
                 }
             }
@@ -4235,7 +4264,7 @@ impl Studio {
             }
             "state" => {
                 eprintln!(
-                    "studio state: playhead={:.3} playing={} selected={:?} clips={} tracks={} sel_start={}",
+                    "studio state: playhead={:.3} playing={} selected={:?} clips={} tracks={} sel_start={} multisel={}",
                     self.playhead,
                     self.playing,
                     self.selected_clip,
@@ -4246,6 +4275,7 @@ impl Studio {
                         .and_then(|id| self.project().find_clip(id))
                         .map(|(_, c)| format!("{:.3}", c.timeline_start))
                         .unwrap_or_else(|| "-".into()),
+                    self.multi_selection.len(),
                 );
             }
             _ => {}
@@ -5787,6 +5817,40 @@ impl Studio {
                             .xsmall()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.multicam_sync_selected(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("multi-group")
+                            .label("group")
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let ids = this.multi_selection.clone();
+                                if ids.len() >= 2 {
+                                    this.execute(
+                                        Command::SetClipGroup {
+                                            clip_ids: ids,
+                                            group_id: Some(format!("group-{}", uuid_like())),
+                                        },
+                                        cx,
+                                    );
+                                }
+                            })),
+                    )
+                    .child(
+                        Button::new("multi-ungroup")
+                            .label("ungroup")
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let ids = this.multi_selection.clone();
+                                if !ids.is_empty() {
+                                    this.execute(
+                                        Command::SetClipGroup {
+                                            clip_ids: ids,
+                                            group_id: None,
+                                        },
+                                        cx,
+                                    );
+                                }
                             })),
                     ),
             );
@@ -7741,6 +7805,7 @@ impl Studio {
                                     }
                                 } else {
                                     this.multi_selection = vec![clip_id.clone()];
+                                    this.expand_selection_with_groups();
                                 }
                                 this.selected_clip = Some(clip_id.clone());
                                 let mut clip_width = width;
