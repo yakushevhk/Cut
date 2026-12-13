@@ -1300,6 +1300,112 @@ impl Studio {
         }
     }
 
+    fn auto_split_at_scenes(&mut self, cx: &mut Context<Self>) {
+        // ffmpeg scene-cut detection: split the clip wherever the picture
+        // changes abruptly — the first step of reframing or reordering
+        // existing footage
+        let Some(selected) = self.selected_clip.clone() else {
+            self.status = "select a video clip for scene detection".into();
+            cx.notify();
+            return;
+        };
+        let project = self.project().clone();
+        let Some((_, clip)) = project.find_clip(&selected).map(|(t, c)| (t.clone(), c.clone()))
+        else {
+            return;
+        };
+        if clip.asset.media_type != AssetType::Video {
+            self.status = "select a video clip for scene detection".into();
+            cx.notify();
+            return;
+        }
+        let threshold = 0.3f64;
+        self.status = "detecting scene changes...".into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let output = std::process::Command::new("ffmpeg")
+                        .args([
+                            "-hide_banner",
+                            "-i",
+                            &clip.asset.path,
+                            "-vf",
+                            &format!("select='gt(scene,{threshold})',metadata=print"),
+                            "-an",
+                            "-f",
+                            "null",
+                            "-",
+                        ])
+                        .output()
+                        .map_err(|error| format!("scene detection failed to start: {error}"))?;
+                    if !output.status.success() {
+                        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+                    }
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    let mut times = Vec::new();
+                    for line in stderr.lines() {
+                        if let Some(position) = line.find("pts_time:") {
+                            let value = line[position + 9..]
+                                .split_whitespace()
+                                .next()
+                                .and_then(|value| value.parse::<f64>().ok());
+                            if let Some(source_time) = value {
+                                let elapsed = if clip.reverse {
+                                    clip.source_out() - source_time
+                                } else {
+                                    source_time - clip.source_in
+                                };
+                                let timeline =
+                                    clip.timeline_start + elapsed / clip.speed.max(0.000_001);
+                                if timeline > clip.timeline_start + 0.05
+                                    && timeline < clip.end() - 0.05
+                                {
+                                    times.push(timeline);
+                                }
+                            }
+                        }
+                    }
+                    times.sort_by(f64::total_cmp);
+                    times.dedup_by(|left, right| (*left - *right).abs() < 0.1);
+                    Ok::<Vec<f64>, String>(times)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(times) => {
+                        if times.is_empty() {
+                            this.status = "no scene cuts detected".into();
+                        } else {
+                            let mut commands = Vec::new();
+                            let mut current_id = selected.clone();
+                            for (index, time) in times.iter().enumerate() {
+                                let unique = format!("scene-{index}-{}", uuid_like());
+                                commands.push(Command::SplitClip {
+                                    clip_id: current_id.clone(),
+                                    at: *time,
+                                    left_id: format!("{unique}-left"),
+                                    right_id: format!("{unique}-right"),
+                                });
+                                current_id = format!("{unique}-right");
+                            }
+                            let count = times.len();
+                            this.execute(Command::Batch { commands }, cx);
+                            this.status = format!("split at {count} scene cuts").into();
+                        }
+                    }
+                    Err(error) => {
+                        this.status = format!("scene detection failed: {error}").into();
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn detect_beats_to_markers(&mut self, cx: &mut Context<Self>) {
         // music-video workflow: detect beats in the audio clip under the
         // playhead and drop markers, so cuts can be snapped to the beat
@@ -2770,6 +2876,9 @@ impl Studio {
             }
             "track" => {
                 self.start_motion_tracking(cx);
+            }
+            "scenes" => {
+                self.auto_split_at_scenes(cx);
             }
             "beats" => {
                 self.detect_beats_to_markers(cx);
@@ -5345,6 +5454,14 @@ impl Studio {
                                     .xsmall()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.cut_silence_selected(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("scene-split")
+                                    .label("scene split")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.auto_split_at_scenes(cx);
                                     })),
                             )
                             .child(
