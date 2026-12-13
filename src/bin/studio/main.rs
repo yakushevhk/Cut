@@ -8517,7 +8517,20 @@ impl Studio {
                 div()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(self.status.clone()),
+                    // idle fallback: a completely empty bar reads as broken —
+                    // show the project summary until something happens
+                    .child(if self.status.is_empty() {
+                        let clips: usize = self.project().tracks.iter().map(|t| t.clips.len()).sum();
+                        format!(
+                            "{} — {} clips, {:.1}s",
+                            self.project().name,
+                            clips,
+                            self.duration()
+                        )
+                        .into()
+                    } else {
+                        self.status.clone()
+                    }),
             )
     }
 }
