@@ -892,7 +892,7 @@ fn stable_hash_bytes(bytes: &[u8], seed: u64) -> u64 {
 }
 
 // Bump whenever render-chain semantics change so stale cached segments are not reused.
-const CACHE_SCHEMA_VERSION: u32 = 13;
+const CACHE_SCHEMA_VERSION: u32 = 17;
 
 fn clip_segment_cache_path(
     cache_dir: &Path,
@@ -3821,10 +3821,16 @@ fn collect_audio_clips(project: &Project) -> Vec<(Clip, f64)> {
 }
 
 fn text_layer_needs_input(clip: &Clip) -> bool {
-    
+    // the cheap direct-drawtext path cannot express masks, crop animation or
+    // effects — anything beyond plain static text routes through the full
+    // overlay input chain instead
     clip.transform.rotation_degrees.abs() > 0.000_001
+        || clip.mask.is_some()
         || clip.keyframes.iter().any(|track| {
-            track.property == "transform.rotation_degrees" && !track.points.is_empty()
+            (track.property == "transform.rotation_degrees"
+                || track.property.starts_with("mask.")
+                || track.property.starts_with("crop."))
+                && !track.points.is_empty()
         })
 }
 
@@ -3944,8 +3950,11 @@ fn append_visual_composite_filters(
                 format_number(style.line_spacing),
                 text_align_x_base(style.align),
             );
+            let text_mask_segment = mask_filter(clip, false, start)
+                .map(|mask| format!(",{mask}"))
+                .unwrap_or_default();
             parts.push(format!(
-            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'[{}]",
+            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'{}[{}]",
             drawtext_prefix,
             format_number(project.frame_rate),
             format_number(start),
@@ -3953,6 +3962,7 @@ fn append_visual_composite_filters(
             scale_y_expression,
             rotation_expression,
             opacity_expression,
+            text_mask_segment,
             overlay_label
         ));
             let x_expression = format!(
@@ -5550,6 +5560,14 @@ pub fn clip_visual_prefilters(clip: &Clip, time_origin: f64, frame_rate: f64) ->
 }
 
 fn animated_crop_filter(clip: &Clip, frame_rate: f64) -> Option<String> {
+    animated_crop_filter_at(clip, frame_rate, clip.timeline_start)
+}
+
+fn animated_crop_filter_at(clip: &Clip, _frame_rate: f64, clip_start: f64) -> Option<String> {
+    // per-frame expression crop: ffmpeg evaluates crop width/height/x/y every
+    // frame, so keyframed crop edges animate exactly like keyframed opacity
+    // does — the previous sendcmd approach missed because its command times
+    // are clip-local while the streams run on timeline time
     let animated = ["left", "right", "top", "bottom"].iter().any(|parameter| {
         let property = format!("crop.{parameter}");
         clip.keyframes
@@ -5559,67 +5577,33 @@ fn animated_crop_filter(clip: &Clip, frame_rate: f64) -> Option<String> {
     if !animated {
         return crop_filter(clip);
     }
-    let crop_value = |clip: &Clip, parameter: &str, time: f64| {
+    let edge = |parameter: &str| -> String {
         let property = format!("crop.{parameter}");
-        let value = clip
+        let base = match parameter {
+            "left" => clip.crop.left,
+            "right" => clip.crop.right,
+            "top" => clip.crop.top,
+            _ => clip.crop.bottom,
+        };
+        let has_keys = clip
             .keyframes
             .iter()
-            .find(|track| track.property == property)
-            .and_then(|track| sample_keyframes(&track.points, time))
-            .unwrap_or(match parameter {
-                "left" => clip.crop.left,
-                "right" => clip.crop.right,
-                "top" => clip.crop.top,
-                _ => clip.crop.bottom,
-            });
-        value.clamp(0.0, 0.95)
-    };
-    let crop_values = |clip: &Clip, time: f64| {
-        let mut left = crop_value(clip, "left", time);
-        let mut right = crop_value(clip, "right", time);
-        let mut top = crop_value(clip, "top", time);
-        let mut bottom = crop_value(clip, "bottom", time);
-        if left + right > 0.95 {
-            let scale = 0.95 / (left + right).max(0.000_001);
-            left *= scale;
-            right *= scale;
+            .any(|track| track.property == property && track.points.len() > 1);
+        if has_keys {
+            let raw = ffmpeg_keyframed_expression(clip, &property, base, clip_start, "t");
+            // clamp each edge into [0, 0.95] so width/height never go negative
+            format!("min(max(({}),0),0.95)", raw)
+        } else {
+            format_number(base.clamp(0.0, 0.95))
         }
-        if top + bottom > 0.95 {
-            let scale = 0.95 / (top + bottom).max(0.000_001);
-            top *= scale;
-            bottom *= scale;
-        }
-        (left, right, top, bottom)
     };
-    let duration = clip.duration.max(0.001);
-    let step = (1.0 / frame_rate.clamp(1.0, 120.0)).max(duration / 240.0);
-    let steps = (duration / step).ceil().max(1.0) as usize;
-    let mut commands = String::new();
-    for index in 0..=steps {
-        let start = index as f64 * step;
-        let end = ((index + 1) as f64 * step).min(duration.max(step));
-        let (left, right, top, bottom) = crop_values(clip, start.min(duration));
-        commands.push_str(&format!(
-            "{}-{} [enter] crop@clipcrop w iw*(1-{}-{}),[enter] crop@clipcrop h ih*(1-{}-{}),[enter] crop@clipcrop x iw*{},[enter] crop@clipcrop y ih*{};",
-            format_number(start),
-            format_number(end.max(start + 0.000_001)),
-            format_number(left),
-            format_number(right),
-            format_number(top),
-            format_number(bottom),
-            format_number(left),
-            format_number(top),
-        ));
-    }
-    let (left, right, top, bottom) = crop_values(clip, 0.0);
+    let left = edge("left");
+    let right = edge("right");
+    let top = edge("top");
+    let bottom = edge("bottom");
     Some(format!(
-        "sendcmd='{commands}',crop@clipcrop=w='iw*(1-{}-{})':h='ih*(1-{}-{})':x='iw*{}':y='ih*{}'",
-        format_number(left),
-        format_number(right),
-        format_number(top),
-        format_number(bottom),
-        format_number(left),
-        format_number(top),
+        "crop=w='iw*max(1-({})-({}),0.05)':h='ih*max(1-({})-({}),0.05)':x='iw*({})':y='ih*({})'",
+        left, right, top, bottom, left, top
     ))
 }
 

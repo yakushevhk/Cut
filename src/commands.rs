@@ -22,6 +22,8 @@ pub enum ClipAnimationPreset {
     BounceIn,
     Shake,
     KenBurns,
+    Typewriter,
+    FadeUp,
 }
 
 impl ClipAnimationPreset {
@@ -1601,6 +1603,38 @@ fn apply_clip_animation(clip: &mut Clip, preset: ClipAnimationPreset) {
                 upsert_animation_keyframe(clip, property, span * 0.8, 0.95, crate::model::Easing::Linear);
                 upsert_animation_keyframe(clip, property, span, 1.0, ease_in);
             }
+        }
+        ClipAnimationPreset::Typewriter => {
+            // characters appear left-to-right — an anchored rectangle mask
+            // widening over the clip. mask width keyframes clip in place,
+            // unlike crop which recenters overlay layers
+            if clip.mask.is_none() {
+                clip.mask = Some(crate::model::Mask {
+                    kind: crate::model::MaskKind::Rectangle,
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1.0,
+                    height: 1.0,
+                    feather: 0.0,
+                    rotation_degrees: 0.0,
+                    points: Vec::new(),
+                    invert: false,
+                });
+            }
+            upsert_animation_keyframe(clip, "mask.width", 0.0, 0.001, crate::model::Easing::Linear);
+            upsert_animation_keyframe(
+                clip,
+                "mask.width",
+                (end * 0.6).max(span),
+                1.0,
+                crate::model::Easing::Linear,
+            );
+        }
+        ClipAnimationPreset::FadeUp => {
+            upsert_animation_keyframe(clip, "transform.y", 0.0, clip.transform.y + 40.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "transform.y", span, clip.transform.y, ease_in);
+            upsert_animation_keyframe(clip, "opacity", 0.0, 0.0, crate::model::Easing::Linear);
+            upsert_animation_keyframe(clip, "opacity", span, 1.0, ease_in);
         }
         ClipAnimationPreset::KenBurns => {
             // iMovie's signature stills move: slow zoom with a gentle drift

@@ -3718,6 +3718,17 @@ impl Studio {
             "loudness" => {
                 self.measure_project_loudness(cx);
             }
+            "animate" => {
+                if let Some(preset_name) = parts.next()
+                    && let Some(clip_id) = self.selected_clip.clone()
+                    && let Some(preset) = rustcut::commands::ClipAnimationPreset::from_name(preset_name)
+                {
+                    self.execute(
+                        Command::ApplyClipAnimation { clip_id, preset },
+                        cx,
+                    );
+                }
+            }
             "rippletrimstart" => self.ripple_trim_to_playhead(true, cx),
             "rippletrimend" => self.ripple_trim_to_playhead(false, cx),
             "prevedit" => self.jump_to_edit_point(false, cx),
@@ -6497,6 +6508,10 @@ impl Studio {
                     ("shake", "shake"),
                     ("spin", "spin"),
                     ("bounce_in", "bounce"),
+                    ("typewriter", "typewriter"),
+                    ("fade_up", "fade up"),
+                    ("slide_in_left", "slide in"),
+                    ("rotate_in", "rotate in"),
                 ] {
                     let clip_id_anim = clip_id.clone();
                     anim_row = anim_row.child(
