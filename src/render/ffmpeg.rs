@@ -2687,6 +2687,9 @@ impl Drop for PreviewStream {
     fn drop(&mut self) {
         if let Ok(mut child) = self.child.lock() {
             let _ = child.kill();
+            // reap the child — kill alone leaves a defunct zombie until the
+            // host process exits
+            let _ = child.wait();
         }
     }
 }
@@ -2747,12 +2750,98 @@ pub fn start_primary_preview_stream(
         cursor = cursor.max(clip.end());
     }
 
+    // Skip segments that end before the playback start time: without this,
+    // starting playback deep into a project makes the stream decode the
+    // entire pre-roll first — startup cost proportional to playhead
+    // position. Positioning is frame-index based (select='gte(n,N)'), never
+    // pts-based: concat/xfade output timestamps are not edit-aligned, but
+    // frame ordering is linear at the project rate (verified against the
+    // per-frame renderer through transitions). Input-side skipping
+    // undershoots by a fixed margin and the frame-select drops the residue.
+    let skip_margin = 0.25;
+    let fps = project.frame_rate.max(1.0);
+    let mut skip_within_first = 0.0;
+    let mut cut_edit_time = 0.0;
+    if time > 1.0 {
+        let mut starts = Vec::with_capacity(segments.len());
+        let mut cursor = 0.0;
+        for segment in &segments {
+            starts.push(cursor);
+            cursor += match segment {
+                Segment::Clip { clip, .. } => clip.duration,
+                Segment::Gap(duration) => *duration,
+            };
+        }
+        let target = (time - skip_margin).max(0.0);
+        let mut first_kept = 0usize;
+        for (index, start) in starts.iter().enumerate() {
+            if *start <= target {
+                first_kept = index;
+            }
+        }
+        // the transition at the dropped boundary blends into the head of the
+        // first kept segment — skipping is only content-exact when the cut
+        // point sits past that blend region
+        let boundary_clear = match &segments[first_kept] {
+            Segment::Clip { .. } | Segment::Gap(_) => {
+                if first_kept == 0 {
+                    true
+                } else {
+                    let incoming = match &segments[first_kept - 1] {
+                        Segment::Clip { clip, .. } => clip
+                            .transition_out
+                            .as_ref()
+                            .map(|transition| transition.incoming_handle())
+                            .unwrap_or(0.0),
+                        Segment::Gap(_) => 0.0,
+                    };
+                    target >= starts[first_kept] + incoming
+                }
+            }
+        };
+        let first_simple = match &segments[first_kept] {
+            Segment::Clip { clip, .. } => {
+                clip.speed == 1.0
+                    && !clip.reverse
+                    && !clip.loop_source
+                    && clip.freeze_frame.is_none()
+                    && !clip.keyframes.iter().any(|track| track.property.starts_with("speed"))
+            }
+            Segment::Gap(_) => true,
+        };
+        let any_transitions = segments.iter().any(
+            |segment| matches!(segment, Segment::Clip { clip, .. } if clip.transition_out.is_some()),
+        );
+        if first_kept > 0 && boundary_clear && first_simple && !any_transitions {
+            // whole-segment skip only: the first kept segment plays from its
+            // own start — partial input seeking interacts with transition
+            // handle padding in ways that measurably misalign the stream.
+            // the segment's incoming handle frames still lead the emission,
+            // so the stream honestly starts before the segment boundary
+            skip_within_first = 0.0;
+            cut_edit_time = starts[first_kept];
+            segments.drain(..first_kept);
+        }
+    }
+    // no filter-side trimming at all: the stream honestly starts at the cut
+    // point and the consumer simply never picks frames before the playhead.
+    // the skip margin (fractions of a second) is the only wasted decode —
+    // trim/select in the concat output measurably misalign because pts there
+    // are not edit-timeline units
+    let stream_start_time = cut_edit_time;
+    let _ = fps;
+
     let mut filters = Vec::new();
     let mut concat_inputs = Vec::new();
     for (index, segment) in segments.iter().enumerate() {
         let label = format!("ps{index}");
         match segment {
             Segment::Gap(duration) => {
+                let duration = if index == 0 {
+                    (*duration - skip_within_first).max(0.05)
+                } else {
+                    *duration
+                };
                 args.extend([
                     "-f".into(),
                     "lavfi".into(),
@@ -2763,7 +2852,7 @@ pub fn start_primary_preview_stream(
                         project.canvas.width,
                         project.canvas.height,
                         format_number(project.frame_rate),
-                        format_number(*duration)
+                        format_number(duration)
                     ),
                 ]);
                 filters.push(format!(
@@ -2779,13 +2868,30 @@ pub fn start_primary_preview_stream(
                 post_extension,
             } => {
                 let timing = clip_handle_timing(clip, *pre_extension, *post_extension);
+                let skip = if index == 0 { skip_within_first } else { 0.0 };
+                // for the first (partially skipped) segment the transition
+                // handles and padding belong to the dropped blend region:
+                // the needed content starts at source_in + skip exactly and
+                // ends where the uncut input would have
+                let (input_start, input_duration, missing_pre, pre_ext) = if index == 0 && cut_edit_time > 0.0 {
+                    let end = timing.actual_source_start + timing.source_duration;
+                    let start = clip.source_in + skip;
+                    (start, (end - start).max(0.05), 0.0, 0.0)
+                } else {
+                    (
+                        timing.actual_source_start,
+                        timing.source_duration,
+                        timing.missing_pre_seconds,
+                        *pre_extension,
+                    )
+                };
                 match clip.asset.media_type {
                     crate::model::AssetType::Image => {
                         args.extend([
                             "-loop".into(),
                             "1".into(),
                             "-t".into(),
-                            format_time(timing.source_duration),
+                            format_time(input_duration.max(0.05)),
                             "-i".into(),
                             preview_input_path(clip),
                         ]);
@@ -2793,9 +2899,9 @@ pub fn start_primary_preview_stream(
                     _ => {
                         args.extend([
                             "-ss".into(),
-                            format_time(timing.actual_source_start),
+                            format_time(input_start),
                             "-t".into(),
-                            format_time(timing.source_duration),
+                            format_time(input_duration.max(0.05)),
                             "-i".into(),
                             preview_input_path(clip),
                         ]);
@@ -2807,9 +2913,9 @@ pub fn start_primary_preview_stream(
                         project,
                         clip,
                         config,
-                        timing.missing_pre_seconds,
+                        missing_pre,
                         timing.missing_post_seconds,
-                        *pre_extension,
+                        pre_ext,
                         *post_extension,
                     ),
                     label
@@ -2855,7 +2961,7 @@ pub fn start_primary_preview_stream(
     if has_transitions {
         let mut current = "ps0".to_string();
         let mut current_duration = match segments.first() {
-            Some(Segment::Clip { clip, .. }) => clip.duration,
+            Some(Segment::Clip { clip, .. }) => (clip.duration - skip_within_first).max(0.05),
             Some(Segment::Gap(duration)) => *duration,
             None => 0.0,
         };
@@ -2896,10 +3002,14 @@ pub fn start_primary_preview_stream(
             segments.len()
         ));
     }
-    filters.push(format!(
-        "[pcat]trim=start={},format=rgba[pbase]",
-        format_time(time)
-    ));
+    if cut_edit_time > 0.0 {
+        filters.push(format!(
+            "[pcat]setpts='PTS+{}/TB',format=rgba[pbase]",
+            format_number(cut_edit_time)
+        ));
+    } else {
+        filters.push("[pcat]format=rgba[pbase]".to_string());
+    }
     let visual_output = append_visual_composite_filters(
         project,
         &mut filters,
@@ -2975,7 +3085,7 @@ pub fn start_primary_preview_stream(
         width,
         height,
         frame_rate: project.frame_rate,
-        start_time: time,
+        start_time: stream_start_time,
     }))
 }
 

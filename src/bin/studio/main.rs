@@ -16,7 +16,7 @@ use gpui::*;
 use rustcut::commands::{Command, CommandEngine};
 use rustcut::model::{AssetType, Project};
 use rustcut::render::ExportConfig;
-use rustcut::render::ffmpeg::render_preview_ppm;
+use rustcut::render::ffmpeg::{render_preview_ppm, start_primary_preview_stream, PreviewStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -193,6 +193,13 @@ struct Studio {
     loop_playback: bool,
     render_in_flight: bool,
     render_generation: u64,
+    // persistent ffmpeg decode streaming composited frames during 1x forward
+    // playback — the difference between a respawning-per-frame slideshow and
+    // actual realtime preview; killed on any discontinuity (seek, pause,
+    // edit, rate change, compare mode)
+    preview_stream: Option<PreviewStream>,
+    stream_frames: std::collections::BTreeMap<u64, Vec<u8>>,
+    stream_generation: u64,
     control_rx: std::sync::mpsc::Receiver<String>,
     opacity_slider: Entity<SliderState>,
     volume_slider: Entity<SliderState>,
@@ -349,6 +356,9 @@ impl Studio {
             audio_mix_dirty: true,
             _text_sub: text_sub,
             playback_anchor: None,
+            preview_stream: None,
+            stream_frames: std::collections::BTreeMap::new(),
+            stream_generation: 0,
             playback_rate: 1.0,
             loop_playback: false,
             render_in_flight: false,
@@ -459,7 +469,78 @@ impl Studio {
                                     this.playhead = raw.max(0.0);
                                 }
                             }
-                            this.render_preview_frame(cx);
+                            // persistent-stream playback: at 1x forward a
+                            // single ffmpeg decodes the whole composition
+                            // continuously — no per-frame process spawns.
+                            // Any discontinuity (seek/pause/edit/rate/compare)
+                            // falls back to the frame-at-a-time path.
+                            let stream_viable = this.playing
+                                && (this.playback_rate - 1.0).abs() < 0.001
+                                && !this.compare_view;
+                            if !stream_viable && this.preview_stream.is_some() {
+                                this.preview_stream = None;
+                                this.stream_frames.clear();
+                            }
+                            if this.preview_stream.is_some()
+                                && this.stream_generation != this.render_generation
+                            {
+                                this.preview_stream = None;
+                                this.stream_frames.clear();
+                            }
+                            if stream_viable && this.preview_stream.is_none() {
+                                let config = ExportConfig {
+                                    preview_scale: 0.5,
+                                    ..ExportConfig::default()
+                                };
+                                if let Ok(Some(stream)) = start_primary_preview_stream(
+                                    &this.project().clone(),
+                                    this.playhead,
+                                    &config,
+                                ) {
+                                    this.stream_generation = this.render_generation;
+                                    this.stream_frames.clear();
+                                    this.preview_stream = Some(stream);
+                                }
+                            }
+                            let mut streamed = false;
+                            if let Some(stream) = &this.preview_stream {
+                                while let Ok((index, bytes)) = stream.try_recv() {
+                                    this.stream_frames.insert(index, bytes);
+                                }
+                                let fps = stream.frame_rate.max(1.0);
+                                let start = stream.start_time;
+                                let width = stream.width;
+                                let height = stream.height;
+                                let cutoff = this.playhead - 0.75;
+                                this.stream_frames
+                                    .retain(|index, _| start + *index as f64 / fps > cutoff);
+                                let tolerance = 0.5 / fps;
+                                let lag_window = 4.0 / fps;
+                                let selected = this
+                                    .stream_frames
+                                    .iter()
+                                    .rfind(|(index, _)| {
+                                        let ft = start + **index as f64 / fps;
+                                        ft <= this.playhead + tolerance
+                                            && ft >= this.playhead - lag_window
+                                    })
+                                    .map(|(index, bytes)| (*index, bytes.clone()));
+                                if let Some((index, bytes)) = selected {
+                                    let frame_time = start + index as f64 / fps;
+                                    if (frame_time - this.preview_at).abs() > 0.001
+                                        && let Some(image) =
+                                            rgba_to_render_image(width, height, &bytes)
+                                    {
+                                        this.preview =
+                                            Some(gpui::ImageSource::Render(image));
+                                        this.preview_at = frame_time;
+                                        streamed = true;
+                                    }
+                                }
+                            }
+                            if !streamed {
+                                this.render_preview_frame(cx);
+                            }
                             // follow the playhead inside the actual viewport —
                             // a hardcoded width stops tracking early in wide
                             // windows and never tracks in narrow ones
@@ -484,6 +565,13 @@ impl Studio {
                         }
                     } else {
                         this.playback_anchor = None;
+                        // paused/stopped playback must reap the decode stream —
+                        // the viability sweep inside the playing branch never
+                        // runs once playback stops, leaking the ffmpeg process
+                        if this.preview_stream.is_some() {
+                            this.preview_stream = None;
+                            this.stream_frames.clear();
+                        }
                     }
                 });
                 if alive.is_err() {
@@ -804,6 +892,8 @@ impl Studio {
     }
 
     fn scrub_to(&mut self, time: f64, cx: &mut Context<Self>) {
+        self.preview_stream = None;
+        self.stream_frames.clear();
         self.stop_audio();
         self.playhead = time.clamp(0.0, self.duration());
         if self.playing {
@@ -10353,6 +10443,19 @@ fn merge_compare_ppm(before: &[u8], after: &[u8]) -> Option<Vec<u8>> {
     ppm.extend_from_slice(&merged);
     Some(ppm)
 }
+
+fn rgba_to_render_image(width: u32, height: u32, rgba: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    let mut data = image::RgbaImage::from_raw(width, height, rgba.to_vec())?;
+    // gpui frames are BGRA — swap the channels once here rather than asking
+    // ffmpeg for bgra so the stream stays consumer-neutral
+    for pixel in data.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Some(std::sync::Arc::new(gpui::RenderImage::new(
+        smallvec::SmallVec::from_elem(image::Frame::new(data), 1),
+    )))
+}
+
 
 fn ppm_to_render_image(ppm: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
     let (width, height, rgba) = parse_ppm_rgba(ppm)?;
