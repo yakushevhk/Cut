@@ -30,6 +30,22 @@ Any change to the export segment pipeline must bump `CACHE_SCHEMA_VERSION`
 in `src/render/ffmpeg.rs` — the segment cache keys on it, and a stale cache
 silently masks pipeline fixes.
 
+## Text overlay routing
+
+Text clips take one of two export paths. Plain static text is drawn with a
+direct drawtext pass over the composite (cheap). Text with rotation, a mask,
+or crop/mask keyframes routes through the full overlay input chain — a
+transparent canvas-sized input the text is rendered onto, then scaled,
+rotated, positioned, masked and alpha-modulated like any other layer. The
+direct path cannot express masks or crop animation, which is why the
+typewriter preset (an anchored rectangle mask widening via mask.width
+keyframes) only renders through the input chain. Crop itself cannot clip
+overlay layers in place — the cropped layer is re-centered by the overlay
+position expressions — so in-place reveals must use masks, not crop.
+Animated crop on overlay video uses per-frame crop filter expressions
+(the sendcmd approach was inert: command times are clip-local while export
+streams run on timeline time).
+
 ## Editing workflow coverage
 
 - **Word-by-word karaoke captions** — the words button next to transcribe

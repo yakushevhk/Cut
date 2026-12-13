@@ -60,8 +60,11 @@ undo/redo and validation, FFmpeg render pipeline, compositor.
 - **Chroma key** — green/blue-screen keying with similarity/blend/spill
   controls, compositing verified pixel-exact against manual ffmpeg chains.
 - **Animation presets** — one-click ken burns (iMovie-style slow
-  zoom+drift), fade/zoom/slide/rotate/spin/bounce/shake, synthesized
-  into ordinary editable keyframes.
+  zoom+drift), fade/zoom/slide/rotate/spin/bounce/shake/typewriter/
+  fade-up, synthesized into ordinary editable keyframes. Typewriter
+  reveals text left-to-right through an anchored rectangle mask
+  (widening mask.width keyframes) — verified pixel-exact in export:
+  hidden at the start, half-revealed mid-animation, full at the end.
 - **Filmstrip thumbnails** — video clips render per-second frame
   strips (trim/speed-aware, disk-cached per media), the media bin shows
   poster frames — the iMovie/CapCut visual language.
