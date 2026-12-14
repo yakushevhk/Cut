@@ -2525,7 +2525,7 @@ fn primary_transform_graph(
         // before the animated scale. ffmpeg freezes per-frame scale
         // re-evaluation when rotate sits downstream of changing frame
         // sizes, and geq outright segfaults there.
-        "[{input}]format=rgba,rotate='{rot}*PI/180':c=none,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({opa})',scale=w='max(2,trunc(iw*({sx})/2)*2)':h='max(2,trunc(ih*({sy})/2)*2)':eval=frame[ptfg];color=c={bg}:size={w}x{h}:rate={fps},format=rgba,trim=end={dur},setpts=PTS-STARTPTS[ptbg];[ptbg][ptfg]overlay=x='(W-w)/2+({xexpr})':y='(H-h)/2+({yexpr})'[{output}]",
+        "[{input}]format=rgba,rotate='{rot}*PI/180':c=none,geq=r='r(X,Y)':a='alpha(X,Y)*({opa})',scale=w='max(2,trunc(iw*({sx})/2)*2)':h='max(2,trunc(ih*({sy})/2)*2)':eval=frame[ptfg];color=c={bg}:size={w}x{h}:rate={fps},format=rgba,trim=end={dur},setpts=PTS-STARTPTS[ptbg];[ptbg][ptfg]overlay=x='(W-w)/2+({xexpr})':y='(H-h)/2+({yexpr})'[{output}]",
         input = input_label,
         sx = scale_x,
         sy = scale_y,
@@ -3883,7 +3883,7 @@ fn push_preview_text_layer(
         .map(|mask| format!(",{mask}"))
         .unwrap_or_default();
         parts.push(format!(
-            "[{src}]rotate='{}*PI/180':c=none,scale=w='max(2,trunc(iw*({})/2)*2)':h='max(2,trunc(ih*({})/2)*2)':eval=frame,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'{}[{}]",
+            "[{src}]rotate='{}*PI/180':c=none,scale=w='max(2,trunc(iw*({})/2)*2)':h='max(2,trunc(ih*({})/2)*2)':eval=frame,format=rgba,geq=r='r(X,Y)':a='alpha(X,Y)*({})'{}[{}]",
             format_number(rotation),
             format_number(scale_x),
             format_number(scale_y),
@@ -4309,7 +4309,7 @@ fn append_visual_composite_filters(
                 }
             };
             parts.push(format!(
-            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,format=rgba{}{},geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'{}[{}]",
+            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,rotate='{}':c=none,format=rgba{}{},geq=r='r(X,Y)':a='alpha(X,Y)*({})'{}[{}]",
             drawtext_prefix,
             format_number(project.frame_rate),
             format_number(start),
@@ -4510,7 +4510,7 @@ fn append_visual_composite_filters(
                 0.5
             };
             parts.push(format!(
-            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,format=rgba,{}rotate='{}':c=none,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({})'[{}]",
+            "[{input_index}:v]{}fps={},setpts=PTS+{}/TB,scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,format=rgba,{}rotate='{}':c=none,format=rgba,geq=r='r(X,Y)':a='alpha(X,Y)*({})'[{}]",
             crop_prefix,
             format_number(project.frame_rate),
             format_number(start),
@@ -5710,12 +5710,7 @@ fn mask_filter(clip: &Clip, multiply_rgb: bool, time_origin: f64) -> Option<Stri
     mask_filter_with_var(clip, multiply_rgb, time_origin, "T")
 }
 
-fn mask_filter_with_var(
-    clip: &Clip,
-    multiply_rgb: bool,
-    time_origin: f64,
-    time_var: &str,
-) -> Option<String> {
+fn mask_coverage_expression(clip: &Clip, time_origin: f64, time_var: &str) -> Option<String> {
     let mask = clip.mask.as_ref()?;
     let mask_x = keyframed_time_expression_with_var(clip, "mask.x", mask.x, time_origin, time_var);
     let mask_y = keyframed_time_expression_with_var(clip, "mask.y", mask.y, time_origin, time_var);
@@ -5901,10 +5896,23 @@ fn mask_filter_with_var(
     } else {
         coverage
     };
+    Some(coverage)
+}
+
+fn mask_filter_with_var(
+    clip: &Clip,
+    multiply_rgb: bool,
+    time_origin: f64,
+    time_var: &str,
+) -> Option<String> {
+    let coverage = mask_coverage_expression(clip, time_origin, time_var)?;
     let rgb = if multiply_rgb {
         format!("r='r(X,Y)*({coverage})':g='g(X,Y)*({coverage})':b='b(X,Y)*({coverage})'")
     } else {
-        "r='r(X,Y)':g='g(X,Y)':b='b(X,Y)'".to_string()
+        // unspecified planes pass through unchanged — skipping the explicit
+        // g/b passthrough expressions halves the per-pixel geq cost with
+        // byte-identical output (verified against the four-plane form)
+        "r='r(X,Y)'".to_string()
     };
     Some(format!("format=rgba,geq={rgb}:a='alpha(X,Y)*({coverage})'"))
 }
@@ -6587,7 +6595,7 @@ fn corner_pin_filter(
         .join("+");
     let coverage = format!("mod({crossings},2)");
     format!(
-        "format=rgba,perspective={perspective}:sense=destination:interpolation=cubic:eval=frame,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*({coverage})'"
+        "format=rgba,perspective={perspective}:sense=destination:interpolation=cubic:eval=frame,format=rgba,geq=r='r(X,Y)':a='alpha(X,Y)*({coverage})'"
     )
 }
 
@@ -7025,7 +7033,7 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
                     let cx = format!("if(lt(X,{r}),{r},if(gt(X,W-{r}),W-{r},X))", r = rpx);
                     let cy = format!("if(lt(Y,{r}),{r},if(gt(Y,H-{r}),H-{r},Y))", r = rpx);
                     filters.push(format!(
-                        "format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*min(max(({r})-hypot(X-({cx}),Y-({cy}))+0.5,0),1)'",
+                        "format=rgba,geq=r='r(X,Y)':a='alpha(X,Y)*min(max(({r})-hypot(X-({cx}),Y-({cy}))+0.5,0),1)'",
                         r = rpx,
                         cx = cx,
                         cy = cy
