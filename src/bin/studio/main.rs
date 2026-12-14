@@ -6381,6 +6381,28 @@ impl Studio {
                                         .w(px(img_w))
                                         .h(px(img_h)),
                                 )
+                                .when(self.compare_view, |el| {
+                                    // corner labels make the split read
+                                    // without remembering which side is which
+                                    let chip = |text: &str, left: bool| {
+                                        let chip_div = div()
+                                            .absolute()
+                                            .top(px(6.0))
+                                            .px_1()
+                                            .rounded(px(2.0))
+                                            .bg(hsla(0.0, 0.0, 0.0, 0.6))
+                                            .text_xs()
+                                            .text_color(gpui::white().opacity(0.85))
+                                            .child(text.to_string());
+                                        if left {
+                                            chip_div.left(px(6.0))
+                                        } else {
+                                            chip_div.left(px(img_w / 2.0 + 6.0))
+                                        }
+                                    };
+                                    el.child(chip("original", true))
+                                        .child(chip("graded", false))
+                                })
                                 .when(self.guide_mode > 0, |el| {
                                     // OpenCut-style composition guides over the
                                     // preview: thirds grid, center crosshair,
@@ -9057,7 +9079,11 @@ impl Studio {
                         .top(px(0.0))
                         .text_xs()
                         .text_color(tick_color)
-                        .child(format!("{mark_time:.0}s")),
+                        .child(if mark_time >= 60.0 {
+                            format!("{}:{:02}", (mark_time / 60.0).floor() as u32, mark_time % 60.0)
+                        } else {
+                            format!("{mark_time:.0}s")
+                        }),
                 );
             mark_time += mark_step;
         }
