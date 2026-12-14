@@ -9491,25 +9491,31 @@ impl Studio {
                     let locked_t = track.locked;
                     let track_solo = track.solo;
                     headers = headers.child(
-                        h_flex()
+                        v_flex()
                             .w_full()
                             .h(px(track_height))
-                            .px_2()
-                            .gap_1()
-                            .items_center()
+                            .px_1()
+                            .gap(px(2.0))
+                            .justify_center()
                             .border_b_1()
                             .border_color(theme.border)
                             .bg(theme.sidebar)
                             .child(
                                 div()
-                                    .flex_1()
+                                    .flex_none()
+                                    .w_full()
                                     .text_xs()
-                                    .text_color(theme.foreground)
+                                    .text_color(theme.muted_foreground)
                                     .whitespace_nowrap()
                                     .overflow_hidden()
                                     .child(track.name.clone()),
                             )
                             .child(
+                                h_flex()
+                                    .w_full()
+                                    .gap_1()
+                                    .items_center()
+                                    .child(
                                 Button::new(format!("mute-{}", track.id))
                                     .label(if muted { "M·" } else { "M" })
                                     .tooltip("mute track audio")
@@ -9538,7 +9544,6 @@ impl Studio {
                             .child(
                                 Button::new(format!("vis-{}", track.id))
                                     .label(if visible { "V" } else { "V·" })
-                                    .tooltip("show / hide track")
                                     .tooltip("show / hide track")
                                     .xsmall()
                                     .when(!visible, |b| b.primary())
@@ -9767,6 +9772,7 @@ impl Studio {
                                             );
                                         }
                                     })),
+                            )
                             ),
                     );
                 }
