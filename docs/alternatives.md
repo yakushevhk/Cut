@@ -33,9 +33,10 @@ Mature FFmpeg-based editor. Notable features beyond Cut's set:
 
 - **webcam/audio capture directly into the editor** — adopted: screen
   recording landed as a studio feature (see below)
-- network stream playback (HTTP/HLS/RTMP) — roadmap candidate
-- Lottie/Rive animation import — roadmap candidate
-- ASS/SSA subtitle import — we cover SRT/VTT
+- network stream playback (HTTP/HLS/RTMP) — shipped (see table below)
+- Lottie animation import — shipped; Rive remains unadopted (no mature
+  Rust runtime)
+- ASS/SSA subtitle import — shipped alongside SRT/VTT
 
 ## Kdenlive (KDE/kdenlive, GPL)
 

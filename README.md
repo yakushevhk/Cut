@@ -229,6 +229,8 @@ The generated `out/demo.project.json` is the current schema example.
 ## Architecture documents
 
 - `docs/architecture.md` — implementation architecture and phase plan
+- `docs/alternatives.md` — peer-editor feature research (OpenCut, Shotcut,
+  Kdenlive, Olive): what was adopted, what remains
 - `docs/capcut-editor-map.md` — reverse-engineered CapCut object/transaction/export model mapped into Cut implementation tickets
 
 ## Clean-room boundary
