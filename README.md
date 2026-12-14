@@ -182,9 +182,10 @@ cargo run --bin studio -- examples/demo/demo.project.json
 ```
 
 Cut Studio is the primary interface — composited streaming preview,
-interactive timeline, visual keyframe curve editor, inspector, scopes,
-mixer and non-blocking export, documented in
-[docs/studio.md](docs/studio.md). An older egui research UI remains
+interactive timeline, visual keyframe curve editor, inspector,
+compare view and non-blocking export, documented in
+[docs/studio.md](docs/studio.md). Scopes, mixer and the deep analysis
+tooling live in the egui research UI below. An older egui research UI remains
 available at `cargo run --bin rustcut_ui -- examples/showcase/showcase.project.json`;
 both share the same render pipeline.
 
