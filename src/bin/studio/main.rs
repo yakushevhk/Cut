@@ -151,7 +151,7 @@ struct Studio {
     context_menu: Option<(f32, f32, String)>,
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
-    dragging_kf: Option<(String, usize, usize)>,
+    dragging_kf: Option<(String, usize, usize, f64, f64, f64)>,
     snap_line: Option<f64>,
     marquee: Option<(f32, f32, f32, f32)>,
     press_pos: Option<(f32, f32)>,
@@ -6481,7 +6481,9 @@ impl Studio {
             .p_2()
             .gap_2()
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                let Some((clip_id, track_index, point_index)) = this.dragging_kf.clone() else {
+                let Some((clip_id, track_index, point_index, drag_tmax, drag_vmin, drag_vmax)) =
+                    this.dragging_kf.clone()
+                else {
                     return;
                 };
                 let bounds_key = format!("{}:{}", clip_id, track_index);
@@ -6512,25 +6514,9 @@ impl Studio {
                     this.dragging_kf = None;
                     return;
                 }
-                let tmax = track
-                    .points
-                    .last()
-                    .map(|p| p.time)
-                    .unwrap_or(clip.duration)
-                    .max(clip.duration)
-                    .max(0.001);
-                let (mut vmin, mut vmax) = (f64::INFINITY, f64::NEG_INFINITY);
-                for p in &track.points {
-                    vmin = vmin.min(p.value);
-                    vmax = vmax.max(p.value);
-                }
-                if (vmax - vmin).abs() < 1e-9 {
-                    vmin -= 0.5;
-                    vmax += 0.5;
-                }
-                let pad = (vmax - vmin) * 0.12;
-                vmin -= pad;
-                vmax += pad;
+                let tmax = drag_tmax;
+                let vmin = drag_vmin;
+                let vmax = drag_vmax;
                 let new_time = (frac * tmax).clamp(0.0, clip.duration.max(tmax));
                 let new_value = vmin + (1.0 - yfrac) * (vmax - vmin);
                 if let Some(point) = track.points.get_mut(point_index) {
@@ -6545,7 +6531,14 @@ impl Studio {
                     .iter()
                     .position(|p| (p.time - new_time).abs() < 1e-9 && (p.value - new_value).abs() < 1e-9)
                 {
-                    this.dragging_kf = Some((clip_id.clone(), track_index, new_index));
+                    this.dragging_kf = Some((
+                        clip_id.clone(),
+                        track_index,
+                        new_index,
+                        drag_tmax,
+                        drag_vmin,
+                        drag_vmax,
+                    ));
                 }
                 this.execute(
                     Command::SetKeyframes {
@@ -7607,8 +7600,18 @@ impl Studio {
                                                             }
                                                         }
                                                         if let Some((pi, _)) = best {
-                                                            this.dragging_kf =
-                                                                Some((clip_id_curve.clone(), track_index, pi));
+                                                            // freeze the mapping for
+                                                            // the whole drag — recomputing
+                                                            // it per move makes the point
+                                                            // chase its own tail
+                                                            this.dragging_kf = Some((
+                                                                clip_id_curve.clone(),
+                                                                track_index,
+                                                                pi,
+                                                                tmax,
+                                                                vmin,
+                                                                vmax,
+                                                            ));
                                                             return;
                                                         }
                                                     }
