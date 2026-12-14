@@ -155,6 +155,10 @@ struct Studio {
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
     dragging_kf: Option<(String, usize, usize, f64, f64, f64)>,
+    // (clip_id, track_index, right_point_index, handle 0|1) — bezier control
+    // handle drags keep the mapping simple because handles move in segment
+    // space, not absolute curve space
+    dragging_kf_handle: Option<(String, usize, usize, u8)>,
     snap_line: Option<f64>,
     marquee: Option<(f32, f32, f32, f32)>,
     press_pos: Option<(f32, f32)>,
@@ -323,6 +327,7 @@ impl Studio {
             ruler_bounds: None,
             dragging_clip: None,
             dragging_kf: None,
+            dragging_kf_handle: None,
             snap_line: None,
             marquee: None,
             press_pos: None,
@@ -6495,6 +6500,79 @@ impl Studio {
             .p_2()
             .gap_2()
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if let Some((h_clip, h_track, h_point, h_idx)) = this.dragging_kf_handle.clone() {
+                    let bounds_key = format!("{}:{}", h_clip, h_track);
+                    if let Some(bounds) = cx
+                        .try_global::<StudioBoundsStore>()
+                        .and_then(|store| store.0.get(&bounds_key).copied())
+                    {
+                        let x: f32 = (event.position.x - bounds.origin.x).into();
+                        let y: f32 = (event.position.y - bounds.origin.y).into();
+                        let frac = (x / 220.0).clamp(0.0, 1.0) as f64;
+                        let yfrac = (y / 48.0).clamp(0.0, 1.0) as f64;
+                        if let Some((_, clip)) = this
+                            .project()
+                            .find_clip(&h_clip)
+                            .map(|(t, c)| (t.clone(), c.clone()))
+                        {
+                            let mut keyframes = clip.keyframes.clone();
+                            if let Some(track) = keyframes.get_mut(h_track) {
+                                let tmax = track
+                                    .points
+                                    .last()
+                                    .map(|p| p.time)
+                                    .unwrap_or(clip.duration)
+                                    .max(clip.duration)
+                                    .max(0.001);
+                                let (mut vmin, mut vmax) = (f64::INFINITY, f64::NEG_INFINITY);
+                                for p in &track.points {
+                                    vmin = vmin.min(p.value);
+                                    vmax = vmax.max(p.value);
+                                }
+                                if (vmax - vmin).abs() < 1e-9 {
+                                    vmin -= 0.5;
+                                    vmax += 0.5;
+                                }
+                                let pad = (vmax - vmin) * 0.12;
+                                vmin -= pad;
+                                vmax += pad;
+                                let time = frac * tmax;
+                                let value = vmin + (1.0 - yfrac) * (vmax - vmin);
+                                if h_point > 0 && h_point < track.points.len() {
+                                    let (left_time, left_value, right_time, right_value) = {
+                                        let l = &track.points[h_point - 1];
+                                        let r = &track.points[h_point];
+                                        (l.time, l.value, r.time, r.value)
+                                    };
+                                    let span_t = (right_time - left_time).max(1e-9);
+                                    let span_v = right_value - left_value;
+                                    if span_v.abs() > 1e-9 {
+                                        let cx_rel = ((time - left_time) / span_t).clamp(0.0, 1.0);
+                                        let cy_rel = ((value - left_value) / span_v).clamp(-1.0, 2.0);
+                                        let point = &mut track.points[h_point];
+                                        let mut controls = point.bezier.unwrap_or([0.42, 0.0, 0.58, 1.0]);
+                                        if h_idx == 0 {
+                                            controls[0] = cx_rel;
+                                            controls[1] = cy_rel;
+                                        } else {
+                                            controls[2] = cx_rel;
+                                            controls[3] = cy_rel;
+                                        }
+                                        point.bezier = Some(controls);
+                                        this.execute(
+                                            Command::SetKeyframes {
+                                                clip_id: h_clip.clone(),
+                                                keyframes,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return;
+                }
                 let Some((clip_id, track_index, point_index, drag_tmax, drag_vmin, drag_vmax)) =
                     this.dragging_kf.clone()
                 else {
@@ -6565,8 +6643,9 @@ impl Studio {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if this.dragging_kf.is_some() {
+                    if this.dragging_kf.is_some() || this.dragging_kf_handle.is_some() {
                         this.dragging_kf = None;
+                        this.dragging_kf_handle = None;
                         cx.notify();
                     }
                 }),
@@ -7581,6 +7660,77 @@ impl Studio {
                                                 }
                                                 // hit-test: grab a point within
                                                 // 8px before treating it as a scrub
+                                                if let Some((_, clip)) = this
+                                                    .project()
+                                                    .find_clip(&clip_id_curve)
+                                                    .map(|(t, c)| (t.clone(), c.clone()))
+                                                {
+                                                    // bezier control handles win the
+                                                    // hit-test — they sit close to
+                                                    // their owner points but mean a
+                                                    // different edit
+                                                    if let Some(track) = clip.keyframes.get(track_index) {
+                                                        let (mut vmin, mut vmax) = (f64::INFINITY, f64::NEG_INFINITY);
+                                                        for p in &track.points {
+                                                            vmin = vmin.min(p.value);
+                                                            vmax = vmax.max(p.value);
+                                                        }
+                                                        if (vmax - vmin).abs() < 1e-9 {
+                                                            vmin -= 0.5;
+                                                            vmax += 0.5;
+                                                        }
+                                                        let pad = (vmax - vmin) * 0.12;
+                                                        vmin -= pad;
+                                                        vmax += pad;
+                                                        let click_time = frac * tmax;
+                                                        let click_val = vmin + (1.0 - yfrac) * (vmax - vmin);
+                                                        let mut grabbed = false;
+                                                        for pi in 1..track.points.len() {
+                                                            let right = &track.points[pi];
+                                                            if right.easing != rustcut::model::Easing::Bezier {
+                                                                continue;
+                                                            }
+                                                            let left = &track.points[pi - 1];
+                                                            let span_t = (right.time - left.time).max(1e-9);
+                                                            let span_v = right.value - left.value;
+                                                            if span_v.abs() < 1e-9 {
+                                                                continue;
+                                                            }
+                                                            let controls = right.bezier.unwrap_or([0.42, 0.0, 0.58, 1.0]);
+                                                            for (h_idx, cx_rel, cy_rel) in [(0u8, controls[0], controls[1]), (1u8, controls[2], controls[3])] {
+                                                                let ht = left.time + cx_rel.clamp(0.0, 1.0) * span_t;
+                                                                let hv = left.value + cy_rel * span_v;
+                                                                // clamp into the strip exactly like the
+                                                                // rasterizer does — overshooting handles
+                                                                // pin to the edge visually and must be
+                                                                // grabbable there
+                                                                let hx_px = (ht / tmax * 219.0).clamp(0.0, 219.0);
+                                                                let hy_frac = 1.0 - (hv - vmin) / (vmax - vmin);
+                                                                let hy_px = (hy_frac * 47.0).clamp(0.0, 47.0);
+                                                                let click_x_px = frac * 220.0;
+                                                                let click_y_px = yfrac * 48.0;
+                                                                let dx = hx_px - click_x_px;
+                                                                let dy = hy_px - click_y_px;
+                                                                if (dx * dx + dy * dy).sqrt() < 9.0 {
+                                                                    this.dragging_kf_handle = Some((
+                                                                        clip_id_curve.clone(),
+                                                                        track_index,
+                                                                        pi,
+                                                                        h_idx,
+                                                                    ));
+                                                                    grabbed = true;
+                                                                    break;
+                                                                }
+                                                            }
+                                                            if grabbed {
+                                                                break;
+                                                            }
+                                                        }
+                                                        if grabbed {
+                                                            return;
+                                                        }
+                                                    }
+                                                }
                                                 if let Some((_, clip)) = this
                                                     .project()
                                                     .find_clip(&clip_id_curve)
@@ -10786,6 +10936,55 @@ fn rasterize_keyframe_curve(
             }
             set_px(&mut buf, x, y, 96, 165, 250, 255);
             prev = Some((x, y));
+        }
+    }
+    // bezier control handles: the right point's controls govern each
+    // segment — draw tangent lines from both endpoints plus draggable
+    // handle dots, mirroring how CapCut/Resolve expose curve editing
+    let mut line = |buf: &mut [u8], x0: usize, y0: usize, x1: usize, y1: usize, r: u8, g: u8, b: u8| {
+        let steps = (x1 as i32 - x0 as i32).abs().max((y1 as i32 - y0 as i32).abs()).max(1) as usize;
+        for step in 0..=steps {
+            let frac = step as f64 / steps as f64;
+            let lx = (x0 as f64 + (x1 as f64 - x0 as f64) * frac).round() as usize;
+            let ly = (y0 as f64 + (y1 as f64 - y0 as f64) * frac).round() as usize;
+            if lx < w && ly < h {
+                set_px(buf, lx, ly, r, g, b, 255);
+            }
+        }
+    };
+    for pair in points.windows(2) {
+        let (left, right) = (&pair[0], &pair[1]);
+        if right.easing != rustcut::model::Easing::Bezier {
+            continue;
+        }
+        let controls = right.bezier.unwrap_or([0.42, 0.0, 0.58, 1.0]);
+        let span_t = (right.time - left.time).max(1e-9);
+        let span_v = right.value - left.value;
+        if span_v.abs() < 1e-9 {
+            continue;
+        }
+        let h1x = x_of(left.time + controls[0].clamp(0.0, 1.0) * span_t);
+        let h1y = y_of(left.value + controls[1] * span_v);
+        let h2x = x_of(left.time + controls[2].clamp(0.0, 1.0) * span_t);
+        let h2y = y_of(left.value + controls[3] * span_v);
+        let (lx, ly) = (x_of(left.time), y_of(left.value));
+        let (rx, ry) = (x_of(right.time), y_of(right.value));
+        line(&mut buf, lx, ly, h1x, h1y, 150, 150, 160);
+        line(&mut buf, rx, ry, h2x, h2y, 150, 150, 160);
+        for (hx, hy) in [(h1x, h1y), (h2x, h2y)] {
+            for dy in -1i32..=1 {
+                for dx in -1i32..=1 {
+                    set_px(
+                        &mut buf,
+                        (hx as i32 + dx).max(0) as usize,
+                        (hy as i32 + dy).max(0) as usize,
+                        250,
+                        180,
+                        60,
+                        255,
+                    );
+                }
+            }
         }
     }
     // keyframe dots

@@ -324,6 +324,13 @@ easing (lin/in/out/io/bez/hold), delete points individually. Tracks vanish
 when their last point goes. Previously keyframes were effectively
 write-only — created at the playhead but impossible to inspect or adjust.
 
+Points eased `bez` expose draggable bezier control handles on the strip —
+orange dots tied to the segment endpoints by tangent lines, like CapCut's
+curve editor. Dragging a handle reshapes the segment live through the same
+cubic-bezier evaluator the export uses; handles that overshoot the strip
+pin to its edge and stay grabbable there, and handle drags coalesce into
+the same single undo step as point drags.
+
 ![keyframe editor](screenshots/studio-keyframe-editor.webp)
 
 ## Filler-word cutting
