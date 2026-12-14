@@ -2809,15 +2809,7 @@ pub fn start_primary_preview_stream(
             }
             Segment::Gap(_) => true,
         };
-        // transition-bearing projects stream from zero: skipping segments
-        // shifts the composited pts base, and the xfade/overlay framesync
-        // interaction mis-paces frames in that configuration (verified
-        // numerically against export ground truth 2025-12). transition-free
-        // projects skip cleanly.
-        let any_transitions = segments.iter().any(
-            |segment| matches!(segment, Segment::Clip { clip, .. } if clip.transition_out.is_some()),
-        );
-        if first_kept > 0 && boundary_clear && first_simple && !any_transitions {
+        if first_kept > 0 && boundary_clear && first_simple {
             // whole-segment skip only: the first kept segment plays from its
             // own start — partial input seeking interacts with transition
             // handle padding in ways that measurably misalign the stream.
@@ -3027,15 +3019,20 @@ pub fn start_primary_preview_stream(
         first_overlay_input,
         config,
     );
+    // zero-base the output timestamps before the muxer: the edit-unit pts
+    // shift needed for overlay compositing leaves a gap before the first
+    // frame, and the rawvideo muxer fills gaps with clones of the first
+    // frame — freezing the head of the stream and shifting every position.
+    // content order is unaffected; frame indices are positional here anyway
     if (config.preview_scale - 1.0).abs() > 0.000_001 {
         let scale = config.preview_scale.clamp(0.1, 1.0);
         filters.push(format!(
-            "[{visual_output}]scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',format=rgba[pout]",
+            "[{visual_output}]scale='trunc(iw*{})/2*2':'trunc(ih*{})/2*2',setpts=PTS-STARTPTS,format=rgba[pout]",
             format_number(scale),
             format_number(scale)
         ));
     } else {
-        filters.push(format!("[{visual_output}]format=rgba[pout]"));
+        filters.push(format!("[{visual_output}]setpts=PTS-STARTPTS,format=rgba[pout]"));
     }
     args.extend([
         "-filter_complex".into(),
