@@ -3940,8 +3940,27 @@ fn push_preview_text_layer(
         )
         .map(|mask| format!(",{mask}"))
         .unwrap_or_default();
+        // Crop and effect filters apply to the rasterized text before the
+        // rotate/scale transform, mirroring the media-overlay prefilter
+        // order — preview text now shows the same blur/pixelate/color
+        // effects export produces instead of silently dropping them.
+        let mut fx_input = src.clone();
+        let mut prefilters: Vec<String> = Vec::new();
+        if let Some(crop) = animated_crop_filter(clip, project.frame_rate) {
+            prefilters.push(crop);
+        }
+        prefilters.extend(preview_effect_filters(
+            clip,
+            time - clip.timeline_start,
+            project.frame_rate,
+        ));
+        if !prefilters.is_empty() {
+            let fxout = format!("pvtfx{index}");
+            parts.push(format!("[{fx_input}]{}[{}]", prefilters.join(","), fxout));
+            fx_input = fxout;
+        }
         parts.push(format!(
-            "[{src}]rotate='{}*PI/180':c=none,scale=w='max(2,trunc(iw*({})/2)*2)':h='max(2,trunc(ih*({})/2)*2)':eval=frame,format=rgba,geq=r='r(X,Y)':a='alpha(X,Y)*({})'{}[{}]",
+            "[{fx_input}]rotate='{}*PI/180':c=none,scale=w='max(2,trunc(iw*({})/2)*2)':h='max(2,trunc(ih*({})/2)*2)':eval=frame,format=rgba,geq=r='r(X,Y)':a='alpha(X,Y)*({})'{}[{}]",
             format_number(rotation),
             format_number(scale_x),
             format_number(scale_y),

@@ -50,9 +50,11 @@ Preview parity: text overlays with masks, effects or crop render through
 the rasterized preview path, where the mask coverage expression evaluates
 its keyframe curves at the requested timeline instant substituted as a
 constant — a typewriter reveal animates identically in preview and export
-(verified: half-revealed at mid-animation in both). Effect and crop
-filtering on preview text is not yet applied — export remains the source
-of truth for those.
+(verified: half-revealed at mid-animation in both). Crop and effect
+filters on preview text apply as rasterization prefilters in the same
+order the media-overlay chain uses, so blurred or pixelated titles
+soften identically in both pipelines (regression test
+`preview_applies_effects_to_text_clips` measures edge softening).
 
 ## Editing workflow coverage
 

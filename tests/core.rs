@@ -5853,3 +5853,79 @@ fn reframe_tracks_moving_subject() {
     );
     let _ = std::fs::remove_file(media);
 }
+
+#[test]
+fn preview_applies_effects_to_text_clips() {
+    // Effect filters on text clips used to render in export but vanish in
+    // preview — the rasterized text chain skipped the effect prefilter
+    // stage. A blurred title must soften identically in both pipelines:
+    // measured as fewer pure-white edge pixels than the clean render.
+    fn build(blur: bool) -> rustcut::model::Project {
+        let mut project = rustcut::model::Project::new("t", "t", 1280, 720, 30.0);
+        let mut text = rustcut::model::Clip::new_text("t1", "EFFECT", 0.0, 2.0);
+        let mut style = rustcut::model::TextStyle::default();
+        style.font_size = 100.0;
+        text.text_style = Some(style);
+        if blur {
+            text.effects.push(rustcut::model::Effect {
+                id: "fx".into(),
+                kind: rustcut::model::EffectKind::Blur,
+                enabled: true,
+                params: serde_json::json!({"sigma": 8.0}),
+            });
+        }
+        let mut track = rustcut::model::Track {
+            id: "tv".into(),
+            name: "v".into(),
+            kind: rustcut::model::TrackKind::Video,
+            muted: false,
+            visible: true,
+            solo: false,
+            locked: false,
+            volume: 1.0,
+            volume_keyframes: Vec::new(),
+            ducking: 0.0,
+            height: 42.0,
+            clips: vec![rustcut::model::Clip::new_media(
+                "base",
+                "",
+                rustcut::model::AssetType::Generated,
+                0.0,
+                2.0,
+            )],
+        };
+        track.clips[0].color = Some("black".into());
+        let mut text_track = track.clone();
+        text_track.id = "tt".into();
+        text_track.kind = rustcut::model::TrackKind::Text;
+        text_track.clips = vec![text];
+        project.tracks.push(track);
+        project.tracks.push(text_track);
+        project
+    }
+    fn white_pixels(project: &rustcut::model::Project) -> (usize, Vec<u8>) {
+        let ppm = rustcut::render::render_preview_ppm(
+            project,
+            1.0,
+            &rustcut::render::ExportConfig::default(),
+        )
+        .expect("preview renders");
+        let mut parts = ppm.splitn(4, |b| *b == b'\n');
+        parts.next(); parts.next(); parts.next();
+        let data = parts.next().expect("raster").to_vec();
+        let whites = data
+            .as_chunks::<3>().0
+            .iter()
+            .filter(|px| px[0] > 240 && px[1] > 240 && px[2] > 240)
+            .count();
+        (whites, data)
+    }
+    let (clean_whites, clean_data) = white_pixels(&build(false));
+    let (blurred_whites, blurred_data) = white_pixels(&build(true));
+    assert!(clean_whites > 500, "clean text should have solid white core");
+    assert!(
+        blurred_whites < clean_whites * 3 / 4,
+        "blur must soften edges: clean {clean_whites} vs blurred {blurred_whites}"
+    );
+    assert_ne!(clean_data, blurred_data, "effect must change the raster");
+}
