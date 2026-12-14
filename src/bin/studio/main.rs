@@ -4405,6 +4405,7 @@ impl Studio {
                 }
             }
             "zoomin" => self.px_per_second = (self.px_per_second * 1.25).min(400.0),
+            "zoomout" => self.px_per_second = (self.px_per_second / 1.25).max(2.0),
             "scroll" => {
                 if let Some(delta) = parts.next().and_then(|v| v.parse::<f32>().ok()) {
                     self.timeline_scroll = (self.timeline_scroll + delta).max(0.0);
