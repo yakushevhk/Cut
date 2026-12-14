@@ -7524,6 +7524,49 @@ impl Studio {
                                                 else {
                                                     return;
                                                 };
+                                                // shift+click inserts a point on the
+                                                // envelope — value sampled from the
+                                                // curve itself so the shape is
+                                                // unchanged until the user drags it
+                                                if event.modifiers.shift {
+                                                    if let Some((_, clip)) = this
+                                                        .project()
+                                                        .find_clip(&clip_id_curve)
+                                                        .map(|(t, c)| (t.clone(), c.clone()))
+                                                    {
+                                                        let mut keyframes = clip.keyframes.clone();
+                                                        if let Some(track) = keyframes.get_mut(track_index) {
+                                                            let t = (frac * tmax).clamp(0.0, tmax);
+                                                            let v = rustcut::animation::sample_keyframes(
+                                                                &track.points,
+                                                                t,
+                                                            )
+                                                            .unwrap_or(click_fallback_value(track));
+                                                            let easing = track
+                                                                .points
+                                                                .first()
+                                                                .map(|p| p.easing.clone())
+                                                                .unwrap_or(rustcut::model::Easing::Linear);
+                                                            track.points.push(rustcut::model::Keyframe {
+                                                                time: t,
+                                                                value: v,
+                                                                easing,
+                                                                bezier: None,
+                                                            });
+                                                            track.points.sort_by(|a, b| {
+                                                                a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal)
+                                                            });
+                                                            this.execute(
+                                                                Command::SetKeyframes {
+                                                                    clip_id: clip_id_curve.clone(),
+                                                                    keyframes,
+                                                                },
+                                                                cx,
+                                                            );
+                                                        }
+                                                    }
+                                                    return;
+                                                }
                                                 // hit-test: grab a point within
                                                 // 8px before treating it as a scrub
                                                 if let Some((_, clip)) = this
@@ -10642,6 +10685,11 @@ fn ensure_studio_bounds_store(cx: &mut App) {
     if cx.try_global::<StudioBoundsStore>().is_none() {
         cx.set_global(StudioBoundsStore(std::collections::HashMap::new()));
     }
+}
+
+
+fn click_fallback_value(track: &rustcut::model::KeyframeTrack) -> f64 {
+    track.points.first().map(|p| p.value).unwrap_or(0.0)
 }
 
 fn rasterize_keyframe_curve(
