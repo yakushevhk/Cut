@@ -7881,8 +7881,6 @@ impl Studio {
                                                         let pad = (vmax - vmin) * 0.12;
                                                         vmin -= pad;
                                                         vmax += pad;
-                                                        let click_time = frac * tmax;
-                                                        let click_val = vmin + (1.0 - yfrac) * (vmax - vmin);
                                                         let mut grabbed = false;
                                                         for pi in 1..track.points.len() {
                                                             let right = &track.points[pi];
@@ -11161,7 +11159,7 @@ fn rasterize_keyframe_curve(
     // bezier control handles: the right point's controls govern each
     // segment — draw tangent lines from both endpoints plus draggable
     // handle dots, mirroring how CapCut/Resolve expose curve editing
-    let mut line = |buf: &mut [u8], x0: usize, y0: usize, x1: usize, y1: usize, r: u8, g: u8, b: u8| {
+    let line = |buf: &mut [u8], x0: usize, y0: usize, x1: usize, y1: usize, r: u8, g: u8, b: u8| {
         let steps = (x1 as i32 - x0 as i32).abs().max((y1 as i32 - y0 as i32).abs()).max(1) as usize;
         for step in 0..=steps {
             let frac = step as f64 / steps as f64;
