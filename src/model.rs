@@ -219,6 +219,10 @@ fn default_shadow_color() -> String {
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+/// Photoshop-style layer blend modes. `Normal` is source-over alpha
+/// compositing; the rest are separable channel math applied before the
+/// alpha merge — matching both ffmpeg's blend filter modes and the CPU
+/// compositor's implementation, which are validated against each other.
 pub enum BlendMode {
     #[default]
     Normal,
@@ -276,6 +280,10 @@ pub enum MaskKind {
 /// An alpha mask limiting where a clip is visible. Rectangle, ellipse
 /// and freeform polygon kinds, with feather, rotation and inversion.
 /// Unlike crop, masks reveal in place — the layer keeps its position.
+/// Alpha mask: geometric shape plus feathering, optionally keyframed.
+/// `inverted` flips coverage after feathering rather than negating the
+/// shape, so a feathered inverted mask keeps a smooth zero at the shape
+/// boundary instead of a hard line.
 pub struct Mask {
     pub kind: MaskKind,
     pub x: f64,
@@ -416,6 +424,12 @@ impl Transition {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+/// Transition shapes. Each variant maps to exactly one ffmpeg xfade
+/// name where ffmpeg has a native equivalent; the rest are implemented
+/// as blend-graph combinations. Adding a kind means updating the ffmpeg
+/// mapping, the GPU compositor, and the validation matrix together —
+/// the three paths must stay pixel-compatible or preview drifts from
+/// export.
 pub enum TransitionKind {
     FadeBlack,
     FadeWhite,
@@ -529,6 +543,15 @@ fn default_true() -> bool {
 /// `duration`; `source_start`/`source_end` trim into the source media.
 /// Speed, reverse, transform, crop, effects, masks, keyframes and the
 /// outbound transition all live here.
+/// One piece of media (or generated content) placed on the timeline.
+///
+/// Time bookkeeping uses three coordinate spaces the whole codebase must
+/// not confuse: **timeline** time (where the clip sits in the project),
+/// **source** time (where in the media the content comes from, `in_point`
+/// relative), and **composition** time (what a viewer sees, speed-mapped).
+/// `speed` rescales source consumption without moving the timeline bounds;
+/// keyframes on animatable properties are stored in clip-local timeline
+/// seconds and retimed by commands when the clip's timing changes.
 pub struct Clip {
     pub id: String,
     #[serde(default)]
@@ -839,6 +862,12 @@ impl EffectKind {
 /// Animated values for one dot-separated property path
 /// (e.g. `transform.scale`, `mask.width`, `effects.0.params.strength`),
 /// each point carrying an easing curve.
+/// Animated property envelope: ordered keyframes with per-segment
+/// easing. Evaluation is monotonic in time — hold segments step at their
+/// keyframe, bezier segments use the control points as velocity shaping
+/// rather than spatial curves. Values are plain f64 regardless of the
+/// property; the consumer interprets scale (opacity 0..1, rotation
+/// degrees, position pixels).
 pub struct KeyframeTrack {
     pub property: String,
     pub points: Vec<Keyframe>,

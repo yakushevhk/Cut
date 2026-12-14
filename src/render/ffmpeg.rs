@@ -1122,6 +1122,14 @@ fn render_cached_segment(
     result
 }
 
+/// The export driver. Pipeline order, each stage transforming ffmpeg
+/// args or intermediate files: (1) freeze-frame expansion, (2) stream-copy
+/// eligibility probe — one untouched clip exports without re-encoding,
+/// (3) cached per-segment rendering so unchanged clips never re-render
+/// across exports, (4) concatenation or the full filter program for
+/// everything else, (5) audio mixing with per-track ducking and effects,
+/// (6) chapters/subtitles/color metadata muxing. Cancellation is polled
+/// between stages and inside ffmpeg itself via SIGKILL on the child.
 fn export_inner(
     project: &Project,
     clips: &[Clip],
@@ -1415,6 +1423,10 @@ fn export_inner(
     })
 }
 
+/// LRU eviction for the segment cache by file mtime. The cache is the
+/// reason iterating on one clip of a long timeline doesn't re-render the
+/// world, so eviction stays generous — the bound exists for disk-space
+/// politeness, not correctness.
 fn prune_render_cache(cache_dir: &Path, maximum_bytes: u64) {
     let Ok(entries) = fs::read_dir(cache_dir) else {
         return;
@@ -1939,6 +1951,10 @@ fn trim_export_range(output: &Path, work: &Path, config: &ExportConfig) -> Resul
     run_ffmpeg(&args, "export range trim")
 }
 
+/// Flattens compound clips (nested timelines) into renderable media by
+/// pre-rendering each unique compound to a cached intermediate once.
+/// Recursion depth is bounded — a compound may contain compounds, but
+/// cycles are rejected at validation before this ever runs.
 fn prepare_compound_clips(
     project: &mut Project,
     work: &Path,
@@ -2076,6 +2092,12 @@ fn render_primary_concat(
     run_ffmpeg(&args, "primary timeline concatenation")
 }
 
+/// Builds the concatenated primary-track video chain as one filter
+/// program: per-clip temporal prefix (trim/speed/reverse), xfade
+/// transitions with handle-aware overlap timing, and per-clip effect
+/// chains. The output label `[pbase]` is what every overlay, text and
+/// adjustment stage composites onto — the primary track is always the
+/// base layer, matching how NLEs treat V1.
 fn render_primary_filter(
     segments: &[TimelineSegment],
     output: &Path,
@@ -2360,6 +2382,10 @@ fn preview_compound_source(clip: &Clip, project: &Project) -> Option<String> {
     )
 }
 
+/// Per-input temporal normalization: seeks, trims and rate-maps each
+/// source segment before any compositing touches it. Speed ramps are
+/// integrated piecewise here (constant-rate slices from `editing.rs`),
+/// because PTS arithmetic downstream assumes uniform frame cadence.
 fn temporal_video_prefix(
     project: &Project,
     clip: &Clip,
@@ -2390,6 +2416,11 @@ fn temporal_video_prefix(
     prefix
 }
 
+/// Pads a clip's video to the segment window the transition math expects:
+/// transition handles consume frames beyond the cut point, sourced either
+/// from the media's own outtakes or by cloning edge frames when the media
+/// runs out — CapCut's freeze-the-edge behavior, which avoids inventing
+/// motion the source never had.
 fn padded_video_filter(
     project: &Project,
     clip: &Clip,
@@ -2560,6 +2591,9 @@ fn primary_transform_graph(
 /// Procedurally generated .cube LUTs for the built-in filter looks. CapCut
 /// filters are LUT-driven; these cover the canonical set. Generated once per
 /// export cache and reused across clips.
+/// Materializes an embedded LUT preset as a .cube file because ffmpeg's
+/// lut3d filter only reads files, not memory. Regenerated per export —
+/// the file is small and this avoids any staleness question.
 fn write_builtin_lut(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
     const SIZE: usize = 17;
     let transform: fn(f64, f64, f64) -> (f64, f64, f64) = match name {
@@ -2727,12 +2761,21 @@ impl Drop for PreviewStream {
     }
 }
 
-/// Starts a persistent FFmpeg decoder for the current simple realtime-preview case.
+/// Starts a persistent FFmpeg decoder streaming the full composition as
+/// rawvideo — transitions, overlays, text and all, through the same filter
+/// graph the export uses, so realtime playback cannot drift from export
+/// output. One long-lived process replaces per-frame process spawns: the
+/// studio reads frames in presentation order for forward playback and
+/// falls back to per-frame rendering for scrubbing, reverse shuttle,
+/// accelerated rates and compare view, where ordered streaming cannot
+/// serve random access.
 ///
-/// This is the first persistent playback path: one primary video clip with no
-/// composited overlay/text layers. More complex projects still use the
-/// asynchronous frame-at-a-time compositor fallback while the incremental
-/// render pipeline is built out.
+/// Positioning is input-side and honest about what ffmpeg can express:
+/// rawvideo's muxer fills pts gaps by cloning the first frame (a frozen
+/// head-of-stream was the bug that forced the `setpts=PTS-STARTPTS`
+/// discipline throughout this pipeline), and mid-timeline starts in
+/// projects with transitions stream from zero — content stays exact,
+/// startup just costs catch-up time.
 pub fn start_primary_preview_stream(
     project: &Project,
     time: f64,

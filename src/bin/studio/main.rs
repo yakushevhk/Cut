@@ -637,6 +637,12 @@ impl Studio {
             .max(1.0)
     }
 
+    /// The studio's single 33ms heartbeat: playback advancement, audio
+    /// transport sync, autosave timing, control-command draining and
+    /// export progress all multiplex onto this one task. The playhead is
+    /// wall-clock anchored (`anchor + elapsed × rate`) rather than
+    /// tick-integrated, so timer jitter never accumulates drift and the
+    /// position stays sample-accurate against the audio stream.
     fn start_playback_clock(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -1057,6 +1063,16 @@ impl Studio {
         }
     }
 
+    /// Renders one preview frame for the current playhead position.
+    ///
+    /// Frame routing, in priority order: (1) the persistent stream's
+    /// output when it covers this position — free, already decoded;
+    /// (2) the cached frame at this timestamp — free, already rendered;
+    /// (3) a fresh per-frame render, dispatched at reduced resolution
+    /// while the user is actively scrubbing and at full resolution once
+    /// the playhead rests. Scrub-time renders race each other freely
+    /// because a generation counter discards everything but the newest
+    /// request — the cache only ever fills forward.
     fn render_preview_frame(&mut self, cx: &mut Context<Self>) {
         if (self.preview_at - self.playhead).abs() < 0.000_001 {
             return;
@@ -4410,6 +4426,12 @@ impl Studio {
         self.status = format!("canvas {}x{}", nw, nh).into();
     }
 
+    /// One line of control-channel input → one studio action. This is the
+    /// automation surface the verification harness drives end-to-end —
+    /// every command here (`scrub`, `play`, `select`, `export`, `state`…)
+    /// exists so the UI can be exercised without a display server injecting
+    /// input events, and `state` dumps machine-checkable ground truth to
+    /// stderr because pixels lie (frozen compositors) but state does not.
     fn handle_control_command(&mut self, line: &str, cx: &mut Context<Self>) {
         let mut parts = line.split_whitespace();
         let Some(command) = parts.next() else {
@@ -10330,6 +10352,12 @@ impl Studio {
 }
 
 impl Render for Studio {
+    // Root layout: topbar over a three-column workspace (media bin /
+    // preview+timeline / inspector) with overlays (settings, help,
+    // context menus) absolutely positioned last so they paint on top.
+    // Everything re-renders from `self` every frame — there is no local
+    // widget state to sync, which is why undo can restore the entire
+    // project and the UI simply reflects it.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // keep the rename input bound to the selected clip no matter how the
         // selection changed (click, control channel, undo) — otherwise it
@@ -10890,6 +10918,13 @@ fn ui_color(color: &str) -> gpui::Rgba {
     gpui::rgb(hex)
 }
 
+/// TCP control listener on 127.0.0.1:7899 feeding a command channel.
+///
+/// Connections are serviced serially, one at a time — a client that
+/// connects and never closes (an `nc` without `-q`) blocks every later
+/// command, which is why the harness always sends `(echo cmd; sleep 0.4)
+/// | nc -q 1`. Loopback-only by construction: this is a testing backdoor,
+/// not a remote control surface.
 fn spawn_control_listener() -> std::sync::mpsc::Receiver<String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
