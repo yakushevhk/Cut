@@ -6,7 +6,6 @@ default-run = "rustcut"
 description = "Clean-room open-source video editor — multitrack timeline, realtime streaming preview, visual keyframe editor, 70+ effects, motion tracking, auto-captions, FFmpeg export"
 license = "MIT"
 repository = "https://github.com/yakushevhk/Cut"
-homepage = "https://github.com/yakushevhk/Cut"
 keywords = ["video", "editor", "ffmpeg", "timeline", "nonlinear"]
 categories = ["multimedia::video"]
 
