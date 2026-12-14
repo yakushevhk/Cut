@@ -1616,6 +1616,7 @@ impl Studio {
                 let pct = (self.project().master_volume * 100.0).round() as i32;
                 Button::new("master-volume")
                     .label(format!("vol {pct}%"))
+                    .tooltip("master volume — click to cycle")
                     .small()
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1684,6 +1685,7 @@ impl Studio {
                     .child(
                 Button::new("export")
                     .label("Export")
+                    .tooltip("export the movie")
                     .primary()
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -6498,6 +6500,7 @@ impl Studio {
                         Button::new("transport-back")
                             .label("|◀")
                             .ghost()
+                            .tooltip("go to start")
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.scrub_to(0.0, cx);
@@ -6510,6 +6513,7 @@ impl Studio {
                             } else {
                                 IconName::Play
                             })
+                            .tooltip("play / pause (space)")
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -6521,6 +6525,7 @@ impl Studio {
                         Button::new("transport-end")
                             .label("▶|")
                             .ghost()
+                            .tooltip("go to end")
                             .small()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.scrub_to(duration, cx);
@@ -6539,6 +6544,7 @@ impl Studio {
                     .child(
                         Button::new("compare-toggle")
                             .label(if self.compare_view { "A/B on" } else { "A/B" })
+                            .tooltip("compare original vs graded")
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -6598,6 +6604,7 @@ impl Studio {
                         Button::new("transport-split")
                             .label("split")
                             .ghost()
+                            .tooltip("split clip at playhead")
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.split_at_playhead(cx);
@@ -6608,6 +6615,7 @@ impl Studio {
                         Button::new("playback-rate")
                             .label(rate_label)
                             .ghost()
+                            .tooltip("playback speed")
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.playback_rate = match this.playback_rate {
@@ -9119,6 +9127,31 @@ impl Studio {
                     ),
             );
         }
+        // playhead marker in the ruler itself: a bright tick + small flag so
+        // the position reads even when the track rows are scrolled away
+        let playhead_x = (self.playhead as f32) * px_per_second - scroll;
+        if playhead_x >= 0.0 && playhead_x <= viewport {
+            ruler_marks = ruler_marks
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(playhead_x - 4.0))
+                        .top(px(0.0))
+                        .w(px(9.0))
+                        .h(px(5.0))
+                        .rounded(px(1.0))
+                        .bg(gpui::white()),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(playhead_x))
+                        .top(px(5.0))
+                        .w(px(1.0))
+                        .h(px(17.0))
+                        .bg(gpui::white()),
+                );
+        }
         let ruler_entity = cx.entity();
         let ruler_inner = div()
             .id("ruler")
@@ -9481,6 +9514,7 @@ impl Studio {
                             .child(
                                 Button::new(format!("mute-{}", track.id))
                                     .label(if muted { "M·" } else { "M" })
+                                    .tooltip("mute track audio")
                                     .xsmall()
                                     .when(muted, |b| b.primary())
                                     .on_click(cx.listener({
@@ -9506,6 +9540,8 @@ impl Studio {
                             .child(
                                 Button::new(format!("vis-{}", track.id))
                                     .label(if visible { "V" } else { "V·" })
+                                    .tooltip("show / hide track")
+                                    .tooltip("show / hide track")
                                     .xsmall()
                                     .when(!visible, |b| b.primary())
                                     .on_click(cx.listener({
@@ -9612,6 +9648,7 @@ impl Studio {
                             .child(
                                 Button::new(format!("lock-{}", track.id))
                                     .label(if locked_t { "L·" } else { "L" })
+                                    .tooltip("lock track against edits")
                                     .xsmall()
                                     .when(locked_t, |b| b.primary())
                                     .on_click(cx.listener({
@@ -9643,6 +9680,7 @@ impl Studio {
                                     .child(
                                         Button::new(format!("up-{}", track.id))
                                             .label("▲")
+                                            .tooltip("move track up")
                                             .xsmall()
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 let pos = this
@@ -9665,6 +9703,7 @@ impl Studio {
                                     .child(
                                         Button::new(format!("down-{}", track.id))
                                             .label("▼")
+                                            .tooltip("move track down")
                                             .xsmall()
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 let pos = this
@@ -9708,6 +9747,7 @@ impl Studio {
                             .child(
                                 Button::new(format!("solo-{}", track.id))
                                     .label(if track_solo { "S·" } else { "S" })
+                                    .tooltip("solo track — silence all others")
                                     .xsmall()
                                     .when(track_solo, |b| b.primary())
                                     .on_click(cx.listener({
