@@ -7480,7 +7480,13 @@ impl Studio {
                         // visual curve — easing-aware rasterization, click
                         // anywhere on it to scrub the playhead to that time
                         if let Some(bitmap) =
-                            rasterize_keyframe_curve(&kf_track.points, clip.duration, 220, 48)
+                            rasterize_keyframe_curve(
+                                &kf_track.points,
+                                clip.duration,
+                                220,
+                                48,
+                                self.playhead - clip.timeline_start,
+                            )
                         {
                             if let Some(image) = rgba_to_render_image(220, 48, &bitmap) {
                                 let clip_id_curve = clip_id.clone();
@@ -10697,6 +10703,7 @@ fn rasterize_keyframe_curve(
     duration: f64,
     width: u32,
     height: u32,
+    playhead_local: f64,
 ) -> Option<Vec<u8>> {
     if points.is_empty() || duration <= 0.0 || width < 8 || height < 8 {
         return None;
@@ -10782,6 +10789,13 @@ fn rasterize_keyframe_curve(
                     255,
                 );
             }
+        }
+    }
+    // playhead position — vertical accent line when inside the strip range
+    if playhead_local >= 0.0 && playhead_local <= tmax {
+        let px0 = x_of(playhead_local);
+        for y in 0..h {
+            set_px(&mut buf, px0, y, 250, 180, 60, 255);
         }
     }
     Some(buf)
