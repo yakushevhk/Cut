@@ -341,6 +341,7 @@ struct Studio {
     multi_selection: Vec<String>,
     waveforms: std::collections::HashMap<String, Option<ImageSource>>,
     filmstrips: std::collections::HashMap<String, Option<(f64, Vec<ImageSource>)>>,
+    pool_durations: std::collections::HashMap<String, f64>,
     filmstrip_pending: std::collections::HashSet<String>,
     waveform_pending: std::collections::HashSet<String>,
     proxy_pending: std::collections::HashSet<String>,
@@ -510,6 +511,7 @@ impl Studio {
             multi_selection: Vec::new(),
             waveforms: std::collections::HashMap::new(),
             filmstrips: std::collections::HashMap::new(),
+            pool_durations: std::collections::HashMap::new(),
             filmstrip_pending: std::collections::HashSet::new(),
             waveform_pending: std::collections::HashSet::new(),
             proxy_pending: std::collections::HashSet::new(),
@@ -548,6 +550,74 @@ impl Studio {
             volume_slider,
             _slider_subs: subs,
         };
+        // project-restored assets never pass through import_to_pool, so
+        // their durations are unknown — probe them once in the background
+        // and the bin badges fade in as results land
+        let probe_paths: Vec<String> = {
+            let project = this.project();
+            let mut seen = std::collections::HashSet::new();
+            let mut paths = Vec::new();
+            for asset in &project.media_pool {
+                if seen.insert(asset.path.clone()) {
+                    paths.push(asset.path.clone());
+                }
+            }
+            for track in &project.tracks {
+                for clip in &track.clips {
+                    if seen.insert(clip.asset.path.clone()) {
+                        paths.push(clip.asset.path.clone());
+                    }
+                }
+            }
+            paths
+        };
+        let this_project_dir = this
+            .project_path
+            .as_ref()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        // media paths inside project files resolve relative to the project
+        // location, not the process cwd — probe the same resolved target the
+        // renderer reads, or every relative asset silently fails the probe
+        let base_dir = this_project_dir.clone();
+        cx.spawn(async move |this, cx| {
+            let mut found = Vec::new();
+            for path in probe_paths {
+                if path.starts_with("http") || path.starts_with("rtsp") || path.starts_with("rtmp") {
+                    continue;
+                }
+                let raw = std::path::PathBuf::from(&path);
+                let fs_path = if raw.is_absolute() {
+                    raw
+                } else if let Some(base) = &base_dir {
+                    base.join(&raw)
+                } else {
+                    raw
+                };
+                let duration = if rustcut::lottie::is_lottie_json(&fs_path) {
+                    rustcut::lottie::probe(&fs_path)
+                        .ok()
+                        .map(|info| info.frames as f64 / info.fps.max(1.0))
+                } else {
+                    rustcut::media::probe_media_lenient(&fs_path)
+                        .ok()
+                        .map(|info| info.duration)
+                        .filter(|d| d.is_finite() && *d > 0.0)
+                };
+                if let Some(secs) = duration {
+                    found.push((path, secs));
+                }
+            }
+            if !found.is_empty() {
+                this.update(cx, |this, cx| {
+                    for (path, secs) in found {
+                        this.pool_durations.insert(path, secs);
+                    }
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
         this.render_preview_frame(cx);
         this.start_playback_clock(window, cx);
         this
@@ -4191,6 +4261,9 @@ impl Studio {
             cx.notify();
             return;
         }
+        if info.duration.is_finite() && info.duration > 0.0 {
+            self.pool_durations.insert(media_path.clone(), info.duration);
+        }
         let media_type = if is_still_image_codec(info.video_codec.as_deref()) {
             rustcut::model::AssetType::Image
         } else if info.video_codec.is_some() {
@@ -6152,18 +6225,73 @@ impl Studio {
                             .overflow_hidden()
                             .child(
                                 h_flex()
+                                    .w_full()
                                     .gap_2()
                                     .items_center()
                                     .when_some(poster, |row, source| {
+                                        let dur = self.pool_durations.get(&path).copied();
                                         row.child(
-                                            img(source)
+                                            div()
                                                 .w(px(64.0))
                                                 .h(px(36.0))
-                                                .rounded(px(3.0))
-                                                .object_fit(gpui::ObjectFit::Cover),
+                                                .flex_none()
+                                                .child(
+                                                    img(source)
+                                                        .w(px(64.0))
+                                                        .h(px(36.0))
+                                                        .rounded(px(3.0))
+                                                        .object_fit(gpui::ObjectFit::Cover),
+                                                )
+                                                // CapCut-style duration chip
+                                                // pinned to the thumbnail corner
+                                                .when_some(dur, |wrap, secs| {
+                                                    let total = secs.round() as u64;
+                                                    wrap.child(
+                                                        div()
+                                                            .absolute()
+                                                            .right(px(1.0))
+                                                            .bottom(px(1.0))
+                                                            .px(px(2.0))
+                                                            .rounded(px(2.0))
+                                                            .bg(hsla(0.0, 0.0, 0.0, 0.65))
+                                                            .text_color(gpui::white().opacity(0.85))
+                                                            .child(if total >= 60 {
+                                                                format!("{}:{:02}", total / 60, total % 60)
+                                                            } else {
+                                                                format!("0:{:02}", total)
+                                                            }),
+                                                    )
+                                                }),
                                         )
                                     })
-                                    .child(name),
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            // no-poster rows (audio, lottie)
+                                            // carry the duration inside the
+                                            // name text itself: a trailing
+                                            // child would be pushed off the
+                                            // rail because flex does not
+                                            // squeeze the label below its
+                                            // content width
+                                            .child({
+                                                let visual = matches!(media_type, rustcut::model::AssetType::Video | rustcut::model::AssetType::Image);
+                                                match (!visual).then(|| self.pool_durations.get(&path)).flatten() {
+                                                    Some(secs) => {
+                                                        let total = secs.round() as u64;
+                                                        if total >= 60 {
+                                                            format!("{name} · {}:{:02}", total / 60, total % 60)
+                                                        } else {
+                                                            format!("{name} · 0:{:02}", total)
+                                                        }
+                                                    }
+                                                    None => name,
+                                                }
+                                            }),
+                                    ),
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
