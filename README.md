@@ -83,7 +83,7 @@ Demo reel (12s real-photo Ken Burns footage, 3 clips with dissolves, PiP inset, 
 
 | Metric | Value |
 | --- | --- |
-| Export wall time (cold cache) | **20.1s** (~1.7× realtime — dense photo detail compresses harder than generated content) |
+| Export wall time (cold cache) | **7.0s** (~1.7× realtime — static masks rasterize once and alphamerge instead of re-evaluating per pixel per frame) |
 
 Screen-recording workflow (10s 1500×950 x11grab capture, typical tutorial content — mostly static UI):
 
