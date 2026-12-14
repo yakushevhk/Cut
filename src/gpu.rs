@@ -1561,7 +1561,16 @@ fn static_gpu_visual_filters(
     frame_rate: f64,
 ) -> (Vec<String>, f64) {
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
-    let baked = bake_animated_gpu_filters(clip, local_time);
+    let mut baked = bake_animated_gpu_filters(clip, local_time);
+    // the temporal filter chain below owns fades in the GPU path — leaving
+    // them in the prefilters double-applied them and anchored fade st at
+    // the negative time_origin, which ffmpeg rejects outright
+    baked.effects.retain(|effect| {
+        !matches!(
+            effect.kind,
+            crate::model::EffectKind::FadeIn | crate::model::EffectKind::FadeOut
+        )
+    });
     let mut filters = Vec::new();
     if let Some(color) = crate::render::ffmpeg::input_color_normalize_filter(
         &baked,
@@ -1621,7 +1630,7 @@ fn decode_primary_layer(
 ) -> Result<GpuLayer, String> {
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
     let (mut prefilters, temporal_opacity) =
-        static_gpu_visual_filters(clip, -local_time, time, project.frame_rate);
+        static_gpu_visual_filters(clip, (-local_time).max(0.0), time, project.frame_rate);
     let mut layer_width = canvas_width;
     let mut layer_height = canvas_height;
     let mut fit_x = 0.0;
@@ -1780,7 +1789,7 @@ fn decode_text_layer(
     );
     let local_time = (time - clip.timeline_start).clamp(0.0, clip.duration);
     let (visual_filters, temporal_opacity) =
-        static_gpu_visual_filters(clip, -local_time, time, frame_rate);
+        static_gpu_visual_filters(clip, (-local_time).max(0.0), time, frame_rate);
     let filter = if visual_filters.is_empty() {
         filter
     } else {
