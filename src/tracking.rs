@@ -127,7 +127,14 @@ pub fn track_center_motion(
         }
         sum.max(0.000_001)
     };
+    // search radius adapts to how far the template actually moved last
+    // frame — fast motion widens the net, static shots shrink it, which
+    // is both faster and less prone to jumping to a lookalike texture
     let mut radius = 12isize;
+    // critically-damped smoothing state: raw matches jitter pixel-to-pixel,
+    // so keyframes are emitted from the smoothed position while the raw
+    // match only corrects it — tracking survives brief occlusions instead
+    // of snapping back and forth
     let mut smooth_x = center_x;
     let mut smooth_y = center_y;
     let mut smooth_scale = 1.0f64;
@@ -150,6 +157,10 @@ pub fn track_center_motion(
         }
         if frame_index > 0 {
             let frame_offset = frame_index * frame_size;
+            // constant-velocity prediction: search centers on where the
+            // template should be, not where it was — without this the
+            // radius has to cover the whole per-frame displacement and
+            // fast pans fall out of the search window
             let guess_x = (smooth_x + velocity_x).round() as isize;
             let guess_y = (smooth_y + velocity_y).round() as isize;
             let previous_x = smooth_x;
@@ -158,6 +169,9 @@ pub fn track_center_motion(
             let mut best_y = guess_y;
             let mut best_scale = smooth_scale;
             let mut best_error = f64::MAX;
+            // coarse multi-scale pass: approaching/receding motion changes
+            // the template's apparent size, so each candidate is scored at
+            // three scales and the best scale feeds the emitted scale track
             for scale in [0.92f64, 1.0, 1.08] {
                 let scaled_size = ((template_size as f64) * scale).round().max(6.0) as usize;
                 for candidate_y in (guess_y - radius)..=(guess_y + radius) {
@@ -250,6 +264,10 @@ pub fn track_center_motion(
                         candidate_energy += candidate_value * candidate_value;
                     }
                 }
+                // normalized cross-correlation: mean-subtracted and
+                // energy-normalized, so the match is invariant to brightness
+                // and contrast shifts across frames (exposure flicker,
+                // auto-exposure hunting) that raw SAD matching would chase
                 let correlation =
                     dot / (template_sample_energy * candidate_energy.max(0.000_001)).sqrt();
                 let error = 1.0 - correlation;
@@ -258,6 +276,9 @@ pub fn track_center_motion(
                     best_rotation = smooth_rotation + degrees;
                 }
             }
+            // below this correlation the match is noise, not motion —
+            // better to hold the last smoothed position through the
+            // occlusion than emit a jump to wherever noise won
             let confidence = 1.0 - best_error;
             if confidence >= 0.65 {
                 let rotation = best_rotation.to_radians();
@@ -391,6 +412,10 @@ pub fn track_center_motion(
     ))
 }
 
+/// Face-following variant of the template tracker: seeds the template
+/// from a detected face region in the first frame (brightest skin-tone-
+/// like cluster near frame center) rather than the geometric center, then
+/// runs the same NCC pursuit. Used by face-blur and face-pin overlays.
 pub fn track_face_motion(
     clip: &Clip,
     frame_rate: f64,
@@ -612,6 +637,11 @@ pub fn track_face_motion(
 }
 
 
+/// Multi-point planar tracker: follows a constellation of small
+/// templates spread across the frame and solves their collective
+/// displacement into translation/scale/rotation — robust where a single
+/// template would slide off featureless areas, at the cost of decode and
+/// matching time roughly linear in the point count.
 pub fn track_planar_motion(
     clip: &Clip,
     frame_rate: f64,

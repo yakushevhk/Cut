@@ -32,6 +32,15 @@ pub struct GpuLayer {
     pub blend_mode: crate::model::BlendMode,
 }
 
+/// Persistent wgpu context: device, queue, and the single compositing
+/// pipeline every frame reuses. One compositor is shared process-wide
+/// (behind a OnceLock) because device creation costs hundreds of
+/// milliseconds — and on this codebase's llvmpipe-only CI machines the
+/// same code path still runs end to end, just in software.
+///
+/// Frames are composited on GPU but encoded by ffmpeg downstream: the
+/// pipeline deliberately avoids hardware-encoder dependencies (nvenc
+/// and friends), so the render path is identical on any machine.
 pub struct GpuCompositor {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -143,6 +152,11 @@ impl GpuCompositor {
     }
 
     /// Composite layers in painter order and return tightly packed canvas RGBA pixels.
+    /// Composites one frame: uploads every layer to a pooled texture,
+    /// runs the layer shader bottom-to-top, and reads back packed RGBA.
+    /// Textures are pooled by size rather than reallocated per frame —
+    /// export loops composite thousands of same-sized frames and pool
+    /// hits turn per-frame allocation cost into a pointer swap.
     pub fn composite(
         &self,
         width: u32,
@@ -634,6 +648,13 @@ fn composite_project_gpu_over_base_depth(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Walks the timeline at one instant and produces the GPU layer list:
+/// which clips are visible, in what z-order, with what transforms and
+/// per-layer effects. Transition overlap regions emit both participants
+/// with their progress-matched opacities; adjustment layers expand into
+/// the effect list of everything beneath them. This is the GPU mirror of
+/// the FFmpeg graph's layer assembly — the two must agree exactly or the
+/// preview/export comparison tests catch it.
 fn collect_gpu_items(
     project: &Project,
     time: f64,

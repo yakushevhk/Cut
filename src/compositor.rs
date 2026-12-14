@@ -83,6 +83,10 @@ impl Default for LayerTransform {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+/// One input to the compositor: a rasterized frame plus everything that
+/// positions and modulates it. Layers are composited in stack order —
+/// the caller (render graph) has already resolved z-order, timing, and
+/// effect evaluation, so this struct is pure raster input.
 pub struct CompositeLayer {
     pub frame: RgbaFrame,
     pub transform: LayerTransform,
@@ -114,6 +118,10 @@ pub fn composite(
         let scaled_height = (layer.frame.height as f64 * layer.transform.scale_y)
             .round()
             .max(1.0) as i64;
+        // transform layout: the layer is positioned relative to canvas
+        // center, not the top-left corner — x/y are center offsets, so a
+        // zeroed transform centers the layer. The anchor (0..1 across the
+        // scaled frame) is the pivot both positioning and rotation use.
         let origin_x = (canvas_width as f64 / 2.0 - scaled_width as f64 * layer.transform.anchor_x
             + layer.transform.x)
             .round() as i64;
@@ -136,6 +144,11 @@ pub fn composite(
                 if x < 0 || x >= canvas_width as i64 {
                     continue;
                 }
+                // inverse-mapped sampling: for each output pixel, rotate
+                // backwards around the anchor and divide by scale to find
+                // the source texel. Forward-projecting source pixels would
+                // leave holes at any upscale or rotation; inverse mapping
+                // never does, at the cost of nearest-neighbor aliasing.
                 let local_x = dx as f64 + 0.5 - anchor_x;
                 let local_y = dy as f64 + 0.5 - anchor_y;
                 let unrotated_x = local_x * cos + local_y * sin + anchor_x;
@@ -178,6 +191,11 @@ pub fn composite(
     output
 }
 
+/// Fraction of the pixel at normalized coordinates (u, v) covered by the
+/// mask, in 0..=1. Rectangle/ellipse/polygon shapes are evaluated as a
+/// signed distance to the edge so feathering is just a smoothstep of that
+/// distance — one code path serves hard edges, soft edges, and inversion
+/// uniformly. Matches the FFmpeg geq coverage expression term for term.
 fn mask_coverage(mask: &Mask, u: f64, v: f64) -> f64 {
     let angle = mask.rotation_degrees.to_radians();
     let center_x = mask.x + mask.width / 2.0;
@@ -328,6 +346,12 @@ fn mask_coverage(mask: &Mask, u: f64, v: f64) -> f64 {
     }
 }
 
+/// Porter-Duff source-over with premultiplied-then-unpremultiplied
+/// blend-mode math. Colors blend in unpremultiplied space (multiply,
+/// screen and friends are defined over color, not coverage) while the
+/// alpha channel composes independently — the same separable treatment
+/// FFmpeg's blend modes apply, which is what keeps CPU and export output
+/// pixel-aligned.
 fn source_over(src: [u8; 4], dst: [u8; 4], opacity: f64, blend_mode: BlendMode) -> [u8; 4] {
     let src_alpha = (src[3] as f64 / 255.0) * opacity.clamp(0.0, 1.0);
     let dst_alpha = dst[3] as f64 / 255.0;

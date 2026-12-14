@@ -84,6 +84,10 @@ impl RenderGraph {
         self.nodes.is_empty()
     }
 
+    /// Topologically sorts the graph so every node evaluates after its
+    /// inputs, rejecting cycles. Layered compositing is inherently
+    /// acyclic, so a cycle means corrupted project data — better a hard
+    /// error at render time than silently dropping layers.
     pub fn evaluation_order(&self) -> Result<Vec<NodeId>, GraphError> {
         #[derive(Clone, Copy, PartialEq)]
         enum State {
@@ -121,6 +125,10 @@ impl RenderGraph {
 
     /// Marks a node content version as changed and returns all nodes whose cache
     /// must be invalidated: the node itself plus every transitive dependent.
+    /// Marks `root` and everything downstream of it dirty. Frame caches
+    /// key on clean-ness, so an edit deep in the graph (say one overlay's
+    /// opacity) only forces re-evaluation of the nodes it actually feeds
+    /// — the rest of the composite survives in cache.
     pub fn invalidate_from(&mut self, root: NodeId) -> Result<Vec<NodeId>, GraphError> {
         if !self.nodes.contains_key(&root) {
             return Err(GraphError::MissingNode(root));

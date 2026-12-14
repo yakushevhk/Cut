@@ -360,12 +360,24 @@ impl CommandEngine {
         &mut self.project
     }
 
+    /// Applies one edit transactionally: clone, mutate, validate, swap.
+    ///
+    /// Undo is whole-project snapshots rather than inverse operations —
+    /// expensive in memory but categorically unable to drift out of sync
+    /// with the edit semantics, which is what makes every one of the ~80
+    /// command kinds undoable without writing ~80 inverse operations.
+    /// Validation runs before the swap, so a malformed result rejects the
+    /// edit instead of corrupting the project the user is looking at.
     pub fn execute(&mut self, command: Command) -> Result<(), CommandError> {
         let coalesce_key = command_coalesce_key(&command);
         let should_coalesce = coalesce_key.is_some() && coalesce_key == self.last_coalesce_key;
         let before = self.project.clone();
         let mut next = before.clone();
         apply(&mut next, command)?;
+        // structural cascading: an edit that orphans a transition (clip
+        // trimmed under its handle, neighbor deleted) removes the broken
+        // transition in the same transaction rather than leaving render
+        // graph input the pipeline would reject downstream
         strip_broken_transitions(&mut next, &before);
         next.validate_for_edit()?;
         self.project = next;
@@ -1439,6 +1451,10 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// Shifts every keyframe time in a clip by a constant offset — used when
+/// clip content slips inside its timeline span, keeping the animation
+/// anchored to the same source moments instead of the same timeline
+/// positions. Curves are affine in time, so a pure shift is exact.
 pub fn retime_clip_keyframes(clip: &mut crate::model::Clip, time_offset: f64) {
     for track in &mut clip.keyframes {
         for point in &mut track.points {

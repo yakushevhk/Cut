@@ -49,6 +49,10 @@ pub enum ProbeError {
     MissingDuration,
 }
 
+/// Strict probe: fails when any stream field is missing or unparsable.
+/// Used where the pipeline needs trustworthy metadata (export planning);
+/// imports use the lenient variant instead because real-world files are
+/// regularly missing duration or bitrate fields yet decode fine.
 pub fn probe_media(path: impl AsRef<Path>) -> Result<MediaInfo, ProbeError> {
     let output = Command::new("ffprobe")
         .args([
@@ -70,6 +74,11 @@ pub fn probe_media(path: impl AsRef<Path>) -> Result<MediaInfo, ProbeError> {
     parse_probe_json(&output.stdout)
 }
 
+/// Peak-amplitude buckets for the timeline waveform lane: decodes audio
+/// to mono s16 PCM through ffmpeg and folds it into `buckets` max-abs
+/// peaks. The count is chosen by the caller to roughly match on-screen
+/// pixels, so peaks — not averages — are what gets stored: averaging
+/// hides transients that editors actually look for (beats, consonants).
 pub fn extract_waveform(path: impl AsRef<Path>, buckets: usize) -> Result<Vec<f64>, ProbeError> {
     let output = Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-i"])
@@ -85,6 +94,10 @@ pub fn extract_waveform(path: impl AsRef<Path>, buckets: usize) -> Result<Vec<f6
     Ok(waveform_peaks(&output.stdout, buckets))
 }
 
+/// EBU R128 integrated loudness of the file in LUFS, measured with
+/// ffmpeg's loudnorm print_format — the same measurement the export-time
+/// two-pass normalization targets, so a file measured here at -14 LUFS
+/// exports unchanged when the target is -14.
 pub fn measure_integrated_loudness(path: impl AsRef<Path>) -> Result<f64, ProbeError> {
     let output = Command::new("ffmpeg")
         .args(["-hide_banner", "-i"])
@@ -131,6 +144,10 @@ fn waveform_peaks(pcm_s16le: &[u8], buckets: usize) -> Vec<f64> {
     peaks
 }
 
+/// Lenient probe for import time: tolerates missing duration/stream
+/// fields and falls back to container-level duration. Gatekeeping imports
+/// with the strict probe would reject files ffmpeg handles happily —
+/// network streams in particular never report a finite duration.
 pub fn probe_media_lenient(path: impl AsRef<Path>) -> Result<MediaInfo, ProbeError> {
     let output = Command::new("ffprobe")
         .args([

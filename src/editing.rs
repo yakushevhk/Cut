@@ -4,6 +4,10 @@
 use crate::model::{Keyframe, KeyframeTrack};
 use std::process::Command as ProcessCommand;
 
+/// Locates silent spans in a media file with ffmpeg's silencedetect
+/// filter. Coordinates are source-file seconds; the caller maps them onto
+/// the timeline through the clip's speed/in-point — reversing is *not*
+/// compensated here because silence is symmetric under time reversal.
 pub fn detect_silence_intervals(
     path: &str,
     source_in: f64,
@@ -58,6 +62,11 @@ pub fn detect_silence_intervals(
     Ok(intervals)
 }
 
+/// Re-expresses a speed curve as constant-speed segments for ffmpeg's
+/// piecewise PTS handling: variable-speed source-time integration does
+/// not map onto any single filter, but contiguous runs at one rate do.
+/// Keyframes inside a run are preserved exactly; ramp boundaries become
+/// segment cuts.
 pub fn slice_constant_speed_keyframes(
     tracks: &[KeyframeTrack],
     source_start: f64,
@@ -91,6 +100,10 @@ pub fn slice_constant_speed_keyframes(
 }
 
 
+/// Onset-only beat detection: decodes to mono PCM and returns the
+/// energy-transient timestamps. This is not a musical beat tracker with
+/// tempo locking — it marks hits, which is what marker snapping and
+/// cut-on-beat workflows actually need.
 pub fn detect_beat_times(path: &str) -> Result<Vec<f64>, String> {
     let output = ProcessCommand::new("ffmpeg")
         .args([
@@ -124,6 +137,10 @@ pub fn detect_beat_times(path: &str) -> Result<Vec<f64>, String> {
     Ok(onset_times_from_samples(&samples, 8000.0))
 }
 
+/// Spectral-flux onset detection over mono samples: an onset is a frame
+/// whose energy jumps above the local running mean by a fixed ratio,
+/// with a refractory gap so one hit cannot double-fire. Tuned for speech
+/// and music transients rather than sustained loudness.
 pub fn onset_times_from_samples(samples: &[f32], sample_rate: f64) -> Vec<f64> {
     const WINDOW: usize = 1024;
     const HOP: usize = 512;
@@ -173,6 +190,11 @@ pub fn onset_times_from_samples(samples: &[f32], sample_rate: f64) -> Vec<f64> {
     peaks
 }
 
+/// Gray-world white-balance analysis: measures mean channel energy over
+/// a sample of frames and returns per-channel gains that neutralize the
+/// cast. The gray-world assumption breaks on intentionally colored scenes
+/// (sunsets, club lighting) — the effect is a starting point the user
+/// corrects, not a final grade.
 pub fn analyze_white_balance(
     path: &str,
     source_time: f64,
