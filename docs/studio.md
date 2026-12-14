@@ -131,7 +131,7 @@ carry meaning (error states) remain the one exception.
   add it at the playhead. Imports never force timeline placement.
 - **Playback rate** — transport cycler 0.5x/1x/1.5x/2x applies to both
   playhead clock and audio pitch-compensated speed.
-- **Export controls** — title bar cycles format (mp4/webm/gif/mov),
+- **Export controls** — title bar cycles format (mp4/webm/gif/mov/mp3/wav/png),
   quality (draft/std/high → crf+preset) and resolution (orig/1080p/
   720p/480p aspect-preserved).
 - **Track headers** — mute (M), visibility (V), lock (L — edits on the
@@ -144,7 +144,7 @@ carry meaning (error states) remain the one exception.
   effects for video/image/text, 24 audio effects for audio clips; every
   numeric parameter gets steppers that coalesce into single undo steps.
 - **Title bar** — undo/redo/save/play, export format cycler
-  (mp4/webm/gif/mov) and export button with live stage+percent progress
+  (mp4/webm/gif/mov/mp3/wav/png) and export button with live stage+percent progress
   in the status bar.
 
 ## Keyboard
@@ -267,12 +267,30 @@ environment (no virtual-keyboard protocol — mouse clicks work through
 xdotool once the weston window is raised), so the studio exposes a debug
 control channel on
 `127.0.0.1:7899` — one command per line:
-`play pause toggle scrub T split undo redo save export exportfmt FMT
-zoomin zoomout scroll PX select T ctrlselect T trim START END copy paste
-rippledelete delete transition KIND keyframe PROP marker state addtrack
-reverse closegap addtext captions PATH effect KIND duplicate nudge F
-nextmarker rippletrimstart rippletrimend prevedit nextedit snaptoggle
-help settings animate grid social loudness`
+the full set (94 commands), grouped:
+
+- transport: `play pause toggle rate R loop scrub T scroll PX`
+- editing: `split copy paste delete rippledelete undo redo trim START
+  END rippletrimstart rippletrimend slip F nudge F duplicate reverse
+  freeze detach compound closegap cutsilence cutfillers`
+- selection/navigation: `select T ctrlselect T nextedit prevedit
+  nextmarker snaptoggle zoomin zoomout zoomfit`
+- clip properties: `setprop K V speed X transition KIND keyframe PROP
+  dumpkf effect KIND fade IN OUT animate PRESET kenburns loudness
+  normalize whitebalance`
+- tracks/markers: `addtrack KIND locktrack ducktrack marker markin
+  markout clearrange`
+- AI/analysis: `track trackface trackplanar faceblur scenes beats
+  captions PATH words tts reframe`
+- project/export: `newproject open PATH save import PATH importurl URL
+  addmedia PATH addtext captions export exportfmt FMT exportq fmt FMT
+  aspect RATIO recordscreen`
+- inspection: `state poolstate contextmenu settings help guide compare
+  grid social fontsize N settext TXT mccut N mcgroup mcsync trd`
+
+`state` dumps machine-checkable ground truth (playhead, selection,
+clips, tracks) to the log — pixels can lie on a frozen compositor, but
+state cannot.
 
 Every editing interaction above was verified end-to-end through this
 channel against the same code paths the input handlers use.
@@ -299,7 +317,7 @@ Exporting to `wav` / `mp3` / `m4a` / `ogg` / `flac` bypasses the video
 pipeline entirely and renders the project mix straight into the audio
 container (pcm_s16le / libmp3lame / aac / vorbis / flac), honoring range,
 solo/mute and all clip audio processing. The format button in the transport
-cycles mp4 → webm → gif → mov → mp3 → wav.
+cycles mp4 → webm → gif → mov → mp3 → wav → png.
 
 ## Drag-and-drop import
 
