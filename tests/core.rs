@@ -520,6 +520,106 @@ fn persistent_preview_stream_decodes_real_frames() {
     let _ = std::fs::remove_file(media);
 }
 
+
+#[test]
+fn persistent_preview_stream_does_not_freeze_after_segment_skip() {
+    // regression for the muxer pts-gap freeze: skipping segments shifts the
+    // composited pts forward, and without the zero-basing the rawvideo muxer
+    // filled the gap with clones of the first frame — every position then
+    // mapped to the wrong content
+    let media =
+        std::env::temp_dir().join(format!("rustcut-skip-stream-{}.mp4", std::process::id()));
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=duration=6:size=320x180:rate=30",
+            "-pix_fmt",
+            "yuv420p",
+            media.to_str().unwrap(),
+        ])
+        .output();
+    let Ok(generated) = generated else { return };
+    if !generated.status.success() {
+        return;
+    }
+    let mut project = Project::new("skip-stream-project", "stream", 320, 180, 30.0);
+    let mut first = clip("first", 0.0, 2.0);
+    first.asset.path = media.to_string_lossy().into_owned();
+    let mut second = clip("second", 2.0, 2.0);
+    second.asset.path = media.to_string_lossy().into_owned();
+    second.source_in = 2.0;
+    let mut third = clip("third", 4.0, 2.0);
+    third.asset.path = media.to_string_lossy().into_owned();
+    third.source_in = 4.0;
+    project.tracks.push(Track {
+        id: "video-stream".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![first, second, third],
+    });
+    project.validate().unwrap();
+    // start past the first segment: the skip should engage and the stream
+    // must not begin with a run of frozen frames
+    let stream = rustcut::render::start_primary_preview_stream(
+        &project,
+        4.5,
+        &rustcut::render::ExportConfig::default(),
+    )
+    .unwrap()
+    .expect("skippable project should use persistent preview");
+    assert!(
+        stream.start_time > 0.5,
+        "segment skipping should anchor the stream mid-timeline, got {}",
+        stream.start_time
+    );
+    let mut frames = Vec::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    while frames.len() < 30 && std::time::Instant::now() < deadline {
+        match stream.try_recv() {
+            Ok((index, bytes)) => frames.push((index, bytes)),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+        }
+    }
+    assert!(frames.len() >= 20, "expected a run of frames, got {}", frames.len());
+    let pixels = 320 * 180;
+    let diff = |a: &[u8], b: &[u8]| {
+        let mut total = 0u64;
+        let mut count = 0u64;
+        for px in (0..pixels).step_by(11) {
+            for ch in 0..3 {
+                total += (a[px * 4 + ch] as i64 - b[px * 4 + ch] as i64).abs() as u64;
+                count += 1;
+            }
+        }
+        total as f64 / count as f64
+    };
+    let mut frozen_pairs = 0u32;
+    for pair in frames.windows(2).take(20) {
+        if diff(&pair[0].1, &pair[1].1) < 0.3 {
+            frozen_pairs += 1;
+        }
+    }
+    assert!(
+        frozen_pairs < 4,
+        "stream head must not be frozen clones (pts gap-fill regression), got {frozen_pairs} frozen pairs"
+    );
+    let _ = std::fs::remove_file(media);
+}
+
 #[test]
 fn persistent_preview_stream_supports_multiple_clips_and_gaps() {
     let media =
