@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-const TRACK_HEADER_WIDTH: f32 = 165.0;
+const TRACK_HEADER_WIDTH: f32 = 190.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
 actions!(studio, [McCut1, McCut2, McCut3, McCut4, McCut5, McCut6, McCut7, McCut8, McCut9, TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, SlipLeft, SlipRight, ToggleLoop, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, ZoomFit, EscapeBack,
@@ -9566,7 +9566,11 @@ impl Studio {
                                         }
                                     })),
                             )
-                            .child(
+                            // visibility gates visual layer collection only —
+                            // on audio tracks it is a no-op, so the header
+                            // skips it and the row fits the 190px rail
+                            .when(track.kind != rustcut::model::TrackKind::Audio, |row| {
+                                row.child(
                                 Button::new(format!("vis-{}", track.id))
                                     .label(if visible { "V" } else { "V·" })
                                     .tooltip("show / hide track")
@@ -9591,7 +9595,8 @@ impl Studio {
                                             );
                                         }
                                     })),
-                            )
+                                )
+                            })
                             .when(track.kind == rustcut::model::TrackKind::Audio, |row| {
                                 // podcast-style ducking: cycles off/light/medium/strong
                                 let track_id_duck = track_id.clone();
