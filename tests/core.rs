@@ -1,3 +1,4 @@
+#![allow(clippy::field_reassign_with_default)]
 use rustcut::model::{
     AssetRef, AssetType, Clip, Crop, Easing, Effect, EffectKind, Keyframe, KeyframeTrack, Marker,
     Mask, MaskKind, Project, Track, TrackKind, Transform, Transition, TransitionKind,
@@ -601,7 +602,7 @@ fn persistent_preview_stream_does_not_freeze_after_segment_skip() {
         let mut count = 0u64;
         for px in (0..pixels).step_by(11) {
             for ch in 0..3 {
-                total += (a[px * 4 + ch] as i64 - b[px * 4 + ch] as i64).abs() as u64;
+                total += (a[px * 4 + ch] as i64 - b[px * 4 + ch] as i64).unsigned_abs();
                 count += 1;
             }
         }

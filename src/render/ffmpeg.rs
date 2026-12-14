@@ -834,11 +834,10 @@ fn export_project_with_depth(
     project.validate()?;
     preflight_hardware_encoder(config)?;
     preflight_media_bounds(project)?;
-    if config.stream_copy && config.export_start.is_none() && config.export_end.is_none() {
-        if let Some(clip) = stream_copy_clip(project) {
+    if config.stream_copy && config.export_start.is_none() && config.export_end.is_none()
+        && let Some(clip) = stream_copy_clip(project) {
             return export_stream_copy(clip, output.as_ref());
         }
-    }
     let adjusted_video = compatible_video_codec(output.as_ref(), &config.video_codec);
     let adjusted_audio = compatible_audio_codec(&adjusted_video, &config.audio_codec);
     let adjusted;
@@ -3502,7 +3501,6 @@ fn rotation_anchor_prefilter(clip: &Clip) -> Option<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-
 /// FadeIn/FadeOut gain at a clip-local time, evaluated in Rust. The ffmpeg
 /// fade filter keys off stream timestamps, which preview zeroes out when it
 /// extracts single frames — so preview must bake the gain into opacity and

@@ -125,43 +125,6 @@ fn format_vtt_time(time: f64) -> String {
     format_srt_time(time).replace(',', ".")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_srt_blocks() {
-        let captions = parse_srt(
-            "1\n00:00:01,000 --> 00:00:02,500\nHello\nworld\n\n2\n00:00:03,000 --> 00:00:04,000\nNext",
-        );
-        assert_eq!(captions.len(), 2);
-        assert_eq!(captions[0].start, 1.0);
-        assert_eq!(captions[0].end, 2.5);
-        assert_eq!(captions[0].text, "Hello\nworld");
-    }
-
-    #[test]
-    fn parses_and_writes_vtt_blocks() {
-        let captions = parse_vtt(
-            "WEBVTT
-
-1
-00:00:01.000 --> 00:00:02.500 align:center
-Hello
-
-00:00:03.000 --> 00:00:04.000
-Next",
-        );
-        assert_eq!(captions.len(), 2);
-        assert_eq!(captions[0].start, 1.0);
-        assert_eq!(captions[0].end, 2.5);
-        assert_eq!(captions[0].text, "Hello");
-        let written = write_vtt(&captions);
-        assert!(written.starts_with("WEBVTT"));
-        assert!(written.contains("00:00:01.000 --> 00:00:02.500"));
-    }
-}
-
 
 // SubStation Alpha (.ass/.ssa) — the styled caption format OpenCut and most
 // editors use for karaoke/styled subtitles. Times are centisecond-based
@@ -269,4 +232,41 @@ fn format_ass_time(time: f64) -> String {
     let seconds = (centiseconds % 6000) / 100;
     let centis = centiseconds % 100;
     format!("{hours}:{minutes:02}:{seconds:02}.{centis:02}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_srt_blocks() {
+        let captions = parse_srt(
+            "1\n00:00:01,000 --> 00:00:02,500\nHello\nworld\n\n2\n00:00:03,000 --> 00:00:04,000\nNext",
+        );
+        assert_eq!(captions.len(), 2);
+        assert_eq!(captions[0].start, 1.0);
+        assert_eq!(captions[0].end, 2.5);
+        assert_eq!(captions[0].text, "Hello\nworld");
+    }
+
+    #[test]
+    fn parses_and_writes_vtt_blocks() {
+        let captions = parse_vtt(
+            "WEBVTT
+
+1
+00:00:01.000 --> 00:00:02.500 align:center
+Hello
+
+00:00:03.000 --> 00:00:04.000
+Next",
+        );
+        assert_eq!(captions.len(), 2);
+        assert_eq!(captions[0].start, 1.0);
+        assert_eq!(captions[0].end, 2.5);
+        assert_eq!(captions[0].text, "Hello");
+        let written = write_vtt(&captions);
+        assert!(written.starts_with("WEBVTT"));
+        assert!(written.contains("00:00:01.000 --> 00:00:02.500"));
+    }
 }

@@ -38,7 +38,7 @@ pub fn probe(path: &Path) -> Result<LottieInfo, String> {
     Ok(LottieInfo {
         width: size.width,
         height: size.height,
-        frames: animation.totalframe() as usize,
+        frames: animation.totalframe(),
         fps: animation.framerate(),
     })
 }

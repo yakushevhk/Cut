@@ -1,3 +1,6 @@
+#![allow(clippy::field_reassign_with_default)] // builder-style export config is intentional
+#![allow(clippy::too_many_arguments)] // filter-chain builders legitimately need the full parameter set // builder-style export config is intentional
+
 pub mod animation;
 pub mod audio;
 pub mod audio_playback;

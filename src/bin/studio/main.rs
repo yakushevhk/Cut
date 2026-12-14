@@ -3,6 +3,9 @@
 //! The egui UI (src/bin/rustcut_ui.rs) stays available while this one grows;
 //! both sit on the same UI-agnostic core: model, commands, render.
 
+#![allow(clippy::field_reassign_with_default)]
+#![allow(clippy::too_many_arguments)]
+
 extern crate gpui_kit as gpui;
 
 use gpui::component::button::{Button, ButtonVariants};
@@ -7480,8 +7483,7 @@ impl Studio {
                                 48,
                                 self.playhead - clip.timeline_start,
                             )
-                        {
-                            if let Some(image) = rgba_to_render_image(220, 48, &bitmap) {
+                            && let Some(image) = rgba_to_render_image(220, 48, &bitmap) {
                                 let clip_id_curve = clip_id.clone();
                                 let tmax = kf_track
                                     .points
@@ -7544,7 +7546,7 @@ impl Studio {
                                                             let easing = track
                                                                 .points
                                                                 .first()
-                                                                .map(|p| p.easing.clone())
+                                                                .map(|p| p.easing)
                                                                 .unwrap_or(rustcut::model::Easing::Linear);
                                                             track.points.push(rustcut::model::Keyframe {
                                                                 time: t,
@@ -7624,7 +7626,6 @@ impl Studio {
                                         ),
                                 );
                             }
-                        }
                         let mut points_row = h_flex().gap_1().items_center().flex_wrap();
                         for (point_index, point) in kf_track.points.iter().enumerate() {
                             let clip_id_kf = clip_id.clone();
@@ -10343,7 +10344,7 @@ fn ui_color(color: &str) -> gpui::Rgba {
             u32::from_str_radix(trimmed, 16).unwrap_or(0xffffff)
         }
     };
-    gpui::rgb(hex).into()
+    gpui::rgb(hex)
 }
 
 fn spawn_control_listener() -> std::sync::mpsc::Receiver<String> {
@@ -10808,7 +10809,7 @@ fn rgba_to_render_image(width: u32, height: u32, rgba: &[u8]) -> Option<std::syn
     let mut data = image::RgbaImage::from_raw(width, height, rgba.to_vec())?;
     // gpui frames are BGRA — swap the channels once here rather than asking
     // ffmpeg for bgra so the stream stays consumer-neutral
-    for pixel in data.chunks_exact_mut(4) {
+    for pixel in data.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(std::sync::Arc::new(gpui::RenderImage::new(
@@ -10820,7 +10821,7 @@ fn rgba_to_render_image(width: u32, height: u32, rgba: &[u8]) -> Option<std::syn
 fn ppm_to_render_image(ppm: &[u8]) -> Option<std::sync::Arc<gpui::RenderImage>> {
     let (width, height, rgba) = parse_ppm_rgba(ppm)?;
     let mut data = image::RgbaImage::from_raw(width, height, rgba)?;
-    for pixel in data.chunks_exact_mut(4) {
+    for pixel in data.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(std::sync::Arc::new(gpui::RenderImage::new(
