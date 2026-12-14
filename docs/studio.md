@@ -140,8 +140,8 @@ carry meaning (error states) remain the one exception.
   becomes a timed text clip on a fresh text track.
 - **Direct manipulation** — dragging in the preview canvas moves the
   selected clip's transform in canvas pixels.
-- **Effects** — the inspector picker follows the clip type: 28 video
-  effects for video/image/text, 21 audio effects for audio clips; every
+- **Effects** — the inspector picker follows the clip type: 45 video
+  effects for video/image/text, 24 audio effects for audio clips; every
   numeric parameter gets steppers that coalesce into single undo steps.
 - **Title bar** — undo/redo/save/play, export format cycler
   (mp4/webm/gif/mov) and export button with live stage+percent progress
@@ -164,7 +164,7 @@ carry meaning (error states) remain the one exception.
 | escape | close context menu, then clear selection |
 | backspace | delete selected clip |
 | shift+backspace | ripple delete |
-| ctrl+- / ctrl+= | timeline zoom |
+| ctrl+- / ctrl+= / ctrl+0 | timeline zoom in / out / fit project |
 | ctrl+s / ctrl+o | save / open project |
 | m | add marker at playhead |
 | i / o / shift+x | export range in/out/clear |

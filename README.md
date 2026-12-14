@@ -76,7 +76,7 @@ Measured on an 8-core Intel Xeon (32 GB RAM, no GPU, ffmpeg 4.4.2, Ubuntu 22.04)
 | Export peak memory (RSS) | **~470 MB** |
 | Preview frame render (cached segments) | ~120ms |
 | Preview frame render (cold) | ~700ms |
-| Studio incremental preview | frame cache + predictive prefetch pipeline during playback |
+| Studio realtime playback | persistent FFmpeg stream of the full composition (44fps on the 30fps demo), per-frame fallback for scrubbing |
 
 Demo reel (12s real-photo Ken Burns footage, 3 clips with dissolves, PiP inset, titles, music — `examples/demo/demo.project.json`):
 

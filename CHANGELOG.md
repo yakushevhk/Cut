@@ -20,9 +20,9 @@ Everything, because this is the first tagged release. Highlights:
   verification
 
 ### Editing engine
-- 70+ effects (color, LUTs, curves, chroma key, glitch/VHS family,
+- 69 effects (color, LUTs, curves, chroma key, glitch/VHS family,
   23 audio effects), transitions with handle-aware xfade timing,
-  10 mask shapes with keyframed feathering/inversion
+  9 mask shapes with keyframed feathering/inversion
 - Motion/face/planar tracking, auto-reframe for vertical conversion,
   stabilization (two-pass vidstab)
 - Auto-captions (faster-whisper), filler-word cutting, silence cutting,
