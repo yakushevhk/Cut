@@ -564,23 +564,7 @@ impl Studio {
                             if !streamed {
                                 this.render_preview_frame(cx);
                             }
-                            // follow the playhead inside the actual viewport —
-                            // a hardcoded width stops tracking early in wide
-                            // windows and never tracks in narrow ones
-                            let width_px = (this.window_width
-                                - this.media_bin_width()
-                                - this.inspector_width()
-                                - TRACK_HEADER_WIDTH
-                                - 60.0)
-                            .max(200.0);
-                            let playhead_px = (this.playhead as f32) * this.px_per_second;
-                            if playhead_px - this.timeline_scroll > width_px * 0.8 {
-                                this.timeline_scroll = (playhead_px - width_px * 0.2).max(0.0);
-                            } else if playhead_px < this.timeline_scroll + width_px * 0.1 {
-                                // reverse playback / jump-to-start: keep the
-                                // playhead inside the left edge as well
-                                this.timeline_scroll = (playhead_px - width_px * 0.3).max(0.0);
-                            }
+                            this.follow_playhead();
                             cx.notify();
                         } else {
                             this.playback_anchor =
@@ -915,11 +899,30 @@ impl Studio {
         .detach();
     }
 
+    /// Keep the playhead inside the timeline viewport. Shared by the
+    /// playback loop and manual scrubbing — without this a scrub while
+    /// paused can leave the playhead off-screen with no visual anchor.
+    fn follow_playhead(&mut self) {
+        let width_px = (self.window_width
+            - self.media_bin_width()
+            - self.inspector_width()
+            - TRACK_HEADER_WIDTH
+            - 60.0)
+        .max(200.0);
+        let playhead_px = (self.playhead as f32) * self.px_per_second;
+        if playhead_px - self.timeline_scroll > width_px * 0.8 {
+            self.timeline_scroll = (playhead_px - width_px * 0.2).max(0.0);
+        } else if playhead_px < self.timeline_scroll + width_px * 0.1 {
+            self.timeline_scroll = (playhead_px - width_px * 0.3).max(0.0);
+        }
+    }
+
     fn scrub_to(&mut self, time: f64, cx: &mut Context<Self>) {
         self.preview_stream = None;
         self.stream_frames.clear();
         self.stop_audio();
         self.playhead = time.clamp(0.0, self.duration());
+        self.follow_playhead();
         if self.playing {
             self.playback_anchor = Some((std::time::Instant::now(), self.playhead));
         }
@@ -1482,16 +1485,6 @@ impl Studio {
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.export_stream_copy = !this.export_stream_copy;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("export-platform")
-                    .label(["custom", "youtube", "tiktok", "x", "archive"][self.export_platform])
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.export_platform = (this.export_platform + 1) % 5;
                         cx.notify();
                     })),
             )
