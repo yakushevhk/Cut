@@ -71,8 +71,7 @@ Measured on an 8-core Intel Xeon (32 GB RAM, no GPU, ffmpeg 4.4.2, Ubuntu 22.04)
 
 | Metric | Value |
 | --- | --- |
-| Export wall time (cold cache) | **31.5s** (~3.0× realtime) |
-| Export wall time (warm cache) | **30.5s** |
+| Export wall time (cold cache) | **23s** for 10.5s of output (the effect-heavy fractal composition renders slower than realtime) |
 | Export CPU utilization | ~380% (parallel segment rendering across cores) |
 | Export peak memory (RSS) | **~470 MB** |
 | Preview frame render (cached segments) | ~120ms |
@@ -83,7 +82,7 @@ Demo reel (12s real-photo Ken Burns footage, 3 clips with dissolves, PiP inset, 
 
 | Metric | Value |
 | --- | --- |
-| Export wall time (cold cache) | **7.0s** (~1.7× realtime — static masks rasterize once and alphamerge instead of re-evaluating per pixel per frame) |
+| Export wall time (cold cache) | **7.5s** (~1.6× realtime — static masks rasterize once and merge instead of re-evaluating per pixel per frame) |
 
 Screen-recording workflow (10s 1500×950 x11grab capture, typical tutorial content — mostly static UI):
 
@@ -101,9 +100,11 @@ Reproduce with:
 /usr/bin/time -v cargo run --release --bin rustcut -- export examples/showcase/showcase.project.json /tmp/out.mp4
 ```
 
-## Screenshots
+## Legacy UI screenshots
 
-All screenshots show the bundled example project (`examples/showcase/showcase.project.json`, self-contained with generated media) — open it in the UI and scrub the playhead to reproduce them.
+The egui research UI (`rustcut_ui`) driving the generated-fractal showcase
+project (`examples/showcase/showcase.project.json`, self-contained with
+generated media) — the same render pipeline underneath both interfaces:
 
 
 Composited realtime preview — fractal clip on the main track, rounded-mask picture-in-picture overlay animated by keyframes, and a bordered/shadowed text title, all composited live in the editor:
@@ -152,11 +153,11 @@ Implemented:
 - social canvas presets, project settings, generated stickers/shapes, freeze-frame image assets, PiP position presets, grid arrangement, export watermarks, marker export and CSV/timecode marker import
 - auto-captions from speech (faster-whisper, word-chunked tiktok-style or karaoke one-clip-per-word modes with pop-in animation), ffmpeg-flite text-to-speech narrating text clips onto audio tracks, voice presets (chipmunk/deep/robot/radio), heart/diamond masks, clip color labels, clip rename, duplicate track, relink offline media, loop playback within in/out points, png frame snapshot export, slip editing via alt+arrows, and composition guides with vertical-platform safe zones
 - adaptive-resolution persistent composited-stream playback and GPU-layer scrubbing preview by default plus experimental hybrid wgpu compositor/snapshot path with input color normalization, anchor-aware rotation, geometric/fade transition rendering, text alignment, and fade-effect playback including text, visual effects, adjustment layers and recursive compounds, plus FFmpeg export with parallel segment rendering with persistent size-capped cache/resume, cancellation/progress, ranged export, x264/x265/AV1/ProRes/VP9 alpha presets, PCM/AAC/Opus audio, BT.709/BT.2020 metadata, embedded marker chapters, optional soft subtitle streams generated from caption tracks, audio-only WAV/MP3/M4A/AAC output, optional two-pass EBU R128 master loudness normalization, PNG frame sequences and palette-optimized animated GIFs, and snapshot export, plus a parallel cancellable GPU-composited frame-stream export path exposed in the UI using contiguous streamed frame decoding
-- native gpui-kit studio UI with project open/save, keyboard shortcuts/help, media bin, interactive timeline, direct preview layer dragging, inspector with a visual keyframe curve editor (easing-aware strips, click-to-scrub, per-point easing/delete), mixer, searchable effect/transition browsers, keyframe/effect/mask/transition controls, motion tracking, multicam controls, scopes, before/after compare view, filler-word cutting from transcripts, platform export presets (youtube/tiktok/x/archive), screen recording into the bin, and non-blocking export
+- native gpui-kit studio UI with project open/save, keyboard shortcuts/help, media bin, interactive timeline, direct preview layer dragging, inspector with a visual keyframe curve editor (easing-aware strips, draggable points and bezier control handles, click-to-insert, per-point easing/delete), mixer, searchable effect/transition browsers, keyframe/effect/mask/transition controls, motion tracking, multicam controls, scopes, before/after compare view, filler-word cutting from transcripts, platform export presets (youtube/tiktok/x/archive), screen recording into the bin, and non-blocking export
 
 Remaining gaps versus a finished commercial editor:
 
-- no GPU-accelerated incremental compositor or hardware encoding abstraction yet, though NVENC exports are preflighted for device availability; realtime playback and export are FFmpeg/CPU oriented
+- the wgpu GPU compositor (used by the GPU-layer scrubbing preview and the GPU export path) covers the core transform/opacity/blend/transition/text feature set but is still experimental — a few effect kinds fall back to the CPU pipeline; hardware encoding is not used, frames are GPU-composited and ffmpeg-encoded
 - polygon mask point insertion/removal remaps indexed deformation tracks, though some pivot semantics are approximations
 - motion tracking includes local template, frontal-face, and multi-point planar tracking, but not production-grade object/pose tracking or occlusion-proof planar solving
 - realtime audio playback is cached-mix based rather than a fully sample-accurate incremental audio engine, though export segments are frame- and sample-exact across the timeline
@@ -174,10 +175,15 @@ cargo clippy --all-targets -- -D warnings
 ## Run the native UI
 
 ```bash
-cargo run --bin rustcut_ui -- examples/showcase/showcase.project.json
+cargo run --bin studio -- examples/demo/demo.project.json
 ```
 
-The UI preview is currently an approximate asynchronous composited video/text/overlay preview plus a persistent FFmpeg decode stream for realtime multi-clip/multi-layer playback. The Export button uses the full FFmpeg render pipeline.
+Cut Studio is the primary interface — composited streaming preview,
+interactive timeline, visual keyframe curve editor, inspector, scopes,
+mixer and non-blocking export, documented in
+[docs/studio.md](docs/studio.md). An older egui research UI remains
+available at `cargo run --bin rustcut_ui -- examples/showcase/showcase.project.json`;
+both share the same render pipeline.
 
 ## Run the demo
 

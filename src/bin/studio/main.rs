@@ -50,10 +50,13 @@ fn main() {
             ensure_studio_bounds_store(cx);
             let project_path = std::env::args().nth(1).map(PathBuf::from);
             let bounds = Bounds::centered(None, size(px(1500.0), px(950.0)), cx);
-            let options = WindowOptions {
+            let mut options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..WindowOptions::default()
             };
+            if let Some(titlebar) = options.titlebar.as_mut() {
+                titlebar.title = Some("Cut".into());
+            }
             cx.bind_keys(vec![
                 KeyBinding::new("space", TogglePlay, None),
                 KeyBinding::new("left", StepBack, None),
