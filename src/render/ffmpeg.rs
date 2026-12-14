@@ -2677,6 +2677,25 @@ impl PreviewStream {
         self.receiver.try_recv()
     }
 
+    /// Freeze the decoder in place. Buffered frames stay valid — stream
+    /// positions are deterministic — so a later resume picks up exactly
+    /// where playback paused with zero process/graph startup cost.
+    pub fn suspend(&self) {
+        if let Ok(child) = self.child.lock() {
+            unsafe {
+                libc::kill(child.id() as i32, libc::SIGSTOP);
+            }
+        }
+    }
+
+    pub fn resume(&self) {
+        if let Ok(child) = self.child.lock() {
+            unsafe {
+                libc::kill(child.id() as i32, libc::SIGCONT);
+            }
+        }
+    }
+
     pub fn frame_time(&self, frame_index: u64) -> f64 {
         self.start_time + frame_index as f64 / self.frame_rate
     }

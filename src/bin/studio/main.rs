@@ -493,6 +493,23 @@ impl Studio {
                                 this.preview_stream = None;
                                 this.stream_frames.clear();
                             }
+                            // a suspended stream whose coverage still
+                            // contains the playhead resumes in place; a
+                            // discontinued one (scrubbed backwards past its
+                            // buffer, generation mismatch handled above) is
+                            // dropped so a fresh one spawns below
+                            if stream_viable
+                                && let Some(stream) = &this.preview_stream
+                            {
+                                let coverage_ok =
+                                    this.playhead >= stream.start_time - 0.05;
+                                if coverage_ok {
+                                    stream.resume();
+                                } else {
+                                    this.preview_stream = None;
+                                    this.stream_frames.clear();
+                                }
+                            }
                             if stream_viable && this.preview_stream.is_none() {
                                 let config = ExportConfig {
                                     preview_scale: 0.5,
@@ -571,12 +588,13 @@ impl Studio {
                         }
                     } else {
                         this.playback_anchor = None;
-                        // paused/stopped playback must reap the decode stream —
-                        // the viability sweep inside the playing branch never
-                        // runs once playback stops, leaking the ffmpeg process
-                        if this.preview_stream.is_some() {
-                            this.preview_stream = None;
-                            this.stream_frames.clear();
+                        // pause freezes the decoder with SIGSTOP instead of
+                        // killing it: resuming playback at the same position
+                        // continues exactly where it left off — no 0.5s
+                        // process+graph restart per spacebar press. scrubbing
+                        // or editing still drops the stream outright.
+                        if let Some(stream) = &this.preview_stream {
+                            stream.suspend();
                         }
                     }
                 });
