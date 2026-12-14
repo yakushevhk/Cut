@@ -272,14 +272,14 @@ the full set (94 commands), grouped:
 - transport: `play pause toggle rate R loop scrub T scroll PX`
 - editing: `split copy paste delete rippledelete undo redo trim START
   END rippletrimstart rippletrimend slip F nudge F duplicate reverse
-  freeze detach compound closegap cutsilence cutfillers`
+  freeze detach compound cutsilence cutfillers`
 - selection/navigation: `select T ctrlselect T nextedit prevedit
   nextmarker snaptoggle zoomin zoomout zoomfit`
 - clip properties: `setprop K V speed X transition KIND keyframe PROP
   dumpkf effect KIND fade IN OUT animate PRESET kenburns loudness
   normalize whitebalance`
-- tracks/markers: `addtrack KIND locktrack ducktrack marker markin
-  markout clearrange`
+- tracks/markers: `addtrack KIND addadj addadjust locktrack ducktrack
+  marker markin markout clearrange`
 - AI/analysis: `track trackface trackplanar faceblur scenes beats
   captions PATH words tts reframe`
 - project/export: `newproject open PATH save import PATH importurl URL
