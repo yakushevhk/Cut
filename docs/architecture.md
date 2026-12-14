@@ -82,8 +82,10 @@ of truth for those.
   applied exactly once in the clip filter chain; the transform graph
   deliberately does not re-apply it (a double application used to cancel
   the mirror entirely — regression test `export_flip_horizontal_actually_mirrors`)
-- **Clip color labels** — swatch row in the inspector; the timeline
-  renders labeled clips in their tint for visual organization
+- **Clip color labels** — swatch row in the inspector; under the
+  monochrome design system the timeline renders labels as perceptual
+  luminance steps, so differently-labeled clips still scan distinctly
+  without breaking the gray ramp
 - **Text-to-speech** — the tts button narrates a text clip through ffmpeg
   flite, persists the wav next to the project file, and drops it on an
   audio track aligned to the text position
