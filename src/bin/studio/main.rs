@@ -151,6 +151,7 @@ struct Studio {
     context_menu: Option<(f32, f32, String)>,
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
+    dragging_kf: Option<(String, usize, usize)>,
     snap_line: Option<f64>,
     marquee: Option<(f32, f32, f32, f32)>,
     press_pos: Option<(f32, f32)>,
@@ -318,6 +319,7 @@ impl Studio {
             context_menu: None,
             ruler_bounds: None,
             dragging_clip: None,
+            dragging_kf: None,
             snap_line: None,
             marquee: None,
             press_pos: None,
@@ -6478,6 +6480,90 @@ impl Studio {
             .border_color(theme.border)
             .p_2()
             .gap_2()
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                let Some((clip_id, track_index, point_index)) = this.dragging_kf.clone() else {
+                    return;
+                };
+                let bounds_key = format!("{}:{}", clip_id, track_index);
+                let Some(bounds) = cx
+                    .try_global::<StudioBoundsStore>()
+                    .and_then(|store| store.0.get(&bounds_key).copied())
+                else {
+                    return;
+                };
+                let x: f32 = (event.position.x - bounds.origin.x).into();
+                let y: f32 = (event.position.y - bounds.origin.y).into();
+                let frac = (x / 220.0).clamp(0.0, 1.0) as f64;
+                let yfrac = (y / 48.0).clamp(0.0, 1.0) as f64;
+                let Some((_, clip)) = this
+                    .project()
+                    .find_clip(&clip_id)
+                    .map(|(t, c)| (t.clone(), c.clone()))
+                else {
+                    this.dragging_kf = None;
+                    return;
+                };
+                let mut keyframes = clip.keyframes.clone();
+                let Some(track) = keyframes.get_mut(track_index) else {
+                    this.dragging_kf = None;
+                    return;
+                };
+                if track.points.is_empty() || point_index >= track.points.len() {
+                    this.dragging_kf = None;
+                    return;
+                }
+                let tmax = track
+                    .points
+                    .last()
+                    .map(|p| p.time)
+                    .unwrap_or(clip.duration)
+                    .max(clip.duration)
+                    .max(0.001);
+                let (mut vmin, mut vmax) = (f64::INFINITY, f64::NEG_INFINITY);
+                for p in &track.points {
+                    vmin = vmin.min(p.value);
+                    vmax = vmax.max(p.value);
+                }
+                if (vmax - vmin).abs() < 1e-9 {
+                    vmin -= 0.5;
+                    vmax += 0.5;
+                }
+                let pad = (vmax - vmin) * 0.12;
+                vmin -= pad;
+                vmax += pad;
+                let new_time = (frac * tmax).clamp(0.0, clip.duration.max(tmax));
+                let new_value = vmin + (1.0 - yfrac) * (vmax - vmin);
+                if let Some(point) = track.points.get_mut(point_index) {
+                    point.time = new_time;
+                    point.value = new_value;
+                }
+                // dragging left/right past neighbours reorders — keep the
+                // track sorted and follow the point to its new index
+                track.points.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap_or(std::cmp::Ordering::Equal));
+                if let Some(new_index) = track
+                    .points
+                    .iter()
+                    .position(|p| (p.time - new_time).abs() < 1e-9 && (p.value - new_value).abs() < 1e-9)
+                {
+                    this.dragging_kf = Some((clip_id.clone(), track_index, new_index));
+                }
+                this.execute(
+                    Command::SetKeyframes {
+                        clip_id: clip_id.clone(),
+                        keyframes,
+                    },
+                    cx,
+                );
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.dragging_kf.is_some() {
+                        this.dragging_kf = None;
+                        cx.notify();
+                    }
+                }),
+            )
             .child(
                 div()
                     .text_xs()
@@ -7425,20 +7511,58 @@ impl Studio {
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                                let frac = cx
+                                                let Some((frac, yfrac)) = cx
                                                     .try_global::<StudioBoundsStore>()
                                                     .and_then(|store| store.0.get(&bounds_key).copied())
                                                     .map(|bounds| {
                                                         let x: f32 =
                                                             (event.position.x - bounds.origin.x).into();
-                                                        (x / 220.0).clamp(0.0, 1.0) as f64
+                                                        let y: f32 =
+                                                            (event.position.y - bounds.origin.y).into();
+                                                        ((x / 220.0).clamp(0.0, 1.0) as f64, (y / 48.0).clamp(0.0, 1.0) as f64)
                                                     })
-                                                    .unwrap_or(0.0);
+                                                else {
+                                                    return;
+                                                };
+                                                // hit-test: grab a point within
+                                                // 8px before treating it as a scrub
                                                 if let Some((_, clip)) = this
                                                     .project()
                                                     .find_clip(&clip_id_curve)
                                                     .map(|(t, c)| (t.clone(), c.clone()))
                                                 {
+                                                    if let Some(track) = clip.keyframes.get(track_index)
+                                                        && !track.points.is_empty()
+                                                    {
+                                                        let (mut vmin, mut vmax) = (f64::INFINITY, f64::NEG_INFINITY);
+                                                        for p in &track.points {
+                                                            vmin = vmin.min(p.value);
+                                                            vmax = vmax.max(p.value);
+                                                        }
+                                                        if (vmax - vmin).abs() < 1e-9 {
+                                                            vmin -= 0.5;
+                                                            vmax += 0.5;
+                                                        }
+                                                        let pad = (vmax - vmin) * 0.12;
+                                                        vmin -= pad;
+                                                        vmax += pad;
+                                                        let click_time = frac * tmax;
+                                                        let click_val = vmin + (1.0 - yfrac) * (vmax - vmin);
+                                                        let mut best: Option<(usize, f64)> = None;
+                                                        for (pi, p) in track.points.iter().enumerate() {
+                                                            let dx = (p.time - click_time) / tmax * 220.0;
+                                                            let dy = (p.value - click_val) / (vmax - vmin) * 48.0;
+                                                            let d = (dx * dx + dy * dy).sqrt();
+                                                            if d < 8.0 && best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                                                                best = Some((pi, d));
+                                                            }
+                                                        }
+                                                        if let Some((pi, _)) = best {
+                                                            this.dragging_kf =
+                                                                Some((clip_id_curve.clone(), track_index, pi));
+                                                            return;
+                                                        }
+                                                    }
                                                     this.scrub_to(
                                                         clip.timeline_start + frac * tmax,
                                                         cx,
