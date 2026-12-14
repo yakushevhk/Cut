@@ -29,6 +29,10 @@ pub enum AudioRenderError {
     Ffmpeg(String),
 }
 
+/// Content hash of everything that affects the audio mix: clip timing,
+/// volumes, automation curves, track settings. The playback cache keys
+/// on it — any edit invalidates the rendered mix exactly once, and undo
+/// back to a prior state reuses the prior mix because the hash matches.
 pub fn project_revision(project: &Project) -> u64 {
     let serialized = serde_json::to_vec(project).unwrap_or_default();
     let mut hasher = DefaultHasher::new();
@@ -599,6 +603,13 @@ pub(crate) fn clip_audio_filter_chain(clip: &Clip) -> String {
     )
 }
 
+/// Offline mixdown of the project's full audio: every audible track's
+/// clips with per-clip volume/pan/keyframe automation, track volume,
+/// ducking attenuation and master automation, summed sample-accurately
+/// at the project rate. This one routine serves both export audio and
+/// playback preview rendering — the mix cannot diverge between what the
+/// editor hears and what the file contains because there is only one
+/// implementation of it.
 pub fn render_audio_mix(
     project: &Project,
     cache_dir: impl AsRef<Path>,

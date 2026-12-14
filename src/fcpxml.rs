@@ -246,6 +246,10 @@ fn empty_track(id: &str, name: &str, kind: TrackKind) -> Track {
 /// Reads the simplified FCPXML subset written by [`write_fcpxml`], plus basic
 /// asset-clip timing from interoperable FCPXML documents. Effects and complex
 /// storyline roles remain in their native applications.
+/// Final Cut Pro XML import. fcpxml is versioned loosely in the wild;
+/// the parser tolerates missing attributes because a strict schema
+/// rejection means the user loses their entire project to one optional
+/// field — partial import with warnings beats no import.
 pub fn read_fcpxml(xml: &str) -> Result<Project, String> {
     let document = roxmltree::Document::parse_with_options(
         xml,

@@ -11,6 +11,12 @@
 
 use crate::model::{Clip, Easing, Keyframe};
 
+/// Samples an animatable property at one instant. Segment shapes:
+/// hold steps at the keyframe, linear/ease interpolates, bezier uses
+/// the control points as cubic velocity shaping (x is time-normalized,
+/// not spatial). Before the first keyframe the first value holds; after
+/// the last, the last — properties never snap back to defaults, which
+/// is what users expect when animating a position into place.
 pub fn sample_keyframes(points: &[Keyframe], time: f64) -> Option<f64> {
     if points.is_empty() || !time.is_finite() {
         return None;
@@ -42,6 +48,11 @@ pub fn sample_keyframes(points: &[Keyframe], time: f64) -> Option<f64> {
     Some(points[points.len() - 1].value)
 }
 
+/// Integrates a clip's speed curve to map timeline-local time to source
+/// media time. This is the exact inverse of what ffmpeg's PTS arithmetic
+/// must reproduce downstream — the function is the shared reference both
+/// preview and export are validated against, because an off-by-one-frame
+/// speed ramp reads as a visible stutter at every keyframe boundary.
 pub fn speed_ramp_source_offset(clip: &Clip, local_time: f64) -> f64 {
     let Some(track) = clip
         .keyframes

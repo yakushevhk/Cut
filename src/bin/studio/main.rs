@@ -1177,6 +1177,11 @@ impl Studio {
         }
     }
 
+    /// Moves the playhead and reconciles every derived surface: stream
+    /// discontinuity (the ordered decoder cannot jump backward), audio
+    /// transport, cache lookup, render dispatch. This is the single
+    /// funnel all position changes pass through — keys, clicks, control
+    /// commands — precisely so the invalidation logic lives in one place.
     fn scrub_to(&mut self, time: f64, cx: &mut Context<Self>) {
         self.preview_stream = None;
         self.stream_frames.clear();
@@ -5539,6 +5544,12 @@ impl Studio {
         );
     }
 
+    /// Adds or removes a keyframe exactly at the playhead for one
+    /// clip property. Inserting samples the current evaluated value —
+    /// the envelope shape is unchanged by the insertion itself, so the
+    /// user sees no jump when they start animating a previously static
+    /// property. Removal is nearest-keyframe within a half-frame window;
+    /// anything looser ate adjacent keys on dense envelopes.
     fn toggle_keyframe_at_playhead(&mut self, clip_id: &str, ui_property: &str, cx: &mut Context<Self>) {
         let property = if ui_property.starts_with("effect.") {
             ui_property.to_string()
@@ -9217,6 +9228,16 @@ impl Studio {
         column
     }
 
+    /// Timeline canvas: ruler, track headers, clip rectangles, playhead.
+    ///
+    /// Interaction model: clips are hit-tested in timeline time, not
+    /// pixels — the horizontal scroll offset and zoom are folded into a
+    /// single time = (x - scroll_offset) / px_per_second mapping at the
+    /// event edge, so every downstream gesture (drag, trim, marquee)
+    /// works in seconds and never rescales. Drag state carries the grab
+    /// offset inside the clip; a drag is one undo step total because the
+    /// command executes once at pointer-up, not continuously during
+    /// motion (visual feedback during the drag is ephemeral paint only).
     fn timeline(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let px_per_second = self.px_per_second;
@@ -11280,6 +11301,13 @@ fn click_fallback_value(track: &rustcut::model::KeyframeTrack) -> f64 {
     track.points.first().map(|p| p.value).unwrap_or(0.0)
 }
 
+/// Paints one property's envelope into the curve editor strip: easing-
+/// aware polyline sampling (bezier segments integrate the control-point
+/// velocities rather than linearly interpolating), keyframe dots sized
+/// for grabbing, and the playhead marker. The mapping from curve space
+/// to screen space is frozen at gesture start during drags — otherwise
+/// the act of moving a keyframe would rescale the curve underneath the
+/// pointer and the drag would jitter against itself.
 fn rasterize_keyframe_curve(
     points: &[rustcut::model::Keyframe],
     duration: f64,

@@ -138,6 +138,11 @@ fn format_vtt_time(time: f64) -> String {
 // editors use for karaoke/styled subtitles. Times are centisecond-based
 // (h:mm:ss.cc); text carries inline override tags in braces and \N line
 // breaks, both normalized here.
+/// ASS/SSA parsing with Format-directed field mapping — the section's
+/// column order is authoritative rather than hardcoded, because real-
+/// world files permute the standard order. Override tags ({\pos...})
+/// are stripped rather than interpreted: positioning metadata belongs
+/// to the editing project, not the caption exchange layer.
 pub fn parse_ass(input: &str) -> Vec<Caption> {
     let mut captions = Vec::new();
     let mut format: Vec<String> = Vec::new();

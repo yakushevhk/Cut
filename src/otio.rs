@@ -113,6 +113,11 @@ pub fn write_otio(project: &Project) -> Result<String, serde_json::Error> {
 
 /// Read the simplified OpenTimelineIO subset written by [`write_otio`], with
 /// reasonable fallback timing for generic OTIO clips and gaps.
+/// OpenTimelineIO import — the industry-standard interchange. Unknown
+/// schemas degrade to warnings per-clip rather than failing the file:
+/// interchange formats exist to move edits between tools, and strictness
+/// here only protects hypothetical producers at the cost of real users'
+/// projects.
 pub fn read_otio(json_text: &str) -> Result<Project, String> {
     let root: Value = serde_json::from_str(json_text).map_err(|error| error.to_string())?;
     let metadata = root.pointer("/metadata/rustcut");

@@ -21,6 +21,11 @@ fn edl_timecode(seconds: f64, frame_rate: f64) -> String {
 
 /// Writes a simplified CMX3600-style EDL for interchange with finishing tools.
 /// Effects, compositing and transitions are intentionally not represented by EDL.
+/// CMX3600 EDL export: the lowest-common-denominator interchange of
+/// classic editing — cuts and source reels only. Everything an EDL
+/// cannot express (keyframes, effects, mixing) is dropped by design of
+/// the format, and the writer documents the lossiness rather than
+/// pretending at fidelity the destination cannot hold.
 pub fn write_edl(project: &Project) -> String {
     let mut output = String::new();
     output.push_str(&format!("TITLE: {}\n", project.name));
