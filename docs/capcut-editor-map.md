@@ -1,5 +1,15 @@
 # CapCut editor implementation map for Rustcut
 
+> **Status: historical planning document.** Written before implementation
+> began; the tickets at the bottom were the initial decomposition. Many
+> are implemented (CPU reference compositor, ffprobe asset registry,
+> typed keyframes), some were deliberately superseded — snapshot undo
+> proved more robust than inverse-transaction undo and is now the
+> documented architecture, and the `Clip` struct evolved its own shape
+> rather than the sketched split. Kept because the object-model mapping
+> itself remains accurate evidence of how a CapCut-class editor decomposes.
+> For current architecture see `architecture.md`.
+
 This document converts static reverse-engineering evidence into an implementable editor architecture. It is not a copy of proprietary code; it is a structural compatibility/parity map.
 
 ## Evidence base
