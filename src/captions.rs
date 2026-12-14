@@ -1,3 +1,11 @@
+//! Caption parsing, writing, and generation helpers.
+//!
+//! SRT and WebVTT parse/serialize, plus the chunking logic that turns
+//! whisper.cpp word-level transcripts into styled caption clips
+//! (tiktok-style word chunks or karaoke one-clip-per-word timing).
+//! Caption timing here is authoritative — imported files and generated
+//! clips both round-trip through the same `Caption` representation.
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Caption {
     pub start: f64,

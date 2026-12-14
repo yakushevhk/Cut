@@ -1,3 +1,13 @@
+//! CPU reference compositor.
+//!
+//! Rasterizes the layer stack for one instant of timeline time in pure
+//! Rust: transforms with anchor points, rotation, opacity, blend modes,
+//! masks with feathering, crop, and nested compound recursion. This is
+//! the correctness reference every other render path is validated
+//! against — the FFmpeg export graph and the wgpu compositor both aim
+//! to match these semantics pixel-for-pixel, and the scrubbing preview
+//! falls back here for anything the fast paths do not cover.
+
 use crate::model::{BlendMode, Mask, MaskKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

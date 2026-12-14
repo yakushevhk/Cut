@@ -1,3 +1,18 @@
+//! FFmpeg filter-graph generation for export and preview.
+//!
+//! The heart of the render pipeline: lowers the render graph into one
+//! (often enormous) ffmpeg `-filter_complex` program. Everything is
+//! expressed in filter-graph terms — xfade transitions with
+//! handle-aware timing, overlay compositing with animated transforms
+//! baked into `geq`/`overlay` expressions, mask coverage rasterized
+//! once and looped when static, keyframed properties as time-conditional
+//! expressions, adjustment layers, recursive compounds, audio mixing
+//! with automation. Export runs this graph over segmented parallel
+//! workers with a size-capped persistent cache; preview runs the same
+//! graph as a persistent rawvideo stream the studio scrubs and plays
+//! in realtime. Because both share this generator, what the editor
+//! shows is what the export writes.
+
 use crate::animation::{
     animated_property, ffmpeg_keyframed_expression, master_volume_filter, sample_keyframes,
 };

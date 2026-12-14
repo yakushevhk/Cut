@@ -1,3 +1,11 @@
+//! Transport audio playback for preview.
+//!
+//! Plays the pre-rendered project mix through rodio synchronized to the
+//! transport: forward, reverse (rate-shifted), pause and resume. The
+//! mix wav is produced by `audio.rs`; this module only owns the output
+//! stream, playback position tracking, and rate/pitch compensation so
+//! the playhead and the audible position stay locked together.
+
 use rodio::{Decoder, OutputStream, Sink, Source};
 use std::fs::File;
 use std::io::BufReader;

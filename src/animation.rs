@@ -1,3 +1,14 @@
+//! Keyframe interpolation and time-remapping math.
+//!
+//! Every animatable scalar in the editor (opacity, position, volume,
+//! mask geometry, effect parameters) is a piecewise curve of keyframe
+//! points. This module is the single authority on how those curves are
+//! sampled: linear/ease-in/ease-out/ease-in-out/cubic-bezier/hold
+//! interpolation, plus the piecewise-integration math that maps timeline
+//! time onto source time for speed-ramped clips. Both the FFmpeg filter
+//! generator and the CPU compositor sample through these functions so
+//! preview and export can never disagree about a curve's shape.
+
 use crate::model::{Clip, Easing, Keyframe};
 
 pub fn sample_keyframes(points: &[Keyframe], time: f64) -> Option<f64> {

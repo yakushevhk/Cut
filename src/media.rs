@@ -1,3 +1,11 @@
+//! Media probing and asset metadata.
+//!
+//! ffprobe wrappers (streams, duration, dimensions, codecs), waveform
+//! peak extraction for timeline lanes, thumbnail generation and the
+//! lenient probe used at import time. Everything that needs to know
+//! what a media file *is* goes through here rather than shelling out to
+//! ffprobe ad hoc, so error handling and caching stay consistent.
+
 use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;

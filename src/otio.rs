@@ -1,3 +1,10 @@
+//! OpenTimelineIO interchange.
+//!
+//! Simplified OTIO read/write against the otio JSON schema: clips,
+//! gaps, track stacks and timing map onto the project model. As with
+//! FCPXML this is a lossy interop layer — the Cut feature superset does
+//! not survive a round trip through a format that cannot express it.
+
 use crate::model::{AssetRef, AssetType, Clip, Crop, Marker, Project, Track, TrackKind, Transform};
 use serde_json::{Value, json};
 

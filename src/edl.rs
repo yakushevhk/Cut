@@ -1,3 +1,11 @@
+//! CMX3600-style EDL export.
+//!
+//! Serializes the primary track's edit decisions into the classic
+//! flat-edit interchange format. EDL is inherently lossy (no effects,
+//! no keyframes, no compositing — only cuts, sources and timecodes),
+//! so this is an interop handoff for finishing workflows rather than a
+//! project format.
+
 use crate::model::{AssetType, Project, TrackKind};
 
 fn edl_timecode(seconds: f64, frame_rate: f64) -> String {

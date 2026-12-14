@@ -1,3 +1,12 @@
+//! Project audio mix rendering.
+//!
+//! Builds the full multitrack audio mixdown (clip gains, fades,
+//! keyframed volume/pan automation, track and master automation,
+//! sidechain ducking, per-clip effect chains) into a single wav through
+//! the FFmpeg filter graph. The result is cached keyed by a revision
+//! hash of everything that affects the mix, so scrubbing and playback
+//! reuse one render until any audio-relevant edit invalidates it.
+
 use crate::animation::{
     clip_pan_volume_expressions, clip_volume_expression, master_volume_filter, sample_keyframes,
 };

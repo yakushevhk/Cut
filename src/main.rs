@@ -1,3 +1,10 @@
+//! rustcut-cli — command-line entry point.
+//!
+//! Headless access to the editor core: validate and inspect project
+//! files, run exports, and drive the verification harness without a UI.
+//! Interactive editing lives in the studio binary; this binary exists
+//! for scripting, CI and batch rendering.
+
 use rustcut::audio::{export_audio_mix, render_audio_mix};
 use rustcut::commands::{Command as EditCommand, CommandEngine};
 use rustcut::edl::write_edl;

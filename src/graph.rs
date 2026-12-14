@@ -1,3 +1,11 @@
+//! Render graph intermediate representation.
+//!
+//! The project timeline lowered into a node graph of source, transform,
+//! blend and transition operations. Export and preview both consume
+//! this IR instead of walking the timeline directly: the graph is where
+//! handle math, z-order and effect ordering are resolved once, so the
+//! FFmpeg filter generator and the compositors share one semantics.
+
 use crate::model::{Project, TrackKind};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use thiserror::Error;

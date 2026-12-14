@@ -1,3 +1,11 @@
+//! Final Cut Pro XML interchange.
+//!
+//! Simplified FCPXML read/write: enough of the format to move a cut —
+//! clips, timing, track structure, basic transforms — between Cut and
+//! FCP/DaVinci-style workflows. Complex Cut features that have no
+//! FCPXML counterpart are dropped on export with the loss documented in
+//! the output; import maps the common subset onto the project model.
+
 use crate::model::{AssetRef, AssetType, Clip, Crop, Project, Track, TrackKind, Transform};
 
 fn xml_escape(value: &str) -> String {
