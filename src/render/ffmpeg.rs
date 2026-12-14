@@ -4515,10 +4515,13 @@ fn append_visual_composite_filters(
                         .unwrap_or(false)
                 })
                 .unwrap_or(false);
+            // alpha-carrying inputs (text layers, qtrle/vp9-alpha) can also
+            // take the fast path: instead of replacing alpha outright the
+            // coverage multiplies against the input's own alpha through
+            // extractplanes+blend+alphamerge — still 6.7x faster than geq
             let static_mask_fastpath = clip.mask.is_some()
                 && !mask_animated
-                && clip_clean
-                && codec_opaque;
+                && clip_clean;
             if !static_mask_fastpath && let Some(mask) = mask_filter(clip, false, clip.timeline_start) {
                 effect_prefix.push(mask);
             }
@@ -4596,17 +4599,39 @@ fn append_visual_composite_filters(
                 } else {
                     format!(",{}", post_merge.join(","))
                 };
-                parts.push(format!(
-                    "[{input_index}:v]fps={},setpts=PTS+{}/TB,{}format=rgba[ovpre{}];[ovpre{}][masksrc{}]alphamerge{}[ovm{}]",
-                    format_number(project.frame_rate),
-                    format_number(start),
-                    pre_merge,
-                    index,
-                    index,
-                    index,
-                    post_merge_segment,
-                    index,
-                ));
+                if codec_opaque {
+                    parts.push(format!(
+                        "[{input_index}:v]fps={},setpts=PTS+{}/TB,{}format=rgba[ovpre{}];[ovpre{}][masksrc{}]alphamerge{}[ovm{}]",
+                        format_number(project.frame_rate),
+                        format_number(start),
+                        pre_merge,
+                        index,
+                        index,
+                        index,
+                        post_merge_segment,
+                        index,
+                    ));
+                } else {
+                    // alpha-carrying input: extract the existing alpha,
+                    // multiply by coverage, merge back — the mask dims the
+                    // input's own transparency instead of replacing it
+                    parts.push(format!(
+                        "[{input_index}:v]fps={},setpts=PTS+{}/TB,{}format=rgba[ovpre{}];[ovpre{}]extractplanes=a[ovsrca{}];[ovsrca{}][masksrc{}]blend=all_mode=multiply[ovma{}];[ovpre{}][ovma{}]alphamerge{}[ovm{}]",
+                        format_number(project.frame_rate),
+                        format_number(start),
+                        pre_merge,
+                        index,
+                        index,
+                        index,
+                        index,
+                        index,
+                        index,
+                        index,
+                        index,
+                        post_merge_segment,
+                        index,
+                    ));
+                }
                 parts.push(format!(
                     "[ovm{}]scale=w='trunc(iw*({})/2)*2':h='trunc(ih*({})/2)*2':eval=frame,format=rgba,{}rotate='{}':c=none,format=rgba,geq=r='r(X,Y)':a='alpha(X,Y)*({})'[{}]",
                     index,
