@@ -12,7 +12,7 @@ cargo run --bin studio -- examples/demo/demo.project.json
 
 ## Before submitting
 
-- `cargo test` must pass (135 tests; the core suite includes pixel-parity
+- `cargo test` must pass (136 tests; the core suite includes pixel-parity
   regression tests of preview vs export — if you change the render
   pipeline, bump `CACHE_SCHEMA_VERSION` in `src/render/ffmpeg.rs` or the
   segment cache silently masks your fix)
