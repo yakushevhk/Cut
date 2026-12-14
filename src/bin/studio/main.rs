@@ -1219,6 +1219,7 @@ impl Studio {
         toggle_row = toggle_row.child(
             Button::new("set-toggle-snapping")
                 .label(if snapping { "snapping: on" } else { "snapping: off" })
+                    .tooltip("snap clips to edges, playhead and markers")
                 .xsmall()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.snapping_enabled = !this.snapping_enabled;
@@ -1236,6 +1237,7 @@ impl Studio {
                         _ => "safe zones",
                     }
                 ))
+                .tooltip("composition guides over the preview")
                 .xsmall()
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.guide_mode = (this.guide_mode + 1) % 4;
@@ -1529,6 +1531,7 @@ impl Studio {
             .child(
                 Button::new("new-project")
                     .label("New")
+                    .tooltip("new project — current one autosaves")
                     .ghost()
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1539,6 +1542,7 @@ impl Studio {
             .child(
                 Button::new("undo")
                     .icon(IconName::Undo)
+                    .tooltip("undo (ctrl-z)")
                     .small()
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1556,6 +1560,7 @@ impl Studio {
             .child(
                 Button::new("redo")
                     .icon(IconName::Redo)
+                    .tooltip("redo (ctrl-shift-z)")
                     .small()
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1573,6 +1578,7 @@ impl Studio {
             .child(
                 Button::new("save")
                     .label("Save")
+                    .tooltip("save project (ctrl-s)")
                     .small()
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1586,6 +1592,7 @@ impl Studio {
                     } else {
                         IconName::Play
                     })
+                    .tooltip("play / pause (space)")
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.playing = !this.playing;
@@ -1595,6 +1602,7 @@ impl Studio {
             .child(
                 Button::new("export-format")
                     .label(self.export_format.clone())
+                    .tooltip("export container format")
                     .small()
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1636,6 +1644,7 @@ impl Studio {
             .child(
                 Button::new("export-quality")
                     .label(["draft", "std", "high"][self.export_quality])
+                    .tooltip("export quality — encoder preset and bitrate")
                     .small()
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1646,6 +1655,7 @@ impl Studio {
             .child(
                 Button::new("export-size")
                     .label(["orig", "1080p", "720p", "480p"][self.export_size])
+                    .tooltip("export resolution — orig keeps the canvas size")
                     .small()
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1656,6 +1666,7 @@ impl Studio {
             .child(
                 Button::new("export-stream-copy")
                     .label(if self.export_stream_copy { "passthrough" } else { "re-encode" })
+                    .tooltip("passthrough copies untouched streams without re-encoding")
                     .small()
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1666,6 +1677,7 @@ impl Studio {
             .child(
                 Button::new("export-platform")
                     .label(["custom", "youtube", "tiktok", "x", "archive"][self.export_platform])
+                    .tooltip("platform preset — canvas, bitrate and encoder tuned per target")
                     .small()
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1676,6 +1688,7 @@ impl Studio {
             .child(
                         Button::new("open-settings")
                             .label("\u{2699}")
+                            .tooltip("project settings")
                             .xsmall()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.show_settings = !this.show_settings;
@@ -6062,6 +6075,7 @@ impl Studio {
         column = column.child(
             Button::new("import-media")
                 .label("Import media…")
+                    .tooltip("import video, audio, images or lottie files")
                 .icon(IconName::Plus)
                 .small()
                 .w_full()
@@ -6076,6 +6090,7 @@ impl Studio {
                     } else {
                         "record screen"
                     })
+                    .tooltip("record the screen into the media pool")
                     .xsmall()
                     .w_full()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -6085,6 +6100,7 @@ impl Studio {
             .child(
             Button::new("import-captions")
                 .label("Import captions…")
+                    .tooltip("import srt or ass subtitle files")
                 .small()
                 .w_full()
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -6558,6 +6574,7 @@ impl Studio {
                     .child(
                         Button::new("add-video-track")
                             .label("+video")
+                    .tooltip("add a video track above")
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -6567,6 +6584,7 @@ impl Studio {
                     .child(
                         Button::new("add-text-clip")
                             .label("+text")
+                    .tooltip("add a text title at the playhead")
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -6576,6 +6594,7 @@ impl Studio {
                     .child(
                         Button::new("add-adjustment-clip")
                             .label("+adj")
+                    .tooltip("add an adjustment layer — effects grade everything beneath")
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -6585,6 +6604,7 @@ impl Studio {
                     .child(
                         Button::new("add-audio-track")
                             .label("+audio")
+                    .tooltip("add an audio track")
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -6594,6 +6614,7 @@ impl Studio {
                     .child(
                         Button::new("close-gap")
                             .label("close gap")
+                    .tooltip("close the gap before the selected clip")
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -6638,6 +6659,7 @@ impl Studio {
                     .child(
                         Button::new("zoom-out")
                             .icon(IconName::Minus)
+                    .tooltip("zoom timeline out (-)")
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -6654,6 +6676,7 @@ impl Studio {
                     .child(
                         Button::new("zoom-in")
                             .icon(IconName::Plus)
+                    .tooltip("zoom timeline in (=)")
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -6668,6 +6691,7 @@ impl Studio {
                                 self.project().canvas.width,
                                 self.project().canvas.height,
                             ))
+                            .tooltip("canvas aspect ratio")
                             .ghost()
                             .xsmall()
                             // social-format presets like OpenCut/CapCut:
