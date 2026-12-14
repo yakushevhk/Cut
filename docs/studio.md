@@ -23,16 +23,33 @@ The interface adapts when the window narrows:
 ![responsive at 900px](screenshots/responsive-900px.webp)
 
 
+## Design system
+
+The interface is monochrome by design: every control surface sits on a
+neutral gray ramp (panel backgrounds step from 5.5% to 16% lightness,
+text at 52%/92%), and accent, focus, selection and primary actions are
+all white-on-dark steps of brightness rather than hue. The video itself
+is the only color in the application — the professional-editor
+convention of keeping the viewer's pixels uncontaminated by chrome.
+Clip types on the timeline differentiate by lightness rather than color;
+user color labels collapse to perceptual luminance. Semantic colors that
+carry meaning (error states) remain the one exception.
+
 ## Panels
 
 - **Media bin** — import media through the native file dialog; clicking an
   item adds it at the playhead on a matching track (validated: overlaps
   are rejected with a readable error in the status bar).
-- **Preview** — live composited frame at the playhead, rendered in a
-  background thread so the interface never freezes. Playback is
-  wall-clock accurate: the playhead tracks real time even when frame
-  rendering is slower than realtime on CPU-only machines. The panel
-  sizes itself to the window and letterboxes any canvas aspect.
+- **Preview** — playback runs through a persistent ffmpeg stream that
+  decodes the full composition continuously (transitions, overlays, text
+  — the same graph export uses), reaching realtime cadence on ordinary
+  projects. Scrubbing, reverse shuttle and compare view fall back to
+  per-frame rendering in a background thread, so the interface never
+  freezes either way. Play/pause suspends and resumes the decoder
+  instead of restarting it. Playback is wall-clock accurate: the
+  playhead tracks real time even when frame rendering is slower than
+  realtime on CPU-only machines. The panel sizes itself to the window
+  and letterboxes any canvas aspect.
 - **Audio playback** — on play, the project's full audio mix (all
   tracks, volume/pan/keyframe automation) renders to a temp wav in the
   background and plays in sync from the playhead offset; the mix is

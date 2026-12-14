@@ -132,11 +132,66 @@ The implementation is a broad working native editor rather than only a plan:
 
 1. Project model: canvas/frame-rate validation, video/audio/text/sticker/shape/adjustment tracks, recursive compound clips, markers, crop, multiple mask shapes, transforms/anchors/flips, opacity/volume/pan, blend modes, transitions, scalar keyframes with easing/Bezier/hold, effect instances, grouping, multicam groups, track/master automation, ducking, and fit modes.
 2. Timeline operations: transactional undo/redo for move/trim/split/split-all/duplicate/copy/paste/delete/ripple-delete/ripple-insert/overwrite/close-gap/roll/slide/slip/freeze-frame/scene-split/relink/detach-audio/group/multicam edits, multi-select group dragging, frame snapping, autosave recovery, portable bundles, and atomic project writes.
-3. Native egui application: media bin, filtering, metadata, thumbnails, proxies, waveform lanes, optional whisper.cpp auto captions and Piper/espeak text-to-speech, drag-and-drop import, interactive horizontal/vertical timeline editing, zoom/pan/ruler/markers, track controls, inspector, keyframe/effect/mask/transition editors, mixer, shortcut help, safe guides, histogram scopes, adaptive-quality composited preview, background cancellable export with progress, motion tracking, multicam cutting, loop playback, and JKL shuttle.
+3. Cut Studio (gpui application, primary UI): dock layout with media bin, preview, timeline and inspector; per-point keyframe editor with drag/bezier handles/easing cycling; control channel automation surface (see below); A/B compare view; composition guides; platform export presets; auto-reframe; filler-word cutting; bundled SFX/sticker/lottie libraries. The earlier egui shell (`rustcut` binary) remains as a research UI with the deeper analysis tooling: filtering, metadata, thumbnails, proxies, waveform lanes, optional whisper.cpp auto captions and Piper/espeak text-to-speech, drag-and-drop import, interactive horizontal/vertical timeline editing, zoom/pan/ruler/markers, track controls, inspector, keyframe/effect/mask/transition editors, mixer, shortcut help, safe guides, histogram scopes, adaptive-quality composited preview, background cancellable export with progress, motion tracking, multicam cutting, loop playback, and JKL shuttle.
 4. Preview/audio: persistent composited FFmpeg raw-video streaming for primary sequences, gaps, transitions, overlays, text, effects, masks, blend modes and keyframes; cached project audio playback through rodio, including reverse shuttle direction. Audio mixing supports pan, fades, automation, sidechain ducking, noise gate/deesser/voice cleanup/noise reduction/pitch/reverb/EQ/compressor/loudness effects and overlay-video audio.
 5. FFmpeg export: persistent segment-level cache/resume, cancellation/progress, ranged export, speed/reverse/speed ramps, centered handle-aware xfade transitions, gap filling, canvas/fps/pixel-format normalization, crop/fit/transforms, masks, adjustment layers, LUT/curves/color correction/chroma-key/spill/denoise/custom filters, overlays, timed/animated text, external audio mixing, master automation post-processing, x264/x265/ProRes/VP9 presets, BT.709/BT.2020 metadata, chapters, audio-only output, frame sequences, and snapshots.
 6. Automation/analysis: two-pass vidstab stabilization plus normalized-template center tracking, Rustface/SeetaFace frontal-face tracking, and multi-point planar tracking that can stabilize primary footage, drive overlay/text transforms or masks, and animate corner-pin warps from primary-video motion.
 7. Render architecture foundations: CPU reference compositor plus an experimental wgpu layer compositor for the future incremental renderer, logical render-graph construction, dependency ordering, cache invalidation, and persistent render-segment caching.
+
+## Studio realtime preview architecture
+
+The studio's playback path, and why it is shaped the way it is:
+
+- **Persistent stream first.** One long-lived ffmpeg decoder streams the
+  full composition — transitions, overlays, text — as rawvideo through
+  the same filter graph export uses, so playback cannot diverge from
+  output. Per-frame rendering remains as the fallback for random access:
+  scrubbing, reverse shuttle, accelerated playback and compare view,
+  where ordered streaming cannot serve the access pattern.
+- **Positioning discipline.** ffmpeg's rawvideo muxer fills pts gaps by
+  cloning the first frame, which used to freeze the head of the stream
+  for seconds — every pipeline stage that introduces offset timestamps
+  must pass through `setpts=PTS-STARTPTS`. Segment skipping for fast
+  mid-timeline starts is exact in projects with transitions because
+  handle/padding arithmetic accounts for xfade overlap windows; when it
+  cannot be exact, the stream starts from zero and the player runs
+  catch-up at ~1.5x rather than risking wrong frames.
+- **Generation-based frame routing.** Preview requests race freely; a
+  generation counter discards stale renders so the cache only fills
+  forward, and scrub-time dispatches render at reduced resolution while
+  resting frames render full.
+- **Suspend/resume instead of restart.** Pausing SIGSTOPs the stream
+  process and resuming SIGCONTs it — play/pause is instant and no decode
+  position is lost. Rebuilds only happen on discontinuity (scrub, edit,
+  rate change).
+- **Control channel.** A loopback-only TCP listener (127.0.0.1:7899) is
+  the automation surface: `scrub`, `play`, `select`, `export`, `state`
+  drive the UI end-to-end without input injection, and `state` dumps
+  machine-checkable ground truth — pixels lie (frozen compositors show
+  stale frames) but state does not. Connections are serial, so a client
+  that never closes blocks later commands; the harness always uses
+  `nc -q 1`.
+- **Compare view.** The A/B split renders one frame twice — left without
+  effects/adjustments, right fully graded — through the same cache
+  pipeline, so the comparison is of identical pixels apart from grading.
+
+## Performance-critical export optimizations
+
+- **Static mask fastpath.** `geq` coverage expressions re-evaluate per
+  pixel per frame and dominated export cost (measured 76% of wall time).
+  Static masks are pre-rasterized once into a looped single-frame input
+  and merged with `alphamerge` — pixel-identical output at ~3.4x export
+  speedup on the demo reel. On alpha-carrying inputs (text, lottie,
+  alpha codecs) the multiplicative path `extractplanes+blend+alphamerge`
+  is ~6.7x faster than `geq` with exact multiply semantics. Animated or
+  cropped masks stay on the per-pixel `geq` path.
+- **Segment cache.** Unchanged clips never re-render across exports;
+  keyed by `CACHE_SCHEMA_VERSION`, which must bump on any pipeline
+  change or stale segments silently mask fixes.
+- **Lottie rasterization.** Vector animations rasterize once per file
+  (content-hash keyed) at up to 2x the source size — free vector
+  sharpness when scaled up on larger canvases — into a lossless qtrle
+  intermediate with alpha, then stream as ordinary media.
 
 ## CapCut-derived target architecture
 
@@ -168,6 +223,10 @@ rustcut-app (future)
 ```
 
 ## Phase plan
+
+> Historical record: phases 0-4 are implemented, and much of 5-6 exists
+> in the ffmpeg-backend and studio forms described above. The plan is
+> kept because it explains why the crate boundaries look the way they do.
 
 ### Phase 0 — vertical slice (current)
 
