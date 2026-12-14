@@ -6,6 +6,9 @@ Clean-room open-source Rust video editor — a full nonlinear editor with live p
 
 ## Cut Studio — native UI
 
+![Animated preview of the demo export — Ken Burns footage with dissolves,
+titles and a music bed, exported by the FFmpeg pipeline](docs/screenshots/cut-demo-preview.webp)
+
 The native gpui-kit interface — live composited preview, media bin,
 inspector with property sliders, transport, and multi-track timeline.
 All screenshots below show the bundled demo project
