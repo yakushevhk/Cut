@@ -1687,7 +1687,7 @@ impl Studio {
             )
             .child(
                         Button::new("open-settings")
-                            .label("\u{2699}")
+                            .icon(IconName::Settings)
                             .tooltip("project settings")
                             .xsmall()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -9764,7 +9764,8 @@ impl Studio {
                                 // overlay or title lane
                                 let track_id_dup = track_id.clone();
                                 Button::new(format!("dup-{}", track.id))
-                                    .label("⧉")
+                                    .icon(IconName::Copy)
+                                    .tooltip("duplicate track")
                                     .xsmall()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.execute(
