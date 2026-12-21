@@ -44,9 +44,13 @@ Composition guides, settings, and the built-in shortcut reference use the same d
 
 ## Quick start
 
-Install Rust stable, FFmpeg, and the Linux development packages used by the native UI and audio backend:
+Linux is the verified desktop platform. The CLI/core are portable Rust where their FFmpeg/host dependencies exist, but Studio helpers currently use Unix paths and X11 screen capture; Windows is not yet a supported target and macOS is not continuously verified.
+
+Clone the repository and install Rust stable, FFmpeg, and the Linux development packages used by the native UI and audio backend:
 
 ```bash
+git clone https://github.com/yakushevhk/Cut.git
+cd Cut
 sudo apt-get install -y ffmpeg pkg-config libasound2-dev cmake g++ libclang-dev \
   libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-xkb-dev \
   libxcb1-dev libxcb-util-dev libxcb-keysyms1-dev libxcb-image0-dev \
@@ -167,6 +171,8 @@ Both interfaces share the same project model, command engine, media analysis, an
 - [CapCut feature audit](docs/capcut-feature-audit.md) — implemented features, local approximations, and deliberate non-goals.
 - [Demo media credits](examples/demo/CREDITS.md) — Matrix demo provenance and rights restrictions.
 - [Bundled asset credits](assets/CREDITS.md) — logo, generated sounds/stickers, and face-detection model provenance.
+- [Contributing and verification](CONTRIBUTING.md) — test gates, render harnesses, fuzzing, and release versioning.
+- [Changelog](CHANGELOG.md) — release history and user-visible fixes.
 
 ## Current limits
 

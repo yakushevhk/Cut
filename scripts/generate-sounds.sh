@@ -3,6 +3,15 @@
 # assets, every sound is generated from oscillators/noise so the library is
 # self-contained and license-free. Re-run to regenerate assets/sounds/.
 set -e
+if [ "${1:-}" = "--help" ]; then
+  echo "usage: generate-sounds.sh"
+  exit 0
+fi
+if [ "$#" -ne 0 ]; then
+  echo "usage: generate-sounds.sh" >&2
+  exit 2
+fi
+
 cd "$(dirname "$0")/../assets/sounds"
 
 # click — short filtered noise tick

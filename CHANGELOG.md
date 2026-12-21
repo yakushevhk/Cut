@@ -24,12 +24,19 @@
 - Local uniform-background removal implemented as editable chroma-key analysis
 - `--aspect W:H` center-crop export conversion and one-command multi-size
   `social-export`
+- Project-relative text font files now load/save with the same portability
+  rules as media/proxy paths, and portable bundles include media-pool assets,
+  custom fonts, and recursively scanned compound-project resources instead of
+  silently omitting them
 - Portable bundle/unbundle fixed for projects containing text clips with empty
-  asset paths; unbundling no longer leaves duplicate `.bak` project files
+  asset paths; unbundled projects keep portable project-relative resource paths
+  and no longer leave duplicate `.bak` project files
 - `markers-import --out` now writes the requested file instead of treating the
   flag as a literal output path
 - CLI `cut-silence` uses collision-free clip ids, so silence-cutting multiple
   clips in one project no longer creates duplicate timeline objects
+- CLI `effect custom FILTER` can add constrained single-graph custom FFmpeg
+  filters with injection-prone syntax rejected up front
 - CLI `inspect`/`import` accept still images through lenient probing; imported
   images are typed as image clips and receive a usable five-second default
   duration instead of failing on their missing container duration
@@ -43,14 +50,25 @@
   documented for contributors
 - Project JSON schema, timing model, portability/recovery behavior, and
   validation invariants are documented in `docs/project-format.md`
+- Exact serde effect/transition/animation/blend/mask catalogs are documented
+  and regression-tested, including the non-obvious `hblur` transition spelling
 - Manual render-catalog harnesses now sweep the complete
   blend/effect/transition model catalogs instead of stale partial lists, and
   are documented for contributors
 - Generated noise-based sound effects now use fixed FFmpeg noise seeds, making
   asset regeneration byte-reproducible
-- Optional transcription/filler scripts now provide clean `--help`, arity,
-  mode, and numeric time-range validation instead of argument tracebacks
+- Optional helper scripts now provide clean `--help`, input/arity/mode/time
+  validation instead of argument tracebacks, and fuzz export exits nonzero on
+  failure or duration mismatch
 - Waveform peak extraction handles `i16::MIN` without overflow
+- A/B compare now has the documented `ctrl+b` shortcut instead of an inert
+  help-overlay entry
+- Preview fitting now invalidates stale measured bounds on resize instead of
+  retaining a desktop-sized cover crop in narrow windows
+- Caption-import prompts/tooltips now list all supported SRT, WebVTT, and ASS
+  formats instead of omitting part of the implemented support
+- Narrow media-rail controls now use legible short labels instead of clipped
+  full-width captions
 - Settings-overlay clicks no longer fall through and close the overlay while
   using its controls
 - Legacy research-UI waveform contrast aligned with the total-black theme
@@ -58,7 +76,7 @@
   third-party LottieFiles example; regeneration script included
 - Obsolete GPU `.raw` artifacts and the hard-coded broken probe example removed
 
-## v0.1.0 — first public release (2025-12-14)
+## v0.1.0 — first public release (2026-12-14)
 
 
 Everything, because this is the first tagged release. Highlights:
@@ -79,8 +97,8 @@ Everything, because this is the first tagged release. Highlights:
   verification
 
 ### Editing engine
-- 69 effects (color, LUTs, curves, chroma key, glitch/VHS family,
-  23 audio effects), transitions with handle-aware xfade timing,
+- 70+ effect kinds (color, LUTs, curves, chroma key, glitch/VHS family,
+  fades, motion processing, and audio effects), transitions with handle-aware xfade timing,
   9 mask shapes with keyframed feathering/inversion
 - Motion/face/planar tracking, auto-reframe for vertical conversion,
   stabilization (two-pass vidstab)

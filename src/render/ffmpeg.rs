@@ -7468,12 +7468,7 @@ fn effect_filters(clip: &Clip, time_origin: f64, frame_rate: f64) -> Vec<String>
             }
             EffectKind::Custom(ref filter) => {
                 let filter = filter.trim();
-                if !filter.is_empty()
-                    && filter.len() <= 300
-                    && filter.chars().all(|ch| {
-                        ch.is_ascii_graphic() && !matches!(ch, ';' | '[' | ']' | '\'' | '"' | '\\')
-                    })
-                {
+                if crate::model::valid_custom_filter(filter) {
                     filters.push(filter.to_string());
                 }
             }

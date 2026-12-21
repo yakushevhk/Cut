@@ -100,9 +100,8 @@ soften identically in both pipelines (regression test
   with an "(offline)" badge, and selecting one surfaces a relink button
   at the very top of the inspector; relinking repoints every clip that
   referenced the missing path in one undoable step
-- **Full effect palette** — every implemented effect kind is reachable
-  from the inspector (an earlier audit found 19 implemented effects — glitch,
-  vhs, emboss, scanlines, lens distortion… — with no way to add them)
+- **Full effect palette** — every implemented effect kind is reachable from
+  the inspector, including glitch, vhs, emboss, scanlines, and lens distortion
 - **Heart and diamond masks** — implicit-curve heart and polygonal
   diamond join rectangle/ellipse/linear/mirror/rounded/star/polygon in
   both the ffmpeg export path and the CPU compositor
@@ -231,7 +230,7 @@ rustcut-app (future)
 > in the ffmpeg-backend and studio forms described above. The plan is
 > kept because it explains why the crate boundaries look the way they do.
 
-### Phase 0 — vertical slice (current)
+### Phase 0 — vertical slice (foundation)
 
 - FFmpeg-backed export of a valid project.
 - Multi-clip sequence on a primary video track.

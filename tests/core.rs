@@ -6148,6 +6148,128 @@ fn markers_import_out_flag_writes_requested_project() {
 }
 
 #[test]
+fn documented_effect_transition_and_animation_catalog_names_deserialize() {
+    use rustcut::model::{BlendMode, EffectKind, TransitionKind};
+
+    let visual = [
+        "brightness", "contrast", "saturation", "gamma", "temperature", "tint", "blur",
+        "sharpen", "grayscale", "sepia", "invert", "hue_rotate", "vignette", "noise",
+        "pixelate", "stabilize", "motion_blur", "video_denoise", "curves", "color_balance",
+        "selective_color", "corner_pin", "chroma_key", "chromatic_aberration", "mirror", "lut",
+        "dehaze", "drop_shadow", "corner_radius", "camera_shake", "deflicker", "deinterlace",
+        "edge_detect", "emboss", "glitch", "lens_distortion", "levels", "lift_gamma_gain",
+        "old_film", "posterize", "scanlines", "skin_smooth", "stroke", "vhs", "vibrance",
+    ];
+    let audio = [
+        "echo", "compressor", "bass", "treble", "loudness_normalize", "noise_reduction",
+        "noise_gate", "deesser", "voice_enhance", "pitch_shift", "reverb", "chorus",
+        "flanger", "tremolo", "vibrato", "distortion", "parametric_eq", "audio_echo",
+        "bitcrusher", "stereo_width", "channel_mapping", "amplify", "vocal_removal",
+        "vocal_isolation",
+    ];
+    for name in visual
+        .iter()
+        .chain(audio.iter())
+        .chain(["fade_in", "fade_out", "motion_interpolate"].iter())
+    {
+        let kind: EffectKind = serde_json::from_value(serde_json::Value::String((*name).into()))
+            .unwrap_or_else(|error| panic!("effect {name} should deserialize: {error}"));
+        assert_eq!(serde_json::to_value(kind).unwrap(), serde_json::json!(name));
+    }
+    assert_eq!(EffectKind::all_video().len(), visual.len());
+    assert_eq!(EffectKind::all_audio().len(), audio.len());
+
+    let transitions = [
+        "dissolve", "fade_black", "fade_white", "wipe_left", "wipe_right", "wipe_up",
+        "wipe_down", "slide_left", "slide_right", "slide_up", "slide_down", "circle_open",
+        "circle_close", "circle_crop", "rect_crop", "distance", "radial", "smooth_left",
+        "smooth_right", "smooth_up", "smooth_down", "vert_open", "vert_close", "horz_open",
+        "horz_close", "pixelize", "diag_tl", "diag_tr", "diag_bl", "diag_br", "hl_slice",
+        "hr_slice", "vu_slice", "vd_slice", "fade_grays", "wipe_tl", "wipe_tr", "wipe_bl",
+        "wipe_br", "squeeze_h", "squeeze_v", "hblur",
+    ];
+    assert_eq!(TransitionKind::all().len(), transitions.len());
+    for (kind, name) in TransitionKind::all().into_iter().zip(transitions) {
+        assert_eq!(serde_json::to_value(kind).unwrap(), serde_json::json!(name));
+    }
+
+    let blends = [
+        "normal", "add", "multiply", "screen", "overlay", "darken", "lighten", "difference",
+        "exclusion", "hard_light", "soft_light", "burn", "dodge", "subtract",
+    ];
+    assert_eq!(BlendMode::all().len(), blends.len());
+    for (kind, name) in BlendMode::all().into_iter().zip(blends) {
+        assert_eq!(serde_json::to_value(kind).unwrap(), serde_json::json!(name));
+    }
+
+    let animations = [
+        "fade_in", "fade_out", "zoom_in", "zoom_out", "slide_in_left", "slide_in_right",
+        "slide_out_left", "slide_out_right", "rotate_in", "rotate_out", "spin", "bounce_in",
+        "shake", "ken_burns", "typewriter", "fade_up",
+    ];
+    for name in animations {
+        assert!(
+            rustcut::commands::ClipAnimationPreset::from_name(name).is_some(),
+            "animation preset {name} should deserialize"
+        );
+    }
+}
+
+#[test]
+fn cli_effect_custom_stores_validated_filter_kind() {
+    let unique = format!("rustcut-custom-effect-{}", std::process::id());
+    let directory = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&directory).unwrap();
+    let project_path = directory.join("project.json");
+    let output_path = directory.join("edited.json");
+    project().save_json(&project_path).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+        .args([
+            "edit",
+            project_path.to_str().unwrap(),
+            "effect",
+            "a",
+            "custom",
+            "scale=iw/2:ih/2",
+            "--out",
+            output_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "custom effect edit failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let edited = Project::load_json(&output_path).unwrap();
+    let effect = &edited.tracks[0].clips[0].effects[0];
+    assert_eq!(
+        effect.kind,
+        EffectKind::Custom("scale=iw/2:ih/2".into())
+    );
+    assert_eq!(
+        serde_json::to_value(&effect.kind).unwrap(),
+        serde_json::json!({"custom":"scale=iw/2:ih/2"})
+    );
+    let invalid = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+        .args([
+            "edit",
+            project_path.to_str().unwrap(),
+            "effect",
+            "a",
+            "custom",
+            "scale=iw/2:ih/2;overlay",
+            "--out",
+            directory.join("invalid.json").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("custom filters"));
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
 fn project_load_normalizes_old_schema_and_rejects_future_schema() {
     let unique = format!("rustcut-schema-test-{}", std::process::id());
     let directory = std::env::temp_dir().join(unique);
@@ -6298,6 +6420,253 @@ fn cut_silence_cli_generates_unique_clip_ids_across_clips() {
     ids.sort();
     let unique_count = ids.iter().collect::<std::collections::BTreeSet<_>>().len();
     assert_eq!(unique_count, ids.len(), "duplicate clip ids: {ids:?}");
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn project_font_paths_roundtrip_project_relative() {
+    let unique = format!("rustcut-font-path-test-{}", std::process::id());
+    let directory = std::env::temp_dir().join(unique);
+    let font_dir = directory.join("fonts");
+    std::fs::create_dir_all(&font_dir).unwrap();
+    std::fs::write(font_dir.join("Custom.ttf"), b"test font").unwrap();
+    let mut project = Project::new("font-test", "font test", 1280, 720, 30.0);
+    let mut text = clip("title", 0.0, 1.0);
+    text.asset.path.clear();
+    text.asset.media_type = AssetType::Text;
+    text.text_content = Some("title".into());
+    let mut style = rustcut::model::TextStyle::default();
+    style.font_file = Some("fonts/Custom.ttf".into());
+    text.text_style = Some(style);
+    project.tracks.push(Track {
+        id: "text".into(),
+        name: "text".into(),
+        kind: TrackKind::Text,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![text],
+    });
+    let project_path = directory.join("project.json");
+    project.save_json(&project_path).unwrap();
+    let serialized: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&project_path).unwrap()).unwrap();
+    assert_eq!(
+        serialized["tracks"][0]["clips"][0]["text_style"]["font_file"],
+        serde_json::json!("fonts/Custom.ttf")
+    );
+    let loaded = Project::load_json(&project_path).unwrap();
+    let font = loaded.tracks[0].clips[0]
+        .text_style
+        .as_ref()
+        .and_then(|style| style.font_file.as_deref())
+        .unwrap();
+    assert_eq!(
+        font,
+        font_dir.join("Custom.ttf").to_string_lossy().as_ref(),
+        "relative font paths must resolve beside the project file"
+    );
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn bundle_roundtrip_recursively_includes_compound_project_resources() {
+    let unique = format!("rustcut-bundle-compound-{}", std::process::id());
+    let directory = std::env::temp_dir().join(unique);
+    let outer_dir = directory.join("outer");
+    let inner_dir = directory.join("inner");
+    let extracted = directory.join("extracted");
+    std::fs::create_dir_all(&outer_dir).unwrap();
+    std::fs::create_dir_all(&inner_dir).unwrap();
+    std::fs::write(inner_dir.join("inner.mp4"), b"inner media").unwrap();
+    std::fs::write(inner_dir.join("Inner.ttf"), b"inner font").unwrap();
+
+    let mut inner = Project::new("inner", "inner", 1280, 720, 30.0);
+    let mut inner_clip = clip("inner-video", 0.0, 1.0);
+    inner_clip.asset.path = inner_dir.join("inner.mp4").to_string_lossy().into_owned();
+    let mut style = rustcut::model::TextStyle::default();
+    style.font_file = Some(inner_dir.join("Inner.ttf").to_string_lossy().into_owned());
+    inner_clip.text_style = Some(style);
+    inner.tracks.push(Track {
+        id: "inner-video".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![inner_clip],
+    });
+    let inner_project_path = inner_dir.join("inner.project.json");
+    inner.save_json(&inner_project_path).unwrap();
+
+    let mut outer = Project::new("outer", "outer", 1280, 720, 30.0);
+    let mut compound = clip("compound", 0.0, 1.0);
+    compound.asset.path = inner_project_path.to_string_lossy().into_owned();
+    compound.asset.media_type = AssetType::Compound;
+    outer.tracks.push(Track {
+        id: "video".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![compound],
+    });
+    let outer_project_path = outer_dir.join("outer.project.json");
+    outer.save_json(&outer_project_path).unwrap();
+    let bundle = directory.join("bundle.tar.gz");
+    let bundle_output = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+        .args(["bundle", outer_project_path.to_str().unwrap(), bundle.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        bundle_output.status.success(),
+        "bundle failed: {}",
+        String::from_utf8_lossy(&bundle_output.stderr)
+    );
+    let listing = std::process::Command::new("tar")
+        .args(["-tzf", bundle.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let names = String::from_utf8_lossy(&listing.stdout);
+    assert!(names.contains("inner.project.json"), "compound project missing: {names}");
+    assert!(names.contains("inner.mp4"), "compound media missing: {names}");
+    assert!(names.contains("Inner.ttf"), "compound font missing: {names}");
+
+    let unbundle_output = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+        .args(["unbundle", bundle.to_str().unwrap(), extracted.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        unbundle_output.status.success(),
+        "unbundle failed: {}",
+        String::from_utf8_lossy(&unbundle_output.stderr)
+    );
+    let loaded_outer = Project::load_json(extracted.join("project.json")).unwrap();
+    let nested_path = &loaded_outer.tracks[0].clips[0].asset.path;
+    let loaded_inner = Project::load_json(nested_path).unwrap();
+    assert!(
+        std::path::Path::new(&loaded_inner.tracks[0].clips[0].asset.path).is_file(),
+        "nested media path does not resolve after unbundle"
+    );
+    let font = loaded_inner.tracks[0].clips[0]
+        .text_style
+        .as_ref()
+        .and_then(|style| style.font_file.as_deref())
+        .unwrap();
+    assert!(
+        std::path::Path::new(font).is_file(),
+        "nested font path does not resolve after unbundle: {font}"
+    );
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn bundle_roundtrip_includes_media_pool_and_font_files() {
+    let unique = format!("rustcut-bundle-resources-{}", std::process::id());
+    let directory = std::env::temp_dir().join(unique);
+    let source_dir = directory.join("source");
+    let extracted = directory.join("extracted");
+    std::fs::create_dir_all(&source_dir).unwrap();
+    for relative in ["clip.mp4", "pool.wav", "Custom.ttf"] {
+        std::fs::write(source_dir.join(relative), format!("payload-{relative}")).unwrap();
+    }
+    let mut project = Project::new("bundle-resources", "bundle resources", 1280, 720, 30.0);
+    let mut video = clip("video", 0.0, 1.0);
+    video.asset.path = source_dir.join("clip.mp4").to_string_lossy().into_owned();
+    let mut text = clip("title", 0.0, 1.0);
+    text.asset.path.clear();
+    text.asset.media_type = AssetType::Text;
+    text.text_content = Some("title".into());
+    let mut style = rustcut::model::TextStyle::default();
+    style.font_file = Some(source_dir.join("Custom.ttf").to_string_lossy().into_owned());
+    text.text_style = Some(style);
+    project.tracks.push(Track {
+        id: "video".into(),
+        name: "video".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![video],
+    });
+    project.tracks.push(Track {
+        id: "text".into(),
+        name: "text".into(),
+        kind: TrackKind::Text,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![text],
+    });
+    project.media_pool.push(AssetRef {
+        path: source_dir.join("pool.wav").to_string_lossy().into_owned(),
+        proxy_path: None,
+        media_type: AssetType::Audio,
+    });
+    let source_project = source_dir.join("project.json");
+    project.save_json(&source_project).unwrap();
+    let bundle = directory.join("bundle.tar.gz");
+    let bundle_output = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+        .args(["bundle", source_project.to_str().unwrap(), bundle.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        bundle_output.status.success(),
+        "bundle failed: {}",
+        String::from_utf8_lossy(&bundle_output.stderr)
+    );
+    let listing = std::process::Command::new("tar")
+        .args(["-tzf", bundle.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let names = String::from_utf8_lossy(&listing.stdout);
+    assert!(names.contains("clip.mp4"), "bundle missing clip media: {names}");
+    assert!(names.contains("pool.wav"), "bundle missing media-pool asset: {names}");
+    assert!(names.contains("Custom.ttf"), "bundle missing font file: {names}");
+    let unbundle_output = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+        .args(["unbundle", bundle.to_str().unwrap(), extracted.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        unbundle_output.status.success(),
+        "unbundle failed: {}",
+        String::from_utf8_lossy(&unbundle_output.stderr)
+    );
+    let loaded = Project::load_json(extracted.join("project.json")).unwrap();
+    assert!(std::path::Path::new(&loaded.tracks[0].clips[0].asset.path).is_file());
+    assert!(std::path::Path::new(&loaded.media_pool[0].path).is_file());
+    let font = loaded.tracks[1].clips[0]
+        .text_style
+        .as_ref()
+        .and_then(|style| style.font_file.as_deref())
+        .unwrap();
+    assert!(std::path::Path::new(font).is_file(), "font missing after unbundle: {font}");
     let _ = std::fs::remove_dir_all(directory);
 }
 

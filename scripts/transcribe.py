@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Transcribe a media file to SRT captions with faster-whisper.
 
-Usage: transcribe.py INPUT_MEDIA OUTPUT.srt [model] [words]
+Usage: transcribe.py INPUT_MEDIA OUTPUT.srt [model] [words|chunks]
 
 Designed to be called by rustcut-studio for the auto-captions feature:
 audio is extracted by the caller, segments become caption clips. The
 model defaults to `tiny` for CPU interactivity; base/small give better
 accuracy at 4-10x the time. Models download once to the HF cache.
 """
+import os
 import sys
 
-from faster_whisper import WhisperModel
 
 
 def format_srt_time(time: float) -> str:
@@ -22,20 +22,25 @@ def format_srt_time(time: float) -> str:
 
 
 def main() -> int:
-    usage = "usage: transcribe.py INPUT OUTPUT.srt [model] [words]"
+    usage = "usage: transcribe.py INPUT OUTPUT.srt [model] [words|chunks]"
     if len(sys.argv) > 1 and sys.argv[1] in {"-h", "--help"}:
         print(usage)
         return 0
     if len(sys.argv) < 3 or len(sys.argv) > 5:
         print(usage, file=sys.stderr)
         return 2
-    if len(sys.argv) > 4 and sys.argv[4] != "words":
+    if len(sys.argv) > 4 and sys.argv[4] not in {"words", "chunks"}:
         print(f"unknown transcription mode: {sys.argv[4]}", file=sys.stderr)
         print(usage, file=sys.stderr)
         return 2
     media, output = sys.argv[1], sys.argv[2]
+    if not os.path.isfile(media):
+        print(f"input media not found: {media}", file=sys.stderr)
+        return 2
     model_name = sys.argv[3] if len(sys.argv) > 3 else "tiny"
-    word_mode = len(sys.argv) > 4
+    word_mode = len(sys.argv) > 4 and sys.argv[4] == "words"
+    from faster_whisper import WhisperModel
+
     model = WhisperModel(model_name, device="cpu", compute_type="int8")
     segments, _info = model.transcribe(media, vad_filter=True, word_timestamps=True)
     # word-level chunking, CapCut-style: short fast captions of a few words

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+import sys
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -76,7 +77,14 @@ def montage_filter() -> str:
     return ";".join(parts)
 
 
-def main() -> None:
+def main() -> int:
+    usage = "usage: update-matrix-film.py"
+    if "--help" in sys.argv[1:]:
+        print(usage)
+        return 0
+    if len(sys.argv) != 1:
+        print(usage, file=sys.stderr)
+        return 2
     OUT.mkdir(parents=True, exist_ok=True)
     data = download()
     with tempfile.TemporaryDirectory() as tmp:
@@ -93,7 +101,8 @@ def main() -> None:
             str(video),
         ])
     print("updated examples/demo/matrix-film.mp4")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

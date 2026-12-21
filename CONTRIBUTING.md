@@ -6,6 +6,9 @@ reverse-engineering archive informs architecture only.
 
 ## Running
 
+Linux is the verified development platform; FFmpeg and the native UI/audio
+system packages listed in README.md are required.
+
 ```bash
 cargo run --bin studio -- examples/demo/demo.project.json
 ```
@@ -34,7 +37,7 @@ python3 scripts/fuzz-export.py examples/showcase/showcase.project.json 10
 ```
 
 The script is deterministic per seed, writes temporary projects/exports under
-`/tmp`, and reports duration mismatches as well as hard export failures.
+`/tmp`, reports duration mismatches as well as hard export failures, and exits nonzero if any seed fails.
 
 Manual catalog smoke harnesses live as Cargo examples and are useful when
 changing the render pipeline:
@@ -49,6 +52,14 @@ cargo run --example timepreview
 
 They print aggregate pass/fail lines rather than integrating into the normal
 test suite because the full catalogs are comparatively slow.
+
+
+## Release versioning
+
+Cut uses semantic version numbers in `Cargo.toml`/`Cargo.lock`, a matching
+`CHANGELOG.md` section, and an annotated `vX.Y.Z` git tag. Update the changelog
+before tagging; tag only after the full test and clippy gates pass on the exact
+commit being released.
 
 ## Architecture docs
 

@@ -3,6 +3,15 @@
 self-contained like the sounds library. Re-run to regenerate assets/stickers/."""
 import math
 import os
+import sys
+
+USAGE = "usage: generate-stickers.py"
+if "--help" in sys.argv[1:]:
+    print(USAGE)
+    raise SystemExit(0)
+if len(sys.argv) != 1:
+    print(USAGE, file=sys.stderr)
+    raise SystemExit(2)
 
 from PIL import Image, ImageDraw
 

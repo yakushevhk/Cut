@@ -764,6 +764,18 @@ pub enum EffectKind {
     Custom(String),
 }
 
+/// Whether a user-supplied custom FFmpeg filter can be spliced safely into
+/// the single-chain position Cut reserves for it. This intentionally rejects
+/// graph separators, stream labels, whitespace and quoting rather than trying
+/// to support full filtergraph syntax inside a clip effect.
+pub fn valid_custom_filter(filter: &str) -> bool {
+    !filter.trim().is_empty()
+        && filter.len() <= 300
+        && filter.chars().all(|ch| {
+            ch.is_ascii_graphic() && !matches!(ch, ';' | '[' | ']' | '\'' | '"' | '\\')
+        })
+}
+
 impl EffectKind {
     pub fn all_video() -> Vec<EffectKind> {
         vec![
@@ -1201,6 +1213,11 @@ impl Project {
                 if let Some(proxy) = &mut clip.asset.proxy_path {
                     resolve(proxy);
                 }
+                if let Some(style) = &mut clip.text_style
+                    && let Some(font_file) = &mut style.font_file
+                {
+                    resolve(font_file);
+                }
             }
         }
         for asset in &mut self.media_pool {
@@ -1225,6 +1242,11 @@ impl Project {
                 relativize(&mut clip.asset.path);
                 if let Some(proxy) = &mut clip.asset.proxy_path {
                     relativize(proxy);
+                }
+                if let Some(style) = &mut clip.text_style
+                    && let Some(font_file) = &mut style.font_file
+                {
+                    relativize(font_file);
                 }
             }
         }

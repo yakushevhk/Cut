@@ -55,6 +55,13 @@ strict validation requires at least one clip.
 | `media_pool` | Imported assets not necessarily placed on the timeline |
 | `tracks` | Ordered timeline lanes |
 
+## Markers and media pool
+
+Markers are objects with `id`, `name`, timeline `time` in seconds, and a color
+string used by the UI. `media_pool` entries use the same `asset` object shape as
+clip assets (`path`, optional `proxy_path`, and `type`); entries may be present
+without yet appearing in any track.
+
 ## Tracks
 
 ```json
@@ -173,6 +180,34 @@ extracted source frame for the whole clip.
 canonical source path. Empty text asset paths must remain empty; they are not
 treated as project-directory paths.
 
+### Text clips
+
+Text clips use `asset.type: "text"`, normally an empty `asset.path`, and carry
+their string in `text_content`. `text_style` has serde defaults for every
+field, so external tools may supply only the fields they change:
+
+| Field | Meaning/default |
+| --- | --- |
+| `font_file` | Optional font file path; `null` uses the renderer default font resolution |
+| `font_size` | Pixel size, default `48` |
+| `color` | Fill color, default `white` |
+| `border_color` / `border_width` | Outline color/width, defaults `black`/`2` |
+| `line_spacing` | Extra line spacing, default `0` |
+| `align` | `left`, `center`, or `right`; default `center` |
+| `shadow_x` / `shadow_y` / `shadow_color` | Shadow offset/color, defaults `0`/`2`/`black@0.6` |
+| `background_color` / `box_padding` | Text-box backing and padding, defaults transparent (`black@0`)/`0` |
+
+Colors use the color syntax accepted by the render pipeline; `@alpha` suffixes
+such as `black@0.6` represent transparency. Font paths resolve like other
+project-relative paths when they are relative.
+
+### Generated and compound clips
+
+A `generated` clip is a solid/color layer whose `clip.color` value supplies the
+content. A `compound` clip points at another project JSON file and renders that
+nested project recursively as a clip source; nested media paths remain relative
+to the nested project file.
+
 ### Geometry and compositing
 
 - `transform.x/y` are canvas-pixel offsets from the centered default position.
@@ -242,7 +277,9 @@ Effects are ordered entries:
 or `null` parameters use renderer defaults. Effect-parameter keyframes use
 property names understood by the render engine. Because parameters are inherently
 effect-specific, `src/render/ffmpeg.rs` is the authoritative reference for the
-currently implemented keys.
+currently implemented keys. The custom FFmpeg filter variant is externally
+tagged as `"kind": {"custom":"eq=brightness=0.1"}` and accepts only the
+constrained single-chain syntax described in [cli.md](cli.md#effect-transition-and-animation-catalogs).
 
 ### Keyframes
 
@@ -270,8 +307,11 @@ time rather than clip-local time.
 - Saving is atomic through a temporary file and rename.
 - When overwriting an existing file, the previous version is copied to
   `*.json.bak`; interactive Studio additionally maintains autosave recovery.
-- `bundle`/`unbundle` copies referenced media into a portable tar.gz archive
-  and rewrites extracted media paths.
+- `bundle`/`unbundle` copies referenced timeline media, media-pool assets, and
+  custom text fonts into a portable tar.gz archive. Compound clips are scanned
+  recursively, so their media/fonts are bundled and their internal references
+  rewritten too; extracted projects resolve those resources beside the
+  extracted project files.
 
 ## Validation rules
 

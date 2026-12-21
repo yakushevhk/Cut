@@ -7,9 +7,9 @@ Prints one line per filler occurrence: "START END WORD" in source-media
 seconds. rustcut-studio cuts these ranges like silence — the talking-head
 cleanup workflow (ums, uhs, erms in English; эм/эээ/мм in Russian).
 """
+import os
 import sys
 
-from faster_whisper import WhisperModel
 
 FILLERS = {
     "um", "uh", "umm", "uhm", "erm", "er", "hmm", "mm", "mmm", "hm",
@@ -25,7 +25,14 @@ def main() -> int:
     if len(sys.argv) < 2 or len(sys.argv) > 4:
         print(usage, file=sys.stderr)
         return 2
+    if len(sys.argv) == 3:
+        print("START and END must be provided together", file=sys.stderr)
+        print(usage, file=sys.stderr)
+        return 2
     media = sys.argv[1]
+    if not os.path.isfile(media):
+        print(f"input media not found: {media}", file=sys.stderr)
+        return 2
     try:
         start = float(sys.argv[2]) if len(sys.argv) > 2 else 0.0
         end = float(sys.argv[3]) if len(sys.argv) > 3 else None
@@ -33,10 +40,14 @@ def main() -> int:
         print("START and END must be numeric seconds", file=sys.stderr)
         print(usage, file=sys.stderr)
         return 2
+    if start < 0.0:
+        print("START must be nonnegative", file=sys.stderr)
+        return 2
     if end is not None and end <= start:
         print("END must be greater than START", file=sys.stderr)
         return 2
-    import os
+    from faster_whisper import WhisperModel
+
     # tiny is the interactive default; WHISPER_MODEL=small/base trades time
     # for noticeably better filler recognition on real speech
     model = WhisperModel(

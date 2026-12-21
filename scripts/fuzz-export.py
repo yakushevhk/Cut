@@ -1,12 +1,34 @@
 #!/usr/bin/env python3
 """Randomized export smoke fuzzing for a valid project JSON.
 
-Usage: scripts/fuzz-export.py BASE_PROJECT.json [SEEDS]
+Usage: scripts/fuzz-export.py [BASE_PROJECT.json] [SEEDS]
 """
 import json, random, subprocess, os, sys
 
+USAGE = "usage: fuzz-export.py [BASE_PROJECT.json] [SEEDS]"
+if "--help" in sys.argv[1:]:
+    print(USAGE)
+    raise SystemExit(0)
+if len(sys.argv) > 3:
+    print(USAGE, file=sys.stderr)
+    raise SystemExit(2)
+if len(sys.argv) > 2:
+    try:
+        seed_count = int(sys.argv[2])
+    except ValueError:
+        print("SEEDS must be a positive integer", file=sys.stderr)
+        raise SystemExit(2)
+    if seed_count <= 0:
+        print("SEEDS must be a positive integer", file=sys.stderr)
+        raise SystemExit(2)
+else:
+    seed_count = 10
+
 repo_root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 base_path=os.path.abspath(sys.argv[1] if len(sys.argv)>1 else os.path.join(repo_root,'examples/showcase/showcase.project.json'))
+if not os.path.exists(base_path):
+    print(f"base project not found: {base_path}", file=sys.stderr)
+    raise SystemExit(2)
 base=json.load(open(base_path))
 base_dir=os.path.dirname(base_path)
 # The mutated project is written under /tmp, so project-relative media paths
@@ -28,7 +50,7 @@ for asset in base.get('media_pool',[]):
 # instead of depending on leftover machine state.
 subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=white:size=64x64:duration=0.1','-frames:v','1','/tmp/white.png'],check=False)
 fails=[]
-for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
+for seed in range(seed_count):
     random.seed(seed+1000)
     d=json.loads(json.dumps(base))
     d['name']=f'fuzz{seed}'
@@ -150,3 +172,4 @@ for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
         fails.append((seed, r.stderr.decode()[-200:] if not ok else f'dur {dur} vs {expected}'))
 print('FAILURES:', len(fails))
 for f in fails: print(f)
+raise SystemExit(1 if fails else 0)

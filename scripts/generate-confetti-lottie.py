@@ -3,6 +3,7 @@
 
 import json
 import os
+import sys
 
 COLORS = [
     (0.20, 1.0, 0.48, 1),
@@ -143,4 +144,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    usage = "usage: generate-confetti-lottie.py"
+    if "--help" in sys.argv[1:]:
+        print(usage)
+    elif len(sys.argv) != 1:
+        print(usage, file=sys.stderr)
+        raise SystemExit(2)
+    else:
+        main()

@@ -48,7 +48,7 @@ impl gpui::AssetSource for StudioAssets {
     }
 }
 
-actions!(studio, [McCut1, McCut2, McCut3, McCut4, McCut5, McCut6, McCut7, McCut8, McCut9, TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, SlipLeft, SlipRight, ToggleLoop, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, ZoomFit, EscapeBack,
+actions!(studio, [McCut1, McCut2, McCut3, McCut4, McCut5, McCut6, McCut7, McCut8, McCut9, TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, SlipLeft, SlipRight, ToggleLoop, ToggleCompare, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, ZoomFit, EscapeBack,
     SetExportIn,
     SetExportOut,
     ClearExportRange,
@@ -106,6 +106,7 @@ fn main() {
                 KeyBinding::new("alt-left", SlipLeft, None),
                 KeyBinding::new("alt-right", SlipRight, None),
                 KeyBinding::new("ctrl-l", ToggleLoop, None),
+                KeyBinding::new("ctrl-b", ToggleCompare, None),
                 KeyBinding::new("ctrl-right", NudgeRight, None),
                 KeyBinding::new("ctrl-m", NextMarker, None),
                 KeyBinding::new("ctrl-shift-m", PrevMarker, None),
@@ -1470,7 +1471,7 @@ impl Studio {
                 ("m ctrl+m", "add marker / jump to marker"),
                 ("ctrl+-/=", "zoom timeline"),
                 ("ctrl+0", "zoom to fit"),
-            ("a/b", "compare original vs graded"),
+                ("ctrl+b", "compare original vs graded"),
                 ("1-9", "multicam cut to angle"),
                 ("ctrl+a", "select all clips"),
             ]),
@@ -1984,7 +1985,7 @@ impl Studio {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Import captions (.srt/.vtt)".into()),
+            prompt: Some("Import captions (.srt/.vtt/.ass)".into()),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = paths.await {
@@ -4719,6 +4720,14 @@ impl Studio {
         self.status = format!("canvas {}x{}", nw, nh).into();
     }
 
+    fn toggle_compare(&mut self, cx: &mut Context<Self>) {
+        self.compare_view = !self.compare_view;
+        self.preview_cache.clear();
+        self.render_generation += 1;
+        self.preview_at = -1.0;
+        self.render_preview_frame(cx);
+    }
+
     /// One line of control-channel input → one studio action. This is the
     /// automation surface the verification harness drives end-to-end —
     /// every command here (`scrub`, `play`, `select`, `export`, `state`…)
@@ -4803,11 +4812,7 @@ impl Studio {
             "cutfillers" => self.cut_fillers_selected(cx),
             "reframe" => self.auto_reframe_selected(cx),
             "compare" => {
-                self.compare_view = !self.compare_view;
-                self.preview_cache.clear();
-                self.render_generation += 1;
-                self.preview_at = -1.0;
-                self.render_preview_frame(cx);
+                self.toggle_compare(cx);
             }
             "recordscreen" => self.toggle_screen_recording(cx),
             "importurl" => {
@@ -5424,9 +5429,10 @@ impl Studio {
             }
             "state" => {
                 eprintln!(
-                    "studio state: playhead={:.3} playing={} selected={:?} clips={} tracks={} sel_start={} multisel={}",
+                    "studio state: playhead={:.3} playing={} compare={} selected={:?} clips={} tracks={} sel_start={} multisel={}",
                     self.playhead,
                     self.playing,
+                    self.compare_view,
                     self.selected_clip,
                     self.project().tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
                     self.project().tracks.len(),
@@ -6477,6 +6483,31 @@ impl Studio {
         }
     }
 
+    fn center_content_height(&self) -> f32 {
+        let chrome = 30.0 + 24.0 + 8.0; // title+status+borders
+        (self.window_height - chrome).max(300.0)
+    }
+
+    fn timeline_height(&self) -> f32 {
+        let track_count = self.project().tracks.len().max(1) as f32;
+        let transport = 38.0;
+        let ruler = 26.0;
+        let center_h = self.center_content_height();
+        ((transport + ruler + track_count * 44.0 + 8.0).min(center_h * 0.55))
+            .max(160.0)
+    }
+
+    fn preview_fit_size(&self) -> (f32, f32) {
+        // Share the root layout budget: the center column is what remains after
+        // both sidebars, and the preview is what remains above the fixed timeline.
+        // above the fixed timeline. Measuring prepaint bounds lags one frame
+        // behind a resize, which made narrow windows keep a stale cover crop.
+        let center_w = (self.window_width - self.media_bin_width() - self.inspector_width() - 2.0)
+            .max(160.0);
+        let preview_h = (self.center_content_height() - self.timeline_height() - 2.0).max(160.0);
+        ((center_w - 4.0).max(1.0), (preview_h - 4.0).max(1.0))
+    }
+
     fn zoom_timeline_to_fit(&mut self) {
         // fit the whole project into the visible timeline, like shift+z in
         // most editors — viewport math mirrors the scroll clamping
@@ -6509,6 +6540,7 @@ impl Studio {
 
     fn media_bin(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let compact = self.window_width < 820.0;
         let mut column = v_flex()
             .w(px(self.media_bin_width()))
             .h_full()
@@ -6540,7 +6572,7 @@ impl Studio {
             );
         column = column.child(
             Button::new("import-media")
-                .label("Import media…")
+                .label(if compact { "add" } else { "Import media…" })
                     .tooltip("import video, audio, images or lottie files")
                 .icon(IconName::Plus)
                 .small()
@@ -6552,7 +6584,9 @@ impl Studio {
         column = column.child(
                 Button::new("record-screen")
                     .label(if self.screen_recording.is_some() {
-                        "stop recording"
+                        if compact { "stop" } else { "stop recording" }
+                    } else if compact {
+                        "record"
                     } else {
                         "record screen"
                     })
@@ -6565,8 +6599,8 @@ impl Studio {
             )
             .child(
             Button::new("import-captions")
-                .label("Import captions…")
-                    .tooltip("import srt or ass subtitle files")
+                .label(if compact { "cap in" } else { "Import captions…" })
+                    .tooltip("import srt, vtt or ass subtitle files")
                 .small()
                 .w_full()
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -6575,7 +6609,7 @@ impl Studio {
         )
         .child(
             Button::new("export-captions")
-                .label("Export captions…")
+                .label(if compact { "cap out" } else { "Export captions…" })
                 .tooltip("write timeline text as srt, vtt or ass subtitles")
                 .xsmall()
                 .w_full()
@@ -6793,15 +6827,7 @@ impl Studio {
         // timeline — a 16:9-ish fit keeps every project aspect visible.
         let canvas_w = self.project().canvas.width.max(1) as f32;
         let canvas_h = self.project().canvas.height.max(1) as f32;
-        let (fit_w, fit_h) = self
-            .preview_bounds
-            .map(|b| {
-                (
-                    f32::from(b.size.width) - 4.0,
-                    f32::from(b.size.height) - 42.0,
-                )
-            })
-            .unwrap_or((880.0, 480.0));
+        let (fit_w, fit_h) = self.preview_fit_size();
         let scale = (fit_w / canvas_w).min(fit_h / canvas_h).max(0.05);
         let img_w = (canvas_w * scale).max(1.0);
         let img_h = (canvas_h * scale).max(1.0);
@@ -7095,11 +7121,7 @@ impl Studio {
                             .ghost()
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.compare_view = !this.compare_view;
-                                this.preview_cache.clear();
-                                this.render_generation += 1;
-                                this.preview_at = -1.0;
-                                this.render_preview_frame(cx);
+                                this.toggle_compare(cx);
                             })),
                     )
                     .child(
@@ -11060,6 +11082,9 @@ impl Render for Studio {
                 };
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &ToggleCompare, _, cx| {
+                this.toggle_compare(cx);
+            }))
             .on_action(cx.listener(|this, _: &NextMarker, _, cx| {
                 this.jump_marker(true, cx);
             }))
@@ -11268,7 +11293,6 @@ impl Render for Studio {
                     .w_full()
                     .child(self.media_bin(cx))
                     .child({
-                        let track_count = self.project().tracks.len().max(1) as f32;
                         // the transport row renders inside the timeline
                         // element, so it is part of the timeline's height
                         // budget — not external chrome. counting it outside
@@ -11278,13 +11302,8 @@ impl Render for Studio {
                         // sections (transport/timeline/status each draw a
                         // top border) — at an exact fit they push the status
                         // bar offscreen
-                        let chrome = 30.0 + 24.0 + 8.0; // title+status+borders
-                        let transport = 38.0;
-                        let ruler = 26.0;
-                        let center_h = (self.window_height - chrome).max(300.0);
-                        let timeline_h = ((transport + ruler + track_count * 44.0 + 8.0)
-                            .min(center_h * 0.55))
-                        .max(160.0);
+                        let center_h = self.center_content_height();
+                        let timeline_h = self.timeline_height();
                         let preview_h = (center_h - timeline_h).max(160.0);
                         v_flex()
                             .flex_1()

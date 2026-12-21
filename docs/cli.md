@@ -20,8 +20,8 @@ explicit output path overwrite the input project.
 | `rustcut import MEDIA PROJECT.json [NAME]` | Probe media and create a new project containing it; still images import as five-second image clips |
 | `rustcut validate PROJECT.json` | Parse and validate the project/timeline structure |
 | `rustcut inspect MEDIA` | Print lenient ffprobe metadata as JSON; still images may report zero duration |
-| `rustcut bundle PROJECT.json OUTPUT.tar.gz` | Copy referenced media into a portable gzipped tar bundle |
-| `rustcut unbundle INPUT.tar.gz DIRECTORY` | Extract a bundle and rewrite media paths to the extraction directory |
+| `rustcut bundle PROJECT.json OUTPUT.tar.gz` | Copy referenced timeline/media-pool assets, custom text fonts, and nested compound-project resources into a portable gzipped tar bundle |
+| `rustcut unbundle INPUT.tar.gz DIRECTORY` | Extract a bundle as a portable project directory whose bundled resources resolve beside the project file |
 | `rustcut demo [OUTPUT.mp4]` | Generate and export a small procedural demonstration project; this is separate from the bundled Matrix demo |
 
 ## Analysis commands
@@ -148,7 +148,7 @@ noted.
 | `add-clip` | `TRACK_ID MEDIA_PATH START DURATION` — append media as a new clip |
 | `add-text` | `TRACK_ID TEXT START DURATION` — add a text clip |
 | `transition` | `CLIP_ID KIND DURATION [center\|start\|end]`, or `CLIP_ID none` |
-| `effect` | `CLIP_ID EFFECT_KIND [PARAMS_JSON]` — append an effect |
+| `effect` | `CLIP_ID EFFECT_KIND [PARAMS_JSON]` — append a named effect; `CLIP_ID custom FILTER` appends a constrained custom FFmpeg filter |
 | `effect-clear` | `CLIP_ID` — remove all effects from a clip |
 | `keyframe` | `CLIP_ID PROPERTY TIME VALUE [linear\|hold\|ease-in\|ease-out\|ease-in-out]` |
 | `keyframe-clear` | `CLIP_ID PROPERTY` — remove one keyframed property |
@@ -163,8 +163,57 @@ noted.
 Animation preset names are snake_case serde names such as `fade_in`,
 `zoom_in`, `slide_in_left`, `rotate_in`, `spin`, `bounce_in`, `shake`,
 `ken_burns`, `typewriter`, and `fade_up`. Effect and transition names are also
-snake_case serde names, for example `fade_in`, `chroma_key`, `color_correct`,
+snake_case serde names, for example `fade_in`, `chroma_key`, `color_balance`,
 `dissolve`, `wipe_left`, `circle_open`, and `fade_black`.
+
+## Effect, transition, and animation catalogs
+
+Effect, transition, and animation names below are the exact snake_case values
+accepted by project JSON and by the corresponding CLI `effect`/`transition`/`animate`
+operations; blend and mask names are the project-JSON values. The inspector palette exposes
+45 visual/adjustment effects and 24 audio effects; three additional simple
+specialized kinds (`fade_in`, `fade_out`, `motion_interpolate`) are valid in
+the project/CLI model, bringing the named effect catalog to 72. A constrained
+custom FFmpeg filter kind is available as `custom FILTER`; filters are limited
+to one unquoted graph snippet without spaces, stream labels, `;`, or bracket
+separators so they cannot escape the containing filtergraph.
+
+Visual/adjustment palette: `brightness`, `contrast`, `saturation`, `gamma`,
+`temperature`, `tint`, `blur`, `sharpen`, `grayscale`, `sepia`, `invert`,
+`hue_rotate`, `vignette`, `noise`, `pixelate`, `stabilize`, `motion_blur`,
+`video_denoise`, `curves`, `color_balance`, `selective_color`, `corner_pin`,
+`chroma_key`, `chromatic_aberration`, `mirror`, `lut`, `dehaze`,
+`drop_shadow`, `corner_radius`, `camera_shake`, `deflicker`, `deinterlace`,
+`edge_detect`, `emboss`, `glitch`, `lens_distortion`, `levels`,
+`lift_gamma_gain`, `old_film`, `posterize`, `scanlines`, `skin_smooth`,
+`stroke`, `vhs`, `vibrance`.
+
+Audio palette: `echo`, `compressor`, `bass`, `treble`, `loudness_normalize`,
+`noise_reduction`, `noise_gate`, `deesser`, `voice_enhance`, `pitch_shift`,
+`reverb`, `chorus`, `flanger`, `tremolo`, `vibrato`, `distortion`,
+`parametric_eq`, `audio_echo`, `bitcrusher`, `stereo_width`,
+`channel_mapping`, `amplify`, `vocal_removal`, `vocal_isolation`.
+
+Transitions: `dissolve`, `fade_black`, `fade_white`, `wipe_left`,
+`wipe_right`, `wipe_up`, `wipe_down`, `slide_left`, `slide_right`,
+`slide_up`, `slide_down`, `circle_open`, `circle_close`, `circle_crop`,
+`rect_crop`, `distance`, `radial`, `smooth_left`, `smooth_right`,
+`smooth_up`, `smooth_down`, `vert_open`, `vert_close`, `horz_open`,
+`horz_close`, `pixelize`, `diag_tl`, `diag_tr`, `diag_bl`, `diag_br`,
+`hl_slice`, `hr_slice`, `vu_slice`, `vd_slice`, `fade_grays`, `wipe_tl`,
+`wipe_tr`, `wipe_bl`, `wipe_br`, `squeeze_h`, `squeeze_v`, `hblur`.
+
+Animation presets: `fade_in`, `fade_out`, `zoom_in`, `zoom_out`,
+`slide_in_left`, `slide_in_right`, `slide_out_left`, `slide_out_right`,
+`rotate_in`, `rotate_out`, `spin`, `bounce_in`, `shake`, `ken_burns`,
+`typewriter`, `fade_up`.
+
+Blend modes: `normal`, `add`, `multiply`, `screen`, `overlay`, `darken`,
+`lighten`, `difference`, `exclusion`, `hard_light`, `soft_light`, `burn`,
+`dodge`, `subtract`.
+
+Mask kinds: `rectangle`, `ellipse`, `linear`, `mirror`, `rounded`, `star`,
+`polygon`, `heart`, `diamond`.
 
 ## Optional speech tooling
 
@@ -172,7 +221,7 @@ Studio transcription and filler cleanup use local Python scripts:
 
 ```bash
 python3 -m pip install -r requirements.txt
-python3 scripts/transcribe.py INPUT_MEDIA OUTPUT.srt [model] [words]
+python3 scripts/transcribe.py INPUT_MEDIA OUTPUT.srt [model] [words|chunks]
 python3 scripts/fillers.py INPUT_MEDIA [START END]
 ```
 
@@ -181,6 +230,24 @@ python3 scripts/fillers.py INPUT_MEDIA [START END]
 words. `RUSTCUT_TRANSCRIBE` can point Studio at a compatible transcription
 script. These dependencies are optional; Rust builds and exports do not require
 them.
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `RUSTCUT_TRANSCRIBE` | Studio path override for a faster-whisper-compatible transcription script |
+| `WHISPER_MODEL` | faster-whisper model used by `scripts/fillers.py` (`tiny` default; `base`/`small` are common accuracy upgrades) |
+| `RUSTCUT_WHISPER_BIN` | legacy research-UI whisper.cpp executable override |
+| `RUSTCUT_WHISPER_MODEL` | legacy research-UI whisper.cpp ggml model path |
+| `RUSTCUT_WHISPER_LANGUAGE` | optional language passed to whisper.cpp |
+| `RUSTCUT_PIPER_BIN` / `RUSTCUT_PIPER_MODEL` | legacy research-UI Piper executable and voice model |
+| `RUSTCUT_TTS_VOICE` | optional espeak/espeak-ng voice for the legacy research UI fallback |
+| `RUSTCUT_SOUNDS_DIR` / `RUSTCUT_STICKERS_DIR` | override Studio's bundled sound/sticker library directories |
+| `RUSTCUT_GPU_DEBUG` | print GPU filtergraphs and inherit decoder stderr while debugging the experimental GPU path |
+| `RUSTCUT_FFMPEG_TRACE` | print FFmpeg command lines before running them |
+
+Speech/vector model files and Python packages are user-supplied external
+dependencies; they are not downloaded unconditionally by the Rust build.
 
 ## Bundled asset regeneration
 

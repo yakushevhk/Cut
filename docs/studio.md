@@ -21,7 +21,7 @@ The script downloads the exact Internet Archive trailer copy, verifies its SHA-2
 ![Cut Studio main window](screenshots/studio-main.webp)
 
 - **Title bar:** new project, undo/redo, save, playback, export format/quality/size/passthrough/platform controls, settings, and Export.
-- **Media bin:** file import, screen recording, caption import/export, thumbnails, durations, waveforms, proxy generation, drag-and-drop import, built-in sounds/stickers, and click-to-insert at the playhead.
+- **Media bin:** file import, Linux/X11 screen recording, caption import/export, thumbnails, durations, waveforms, proxy generation, drag-and-drop import, built-in sounds/stickers, and click-to-insert at the playhead.
 - **Preview:** live composited playback through a persistent FFmpeg stream, direct manipulation of the selected layer, composition guides, safe zones, looped ranges, and A/B compare.
 - **Transport:** frame navigation, timecode, aspect ratio, track creation, gap closing, split, playback-rate cycling, timeline zoom, canvas size, and frame rate.
 - **Timeline:** multitrack editing with filmstrips, waveforms, transition diamonds, keyframe dots, markers, snapping, track controls, horizontal/vertical scrolling, and playback auto-follow.
@@ -51,7 +51,7 @@ The interface is designed to remain usable when the window narrows:
 | below 820 px | media bin becomes an 80 px rail, inspector 185 px, transport wraps into multiple rows |
 | below 900 px | title-bar spacing and labels compact (`vol 100%` → `100%`, `re-encode` → `enc`) while Export remains visible |
 
-The timeline viewport keeps at least 160 px of visible width. Track controls remain visible by tightening their spacing and using compact volume multipliers on narrow rails. Inspector button rows wrap instead of clipping.
+The timeline viewport keeps at least 160 px of visible width. Track controls remain visible by tightening their spacing and using compact volume multipliers on narrow rails. Inspector button rows wrap instead of clipping. In the 80 px media rail, long import/record/caption labels collapse to short rail labels while tooltips keep the full action names.
 
 | 900 px | 700 px |
 | --- | --- |
@@ -80,7 +80,7 @@ Hovering the timeline while paused skims the composition. Dragging a selected vi
 
 ## Composition guides
 
-Press the aspect/guide control repeatedly or use the control channel to cycle:
+Use the **guides** control in the settings overlay (or the `guide` control-channel command) repeatedly to cycle:
 
 1. guides off
 2. rule-of-thirds
@@ -184,7 +184,7 @@ format, is documented in the [command-line reference](cli.md).
 | shift+backspace | ripple delete |
 | backspace/delete | delete selection |
 | ctrl+a | select all clips |
-| escape | close menu, then clear selection |
+| escape | close settings/help/menu, then clear selection |
 | home/end | timeline start/end |
 | up/down | previous/next edit point |
 | q/w | ripple trim start/end to playhead |
@@ -192,6 +192,7 @@ format, is documented in the [command-line reference](cli.md).
 | - / = | zoom out/in without the ctrl modifier |
 | ctrl+s / ctrl+o | save/open project |
 | ctrl+l | toggle loop playback |
+| ctrl+b | toggle original/graded A/B compare |
 | i / o / shift+x | mark export in/out/clear range |
 | m | add marker |
 | ctrl+m / ctrl+shift+m | next/previous marker |
@@ -199,7 +200,7 @@ format, is documented in the [command-line reference](cli.md).
 | ? | shortcut overlay |
 | 1–9 | multicam cut to angle |
 
-The same list is available inside the application through `?`.
+The same list is available inside the application through `?`, together with the mouse reference: drag clips to move them, drag empty timeline space for marquee selection, drag clip edges to trim, hover the timeline to skim, drag a selected visual layer in the preview to move its transform, use ctrl+wheel for timeline zoom, use the wheel for horizontal timeline scroll, right-click a clip for its context menu, and double-click a compound clip to edit the nested project.
 
 ![Keyboard shortcuts](screenshots/studio-help.webp)
 
@@ -208,10 +209,23 @@ The same list is available inside the application through `?`.
 When Studio is running it listens only on `127.0.0.1:7899` for a line-oriented local control channel. It is not a remote-control surface. Example:
 
 ```bash
-printf 'scrub 5.2\nselect 5.2\nsplit\nundo\nexport\n' | nc 127.0.0.1 7899
+printf 'scrub 5.2\nselect 5.2\nsplit\nundo\nexport\n' | nc -q 1 127.0.0.1 7899
 ```
 
-Useful commands include `play`, `pause`, `toggle`, `scrub`, `select`, `split`, `undo`, `redo`, `save`, `zoomfit`, `compare`, `guide`, `settings`, `help`, `contextmenu`, `export`, `copy`, `paste`, `delete`, `transition`, `keyframe`, `effect`, `addtext`, `addtrack`, `markin`, `markout`, `clearrange`, `removebg`, `cover`, `coverclear`, and `captionsexport`.
+Useful commands include `play`, `pause`, `toggle`, `scrub`, `select`, `split`, `undo`, `redo`, `save`, `zoomfit`, `compare`, `guide`, `settings`, `help`, `contextmenu`, `export`, `copy`, `paste`, `delete`, `transition`, `keyframe`, `effect`, `addtext`, `addtrack`, `markin`, `markout`, `clearrange`, `removebg`, `cover`, `coverclear`, and `captionsexport`. `state` dumps machine-checkable UI/project state to stderr.
+
+The complete accepted verb list is:
+`addadj`, `addadjust`, `addmedia`, `addtext`, `addtrack`, `animate`, `aspect`, `beats`, `captions`,
+`captionsexport`, `clearrange`, `compare`, `compound`, `contextmenu`, `copy`, `cover`, `coverclear`,
+`ctrlselect`, `cutfillers`, `cutsilence`, `delete`, `detach`, `ducktrack`, `dumpkf`, `duplicate`,
+`effect`, `export`, `exportfmt`, `exportq`, `faceblur`, `fade`, `fmt`, `fontsize`, `freeze`, `grid`,
+`guide`, `help`, `import`, `importurl`, `kenburns`, `keyframe`, `locktrack`, `loop`, `loudness`,
+`marker`, `markin`, `markout`, `mccut`, `mcgroup`, `mcsync`, `newproject`, `nextedit`, `nextmarker`,
+`normalize`, `nudge`, `open`, `paste`, `pause`, `play`, `poolstate`, `prevedit`, `rate`, `recordscreen`,
+`redo`, `reframe`, `removebg`, `reverse`, `rippledelete`, `rippletrimend`, `rippletrimstart`, `save`,
+`scenes`, `scroll`, `scrub`, `select`, `setprop`, `settext`, `settings`, `slip`, `snaptoggle`, `social`,
+`speed`, `split`, `state`, `toggle`, `track`, `trackface`, `trackplanar`, `transition`, `trd`, `trim`,
+`tts`, `undo`, `whitebalance`, `words`, `zoomfit`, `zoomin`, `zoomout`
 
 This interface exists so interactive behavior can be smoke-tested end-to-end in a virtual display without relying on pixel-perfect synthetic input.
 

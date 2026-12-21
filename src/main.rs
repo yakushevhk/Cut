@@ -1166,17 +1166,29 @@ fn parse_edit_operation(
         "effect" => {
             let clip_id = clip_id()?;
             let kind_name = arg(args, 2, operation)?;
-            let kind: rustcut::model::EffectKind =
-                serde_json::from_value(serde_json::Value::String(kind_name.clone()))
-                    .map_err(|_| format!("unknown effect kind: {kind_name}"))?;
-            let params = args
-                .get(3)
-                .map(|raw| {
-                    serde_json::from_str::<serde_json::Value>(raw)
-                        .map_err(|error| format!("invalid effect params json: {error}"))
-                })
-                .transpose()?
-                .unwrap_or(serde_json::Value::Null);
+            let (kind, params) = if kind_name == "custom" {
+                let filter = arg(args, 3, operation)?;
+                if !rustcut::model::valid_custom_filter(&filter) {
+                    return Err(
+                        "custom filters must be nonempty single-graph filter snippets without spaces, separators, labels, or quoting"
+                            .into(),
+                    );
+                }
+                (rustcut::model::EffectKind::Custom(filter), serde_json::Value::Null)
+            } else {
+                let kind: rustcut::model::EffectKind =
+                    serde_json::from_value(serde_json::Value::String(kind_name.clone()))
+                        .map_err(|_| format!("unknown effect kind: {kind_name}"))?;
+                let params = args
+                    .get(3)
+                    .map(|raw| {
+                        serde_json::from_str::<serde_json::Value>(raw)
+                            .map_err(|error| format!("invalid effect params json: {error}"))
+                    })
+                    .transpose()?
+                    .unwrap_or(serde_json::Value::Null);
+                (kind, params)
+            };
             let existing = project
                 .tracks
                 .iter()
@@ -1310,6 +1322,100 @@ fn parse_edit_operation(
     })
 }
 
+fn insert_bundle_asset(
+    asset_paths: &mut std::collections::BTreeMap<String, String>,
+    path: &str,
+) -> Option<String> {
+    if path.is_empty() || !Path::new(path).exists() {
+        return None;
+    }
+    if let Some(existing) = asset_paths.get(path) {
+        return Some(existing.clone());
+    }
+    let index = asset_paths.len() + 1;
+    let name = Path::new(path)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("media.bin");
+    let relative = format!("media/{index}-{name}");
+    asset_paths.insert(path.to_string(), relative.clone());
+    Some(relative)
+}
+
+fn collect_project_bundle_assets(
+    project: &Project,
+    asset_paths: &mut std::collections::BTreeMap<String, String>,
+    compound_projects: &mut Vec<(String, String)>,
+    visited_compounds: &mut std::collections::BTreeSet<PathBuf>,
+    depth: usize,
+) {
+    for clip in project.tracks.iter().flat_map(|track| track.clips.iter()) {
+        let clip_relative = insert_bundle_asset(asset_paths, &clip.asset.path);
+        if let Some(font_file) = clip
+            .text_style
+            .as_ref()
+            .and_then(|style| style.font_file.as_deref())
+        {
+            insert_bundle_asset(asset_paths, font_file);
+        }
+        if clip.asset.media_type == AssetType::Compound
+            && depth < 16
+            && let Some(relative) = clip_relative
+        {
+            let canonical = Path::new(&clip.asset.path)
+                .canonicalize()
+                .unwrap_or_else(|_| PathBuf::from(&clip.asset.path));
+            if visited_compounds.insert(canonical)
+                && let Ok(nested) = Project::load_json(&clip.asset.path)
+            {
+                compound_projects.push((clip.asset.path.clone(), relative));
+                collect_project_bundle_assets(
+                    &nested,
+                    asset_paths,
+                    compound_projects,
+                    visited_compounds,
+                    depth + 1,
+                );
+            }
+        }
+    }
+    for asset in &project.media_pool {
+        insert_bundle_asset(asset_paths, &asset.path);
+    }
+}
+
+fn rewrite_compound_bundle_paths(
+    project: &mut Project,
+    asset_paths: &std::collections::BTreeMap<String, String>,
+) {
+    let rewrite = |path: &mut String| {
+        if let Some(bundle_path) = asset_paths.get(path)
+            && let Some(file_name) = Path::new(bundle_path)
+                .file_name()
+                .and_then(|value| value.to_str())
+        {
+            // Compound projects are stored beside every other resource in
+            // media/, so their internal references are bare bundled filenames.
+            *path = file_name.to_string();
+        }
+    };
+    for track in &mut project.tracks {
+        for clip in &mut track.clips {
+            rewrite(&mut clip.asset.path);
+            clip.asset.proxy_path = None;
+            if let Some(style) = &mut clip.text_style
+                && let Some(font_file) = &mut style.font_file
+            {
+                rewrite(font_file);
+            }
+        }
+    }
+    for asset in &mut project.media_pool {
+        rewrite(&mut asset.path);
+        asset.proxy_path = None;
+    }
+}
+
 fn bundle_project(project_path: &Path, output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let mut project = Project::load_json(project_path)?;
     let temporary = std::env::temp_dir().join(format!(
@@ -1322,25 +1428,33 @@ fn bundle_project(project_path: &Path, output: &Path) -> Result<(), Box<dyn std:
     let media_dir = temporary.join("media");
     std::fs::create_dir_all(&media_dir)?;
     let mut asset_paths = std::collections::BTreeMap::new();
-    for clip in project.tracks.iter().flat_map(|track| track.clips.iter()) {
-        if !clip.asset.path.is_empty()
-            && Path::new(&clip.asset.path).exists()
-            && !asset_paths.contains_key(&clip.asset.path)
-        {
-            let index = asset_paths.len() + 1;
-            let name = Path::new(&clip.asset.path)
-                .file_name()
-                .and_then(|value| value.to_str())
-                .unwrap_or("media.bin");
-            asset_paths.insert(clip.asset.path.clone(), format!("media/{index}-{name}"));
-        }
-    }
+    let mut compound_projects = Vec::new();
+    let mut visited_compounds = std::collections::BTreeSet::new();
+    collect_project_bundle_assets(
+        &project,
+        &mut asset_paths,
+        &mut compound_projects,
+        &mut visited_compounds,
+        0,
+    );
+    let compound_sources: std::collections::BTreeSet<&String> = compound_projects
+        .iter()
+        .map(|(source, _)| source)
+        .collect();
     for (source, relative) in &asset_paths {
+        if compound_sources.contains(source) {
+            continue;
+        }
         let target = temporary.join(relative);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
         }
         std::fs::copy(source, target)?;
+    }
+    for (source, relative) in &compound_projects {
+        let mut nested = Project::load_json(source)?;
+        rewrite_compound_bundle_paths(&mut nested, &asset_paths);
+        nested.save_json(temporary.join(relative))?;
     }
     for track in &mut project.tracks {
         for clip in &mut track.clips {
@@ -1348,6 +1462,18 @@ fn bundle_project(project_path: &Path, output: &Path) -> Result<(), Box<dyn std:
                 clip.asset.path = relative.clone();
                 clip.asset.proxy_path = None;
             }
+            if let Some(style) = &mut clip.text_style
+                && let Some(font_file) = &mut style.font_file
+                && let Some(relative) = asset_paths.get(font_file)
+            {
+                *font_file = relative.clone();
+            }
+        }
+    }
+    for asset in &mut project.media_pool {
+        if let Some(relative) = asset_paths.get(&asset.path) {
+            asset.path = relative.clone();
+            asset.proxy_path = None;
         }
     }
     project.save_json(temporary.join("project.json"))?;
@@ -1383,24 +1509,11 @@ fn unbundle_project(
         return Err("tar bundle extraction failed".into());
     }
     let project_path = directory.join("project.json");
-    let mut project = Project::load_json(&project_path)?;
-    for track in &mut project.tracks {
-        for clip in &mut track.clips {
-            if clip.asset.path.starts_with("media/") {
-                clip.asset.path = directory
-                    .join(&clip.asset.path)
-                    .canonicalize()
-                    .unwrap_or_else(|_| directory.join(&clip.asset.path))
-                    .to_string_lossy()
-                    .into_owned();
-            }
-        }
-    }
-    project.save_json(&project_path)?;
-    // save_json's safety backup is useful for user edits, but unbundle's
-    // immediate canonical-path rewrite must not leave a duplicate backup
-    // beside every extracted project
-    let _ = std::fs::remove_file(project_path.with_extension("json.bak"));
+    // Bundled resource paths are already project-relative (`media/...`). Keep
+    // them that way instead of baking machine-specific absolute extraction
+    // paths into the JSON; loading resolves them beside the extracted project.
+    // Parse once here so corrupt/incomplete archives fail at extraction time.
+    let _ = Project::load_json(&project_path)?;
     Ok(project_path)
 }
 
