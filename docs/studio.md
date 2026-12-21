@@ -1,454 +1,212 @@
-# Cut Studio — gpui-kit interface
+# Cut Studio manual
 
-`rustcut-studio` is the native gpui-kit UI for the rustcut editor core
-(`cargo run --bin studio -- path/to/project.json`). It shares the full
-UI-agnostic core with the egui UI: project model, command engine with
-undo/redo and validation, FFmpeg render pipeline, compositor.
+Cut Studio is the primary native interface for Cut:
+
+```bash
+cargo run --bin studio -- examples/demo/demo.project.json
+```
+
+It uses the same UI-agnostic core as the command line and the legacy egui research UI: the versioned project model, validating command engine, undo/redo history, media analysis, compositor, and FFmpeg export pipeline.
+
+## Interface at a glance
+
+![Cut Studio main window](screenshots/studio-main.webp)
+
+- **Title bar:** new project, undo/redo, save, playback, export format/quality/size/passthrough/platform controls, settings, and Export.
+- **Media bin:** file import, screen recording, caption import, thumbnails, durations, waveforms, proxy generation, drag-and-drop import, and click-to-insert at the playhead.
+- **Preview:** live composited playback through a persistent FFmpeg stream, direct manipulation of the selected layer, composition guides, safe zones, looped ranges, and A/B compare.
+- **Transport:** frame navigation, timecode, aspect ratio, track creation, gap closing, split, playback-rate cycling, timeline zoom, canvas size, and frame rate.
+- **Timeline:** multitrack editing with filmstrips, waveforms, transition diamonds, keyframe dots, markers, snapping, track controls, horizontal/vertical scrolling, and playback auto-follow.
+- **Inspector:** type-aware clip controls. Video clips expose visual controls; audio clips expose audio controls; text clips expose text controls. Controls that cannot apply to the selected clip are hidden instead of silently doing nothing.
+- **Status bar:** command results, validation errors, background task state, autosave state, and export progress.
+
+## Total-black design system
+
+Studio uses a true-black canvas rather than a dark-gray theme:
+
+- window, preview, timeline, and empty space sit on `#000000`
+- panels are separated by low-contrast charcoal hairlines rather than white slabs
+- controls use rounded rectangles and pill shapes
+- focus, selection, playhead, snapping, waveform, slider, progress, and primary-action feedback use a restrained phosphor green
+- clip types are differentiated by close charcoal luminance steps; user color labels are perceptually dimmed so they do not become bright UI panels
+- semantic states retain color only where color carries meaning: errors are red, warnings amber, success green, and informational states cyan
+- white is not used as interface chrome; text is light gray and functional color-picker swatches remain colored because they represent media colors
 
 ## Responsive layout
 
-The interface adapts when the window narrows:
+The interface is designed to remain usable when the window narrows:
 
-- **below 1100px** the media bin shrinks from 230px to a 170px rail
-- **below 820px** it collapses further to 120px
-- the transport bar wraps onto multiple rows instead of pushing the
-  inspector offscreen
-- the timeline viewport always keeps at least 160px of visible width
-- the center column is allowed to shrink below its content width, so the
-  inspector never gets pushed offscreen; at 700px the transport wraps
-  into four compact rows with every control still reachable
+| Width | Layout behavior |
+| --- | --- |
+| 1100 px and wider | media bin 230 px, inspector 280 px, track headers 190 px |
+| 820–1099 px | media bin 170 px, inspector 250 px, track headers 170 px |
+| below 820 px | media bin becomes an 80 px rail, inspector 185 px, transport wraps into multiple rows |
+| below 900 px | title-bar spacing and labels compact (`vol 100%` → `100%`, `re-encode` → `enc`) while Export remains visible |
 
-![responsive at 700px](screenshots/responsive-700px.webp)
+The timeline viewport keeps at least 160 px of visible width. Track controls remain visible by tightening their spacing and using compact volume multipliers on narrow rails. Inspector button rows wrap instead of clipping.
 
-![responsive at 900px](screenshots/responsive-900px.webp)
+| 900 px | 700 px |
+| --- | --- |
+| ![Studio at 900 px](screenshots/responsive-900px.webp) | ![Studio at 700 px](screenshots/responsive-700px.webp) |
 
+## Basic editing workflow
 
-## Design system
+1. Open a project or start Studio with a project path.
+2. Import media from **Import media…**, by drag-and-drop, or with **record screen**.
+3. Click a media-bin item to insert it at the playhead on a compatible track.
+4. Drag clips horizontally to move them; drag edges to trim. Snapping uses clip edges, markers, zero, and the playhead.
+5. Ctrl+click or marquee-drag to select multiple clips. Grouped clips select and move together.
+6. Right-click a clip for split, copy, duplicate, delete, ripple delete, reverse, and enable/disable.
 
-The interface is monochrome by design: every control surface sits on a
-neutral gray ramp (panel backgrounds step from 5.5% to 16% lightness,
-text at 52%/92%), and accent, focus, selection and primary actions are
-all white-on-dark steps of brightness rather than hue. The video itself
-is the only color in the application — the professional-editor
-convention of keeping the viewer's pixels uncontaminated by chrome.
-Clip types on the timeline differentiate by lightness rather than color;
-user color labels collapse to perceptual luminance. Semantic colors that
-carry meaning (error states) remain the one exception.
+![Clip context menu](screenshots/studio-contextmenu.webp)
 
-## Panels
+Edits pass through the command engine. Invalid operations are rejected with a readable status-bar error instead of corrupting the project. Undo/redo is transactional.
 
-- **Media bin** — import media through the native file dialog; clicking an
-  item adds it at the playhead on a matching track (validated: overlaps
-  are rejected with a readable error in the status bar).
-- **Preview** — playback runs through a persistent ffmpeg stream that
-  decodes the full composition continuously (transitions, overlays, text
-  — the same graph export uses), reaching realtime cadence on ordinary
-  projects. Scrubbing, reverse shuttle and compare view fall back to
-  per-frame rendering in a background thread, so the interface never
-  freezes either way. Play/pause suspends and resumes the decoder
-  instead of restarting it. Playback is wall-clock accurate: the
-  playhead tracks real time even when frame rendering is slower than
-  realtime on CPU-only machines. The panel sizes itself to the window
-  and letterboxes any canvas aspect.
-- **Audio playback** — on play, the project's full audio mix (all
-  tracks, volume/pan/keyframe automation) renders to a temp wav in the
-  background and plays in sync from the playhead offset; the mix is
-  rebuilt after any edit. Machines without an audio device degrade
-  silently to video-only.
-- **Inspector type gating** — the inspector follows the clip type: audio
-  clips never show pixel-only controls (opacity, transform/blend/crop,
-  masks, visual transitions, motion/face/planar tracking, animation
-  presets), and their keyframeable properties reduce to volume/pan/speed.
-  Controls that do nothing are hidden rather than silently inert.
-- **New project safety** — clicking New with unsaved changes asks for a
-  confirming second click within three seconds; a single stray click can
-  never discard the edit.
-- **Inspector** — per-clip editing:
-  - opacity/volume sliders (coalesced into single undo steps)
-  - speed presets 0.5x/1x/2x/4x
-  - transitions: picker with all 41 kinds, current transition with
-    remove button
-  - keyframes: diamond toggle per animatable property at the playhead
-    (opacity, scale, position_x/y, rotation); points render as cyan
-    diamonds along the clip's bottom edge
-  - transform steppers (x/y/scale/rotation)
-  - blend mode cycler (14 modes)
-  - crop steppers
-  - effects: list with remove buttons + scrollable picker of 28 video
-    effects
-  - masks: one-click rectangle/ellipse/linear mask add/remove
-  - text input for text clips, applied live through the command engine
-- **Timeline** — colored clips per asset type, white selection border,
-  drag to move, drag edges to trim, snapping to playhead/edges/zero,
-  zoom (-/+ in transport, ctrl±), horizontal scrolling with playback
-  auto-follow, vertical scroll for many tracks, transition diamonds,
-  keyframe diamonds, audio waveforms, markers on the ruler.
-- **Track headers** — per-track mute (M) and visibility (V) toggles.
-- **Multi-select** — ctrl+click toggles clips in the selection set, or
-  drag a rubber band across the timeline to marquee-select every clip
-  the rectangle touches across rows (the drag must pass over clips —
-  pure empty-area drags hit a gpui hit-testing limitation);
-  delete/copy/paste/drag operate on the whole group, paste preserves
-  relative timing across tracks.
-  While dragging, a cyan line marks the edge/marker/playhead the clip is
-  snapped to.
-- **Clip grouping** — select multiple clips and press group in the
-  inspector; clicking any member then selects the whole group
-  (CapCut/Premiere behavior). ungroup releases them. Multicam angle
-  groups use the same mechanism internally.
-- **Context menu** — right-click any clip: split/copy/duplicate/
-  delete/ripple-delete/reverse/enable-disable at the cursor.
-- **Editing proxies** — imported video above 1280px wide gets a
-  lightweight 640px proxy transcoded in the background (content-keyed
-  cache); preview decode uses it, export always uses the original.
-- **Offline media + relink** — clips whose source files were moved or
-  deleted render as red placeholders labelled «(offline)» in the
-  timeline, with a status-bar count on project open. The inspector
-  offers a relink action to point the clip at the file's new location;
-  every clip referencing the same path is repaired at once.
-  ![offline media](screenshots/studio-offline-media.webp)
-- **Autosave + crash recovery** — edits mark the project dirty; five
-  seconds later it is written to `<project>.autosave.json` (at most every
-  10s). Opening a project with a newer autosave transparently recovers it,
-  iMovie-style.
-- **Skimming** — hovering the timeline while paused moves the playhead
-  under the cursor, iMovie-style, on top of the filmstrip thumbnails.
-- **Audio fade handles** — one-click in/out/both/clear buttons in the
-  inspector write volume keyframe envelopes (undoable as one step).
-- **Chroma key** — green/blue-screen keying with similarity/blend/spill
-  controls, compositing verified pixel-exact against manual ffmpeg chains.
-- **Animation presets** — one-click ken burns (iMovie-style slow
-  zoom+drift), fade/zoom/slide/rotate/spin/bounce/shake/typewriter/
-  fade-up, synthesized into ordinary editable keyframes. Typewriter
-  reveals text left-to-right through an anchored rectangle mask
-  (widening mask.width keyframes) — verified pixel-exact in export:
-  hidden at the start, half-revealed mid-animation, full at the end.
-- **Filmstrip thumbnails** — video clips render per-second frame
-  strips (trim/speed-aware, disk-cached per media), the media bin shows
-  poster frames — the iMovie/CapCut visual language.
-- **Media pool** — imported media lives in the project bin independent
-  of timeline use (persists in the project file); click a bin entry to
-  add it at the playhead. Imports never force timeline placement.
-- **Playback rate** — transport cycler 0.5x/1x/1.5x/2x applies to both
-  playhead clock and audio pitch-compensated speed.
-- **Export controls** — title bar cycles format (mp4/webm/gif/mov/mp3/wav/png),
-  quality (draft/std/high → crf+preset) and resolution (orig/1080p/
-  720p/480p aspect-preserved).
-- **Track headers** — mute (M), visibility (V), lock (L — edits on the
-  track are rejected), solo (S — audio mix isolates soloed tracks).
-- **Captions** — import .srt/.vtt from the media bin; every caption
-  becomes a timed text clip on a fresh text track.
-- **Direct manipulation** — dragging in the preview canvas moves the
-  selected clip's transform in canvas pixels.
-- **Effects** — the inspector picker follows the clip type: 45 video
-  effects for video/image/text, 24 audio effects for audio clips; every
-  numeric parameter gets steppers that coalesce into single undo steps.
-- **Title bar** — undo/redo/save/play, export format cycler
-  (mp4/webm/gif/mov/mp3/wav/png) and export button with live stage+percent progress
-  in the status bar.
+## Preview and playback
 
-## Keyboard
+Playback uses a persistent FFmpeg raw-video stream of the complete composition: cuts, transitions, overlays, text, masks, effects, and nested compounds follow the same graph used for export. Play/pause suspends and resumes the decoder rather than restarting it. The playhead remains wall-clock accurate even if CPU-only rendering falls behind.
 
-| key | action |
+Scrubbing, reverse playback, shuttle playback, and compare mode use a background per-frame path with a bounded cache, so the interface stays responsive. Audio playback renders the project mix in the background and synchronizes it to the playhead; machines without an audio device degrade to video-only playback.
+
+Hovering the timeline while paused skims the composition. Dragging a selected visual clip in the preview moves its transform in canvas pixels.
+
+## Composition guides
+
+Press the aspect/guide control repeatedly or use the control channel to cycle:
+
+1. guides off
+2. rule-of-thirds
+3. thirds plus center crosshair
+4. vertical-platform safe zones
+
+The lines and shaded danger areas use the green accent rather than white overlay chrome.
+
+![Composition guides](screenshots/studio-guides.webp)
+
+## Inspector
+
+![Inspector](screenshots/studio-inspector.webp)
+
+Depending on clip type, the inspector exposes:
+
+- opacity, volume, and pan sliders or steppers
+- speed presets and reverse/freeze-frame controls
+- fit, fill, flow, and flip controls
+- clip color labels and renaming
+- transition selection, duration, and removal
+- transform, crop, mask, blend-mode, effect, and keyframe controls
+- audio fades, normalization, detach-audio, pitch, and audio effects
+- motion/face/planar tracking, stabilization, blur-faces, scene split, silence cutting, filler cutting, transcription, and auto-reframe
+- animation presets such as ken burns, fade, zoom, slide, shake, spin, bounce, typewriter, and rotate
+
+Numeric edits are coalesced into single undo steps where appropriate.
+
+## Text and keyframes
+
+Text clips support live content editing, font size, color, border, shadow, alignment, and style presets. The keyframe editor renders easing-aware curves. Points can be inserted, dragged, deleted, and edited with bezier handles; keyframe diamonds also appear along the bottom edge of timeline clips.
+
+![Text editing and keyframes](screenshots/studio-text-editing.webp)
+
+## Tracks
+
+Track headers provide:
+
+- **M** mute
+- **V** visibility on visual tracks
+- **D** ducking cycle on audio tracks
+- volume cycle on audio tracks
+- **L** lock
+- up/down track reordering
+- duplicate track
+- **S** solo
+
+Locking rejects edits on that track. Solo isolates soloed tracks in the audio mix. Visibility affects visual layer collection only.
+
+## Multicam and compounds
+
+Select multiple clips and use the inspector multicam controls to group angles or synchronize them by audio. Number keys cut between grouped angles at the playhead.
+
+Selected clips can also be nested into a compound clip. Compounds render recursively in preview and export and can be opened as nested projects.
+
+## Settings
+
+The settings overlay contains canvas presets for landscape, vertical, square, and social outputs, frame-rate controls, snapping, and guides.
+
+![Settings](screenshots/studio-settings.webp)
+
+Canvas presets include 16:9 720p/1080p, 9:16 vertical, 1:1 square, and 4:5 social formats.
+
+## Export
+
+The title bar controls export interactively:
+
+- **format:** mp4, webm, gif, mov, mp3, wav, png
+- **quality:** draft, standard, high
+- **resolution:** original, 1080p, 720p, 480p
+- **passthrough/re-encode:** stream-copy when the project is a pure cut, otherwise re-encode
+- **platform:** custom, youtube, tiktok, x, archive
+
+Export runs in the background with stage and percent progress in the status bar. In/out points restrict the exported range. Audio-only formats black out the visual pipeline appropriately; PNG exports a frame sequence. Marker chapters and optional caption streams are included where the container supports them.
+
+For automation use:
+
+```bash
+cargo run --bin rustcut -- export project.json output.mp4 [START END]
+cargo run --bin rustcut -- audio-export project.json output.wav
+cargo run --bin rustcut -- gpu-export project.json output.mp4 [START END]
+```
+
+## Keyboard shortcuts
+
+| Key | Action |
 | --- | --- |
 | space | play/pause |
 | left/right | step one frame |
+| j/k/l | shuttle reverse, pause, forward |
 | s | split clip at playhead |
 | ctrl+z / ctrl+shift+z | undo/redo |
-| ctrl+c / ctrl+v | copy/paste clip(s) at playhead — multi-clip copies keep relative timing across tracks |
-| ctrl+d | duplicate clip into the first free slot after it |
+| ctrl+c / ctrl+v | copy/paste clips at playhead |
+| ctrl+d | duplicate selected clip |
 | ctrl+left/right | nudge selected clip one frame |
-| ctrl+m / ctrl+shift+m | jump to next/previous marker |
-| home / end | jump to timeline start / end |
-| ctrl+a | select all clips |
-| escape | close context menu, then clear selection |
-| backspace | delete selected clip |
+| alt+left/right | slip clip content |
 | shift+backspace | ripple delete |
-| ctrl+- / ctrl+= / ctrl+0 | timeline zoom in / out / fit project |
-| ctrl+s / ctrl+o | save / open project |
-| m | add marker at playhead |
-| i / o / shift+x | export range in/out/clear |
-| j / k / l | shuttle reverse/pause/forward |
-| q / w | ripple trim clip start/end to playhead |
-| up / down | jump to previous/next edit point |
+| backspace/delete | delete selection |
+| ctrl+a | select all clips |
+| escape | close menu, then clear selection |
+| home/end | timeline start/end |
+| up/down | previous/next edit point |
+| q/w | ripple trim start/end to playhead |
+| ctrl+- / ctrl+= / ctrl+0 | zoom in/out/fit project |
+| ctrl+s / ctrl+o | save/open project |
+| ctrl+l | toggle loop playback |
+| i / o / shift+x | mark export in/out/clear range |
+| m | add marker |
+| ctrl+m / ctrl+shift+m | next/previous marker |
 | n | toggle snapping |
-| - / = | timeline zoom |
-| ? | keyboard shortcut cheat sheet overlay |
-| 1-9 | multicam: cut to angle n at playhead |
-| ctrl+l | toggle playback loop |
-| alt+left/right | slip edit selected clip |
+| ? | shortcut overlay |
+| 1–9 | multicam cut to angle |
 
-The transport bar also exposes: add video/audio track, close gap at
-playhead, split — mirroring the keyboard-driven workflow for mouse
-users.
+The same list is available inside the application through `?`.
 
+![Keyboard shortcuts](screenshots/studio-help.webp)
 
-## AI tools (inspector, per selected clip)
+## Automation and verification channel
 
-- **transcribe** — ffmpeg extracts the clip's used audio range,
-  faster-whisper transcribes it in the background (tiny model, CPU), and
-  the segments land as timed text clips exactly under the clip. One undo
-  step removes the whole operation.
-- **words** — karaoke-style word-by-word captions using whisper's
-  word-level timestamps; every word becomes its own clip with a pop-in
-  scale animation.
-- **tts** — speaks the text of a selected text clip (flite) onto a new
-  audio track aligned beneath it.
-- **track motion** — template tracking of the main video: for the main
-  clip it inverts into stabilization, for overlays it pins them to the
-  background motion.
-- **track face** — frontal-face detection tracked per frame; transform
-  keyframes follow the face.
-- **track planar** — multi-point surface tracking writing corner-pin
-  keyframes, pinning overlays to moving planes (screens, signs).
-- **blur faces** — one click: a duplicate overlay with an elliptical
-  feathered mask + pixelation whose mask keyframes follow detected faces.
-- **normalize** — measures loudness and sets clip gain to -14 LUFS.
-- **silence cut** — detects silent ranges and ripple-deletes them.
-- **beat / scene detection** — drops markers on audio beats or visual
-  scene cuts; markers participate in snapping.
+When Studio is running it listens only on `127.0.0.1:7899` for a line-oriented local control channel. It is not a remote-control surface. Example:
 
-## Multicam
+```bash
+printf 'scrub 5.2\nselect 5.2\nsplit\nundo\nexport\n' | nc 127.0.0.1 7899
+```
 
-Select the angle clips on separate tracks, press multicam — they group
-into an angle set. sync audio cross-correlates the angles' waveforms and
-shifts them into alignment (sample-accurate). During playback, keys 1-9
-cut all angles at the playhead and switch enablement from the cut point.
+Useful commands include `play`, `pause`, `toggle`, `scrub`, `select`, `split`, `undo`, `redo`, `save`, `zoomfit`, `compare`, `guide`, `settings`, `help`, `contextmenu`, `export`, `copy`, `paste`, `delete`, `transition`, `keyframe`, `effect`, `addtext`, `addtrack`, `markin`, `markout`, and `clearrange`.
 
-## Compound clips (nested sequences)
+This interface exists so interactive behavior can be smoke-tested end-to-end in a virtual display without relying on pixel-perfect synthetic input.
 
-Select clips, press compound — they move into a nested project file and
-are replaced by one reference clip. Double-click the compound clip to
-edit inside it; ctrl+o returns. Export pre-renders nesting recursively
-(up to 6 levels); preview and filmstrips render inside compounds through
-an mtime-keyed cache render.
+## Recovery and media safety
 
-## Speed and time
-
-- speed presets 0.5x/1x/2x/4x plus speed keyframes (velocity ramping)
-  evaluated through exact keyframe-integration in both pipelines
-- reverse, freeze frame, optical-flow interpolation buttons
-- tape-pitch mode: with pitch correction off, audio repitches like tape
-  (440Hz becomes exactly 880Hz at 2x)
-
-## Composition guides and canvas presets
-
-The settings overlay (gear) switches canvas aspect between 16:9, 9:16
-vertical, 1:1 and 4:5 social formats, frame rate, snapping and guides.
-Guides overlay thirds, center cross and vertical-platform safe zones
-(TikTok/Reels UI margins) on the preview.
-
-![Rule-of-thirds guides over the preview](screenshots/studio-guides.webp)
-
-Switching to the 9:16 vertical preset letterboxes landscape content
-inside the vertical canvas until clips are reframed or set to fill:
-
-![Vertical 9:16 canvas preset](screenshots/studio-vertical-canvas.webp)
-
-## Media bin libraries
-
-Beyond imports: 10 procedurally synthesized SFX (whoosh/pop/ding/riser…)
-and 8 stickers (star/heart/arrow…) — license-clean, generated by scripts
-in the repo. Clicking inserts at the playhead on a matching track.
-
-## Color and image
-
-- 49 video effects in the picker including color grading, blurs, glow,
-  sharpen, noise, vignette, chroma key
-- auto white balance: gray-world analysis of the frame at the playhead
-- ken burns presets: live pan/zoom keyframes on still images
-- grid arrangement: selected clips lay out as a video wall collage
-- social hook template: HOOK/VALUE/CTA three-beat vertical opener
-
-## Verification harness
-
-Keyboard input cannot be injected into the nested-weston development
-environment (no virtual-keyboard protocol — mouse clicks work through
-xdotool once the weston window is raised), so the studio exposes a debug
-control channel on
-`127.0.0.1:7899` — one command per line:
-the full set (94 commands), grouped:
-
-- transport: `play pause toggle rate R loop scrub T scroll PX`
-- editing: `split copy paste delete rippledelete undo redo trim START
-  END rippletrimstart rippletrimend slip F nudge F duplicate reverse
-  freeze detach compound cutsilence cutfillers`
-- selection/navigation: `select T ctrlselect T nextedit prevedit
-  nextmarker snaptoggle zoomin zoomout zoomfit`
-- clip properties: `setprop K V speed X transition KIND keyframe PROP
-  dumpkf effect KIND fade IN OUT animate PRESET kenburns loudness
-  normalize whitebalance`
-- tracks/markers: `addtrack KIND addadj addadjust locktrack ducktrack
-  marker markin markout clearrange`
-- AI/analysis: `track trackface trackplanar faceblur scenes beats
-  captions PATH words tts reframe`
-- project/export: `newproject open PATH save import PATH importurl URL
-  addmedia PATH addtext captions export exportfmt FMT exportq fmt FMT
-  aspect RATIO recordscreen`
-- inspection: `state poolstate contextmenu settings help guide compare
-  grid social fontsize N settext TXT mccut N mcgroup mcsync trd`
-
-`state` dumps machine-checkable ground truth (playhead, selection,
-clips, tracks) to the log — pixels can lie on a frozen compositor, but
-state cannot.
-
-Every editing interaction above was verified end-to-end through this
-channel against the same code paths the input handlers use.
-
-## Adjustment layers
-
-`+adj` in the transport (or the `addadjust` control command) drops a generated
-clip on the topmost free visual track at the playhead. Effects added to it in
-the inspector apply to everything composited beneath it — the CapCut
-adjustment-layer workflow. Verified end-to-end: a full-timeline blur
-adjustment drops exported edge density from 0.0183 to 0.0001.
-
-## Export range (in/out points)
-
-`i` marks the export in-point at the playhead, `o` the out-point (rejected if
-it would invert the range), `shift-x` clears. The export honors the range
-frame-exactly — a 2s→5s range exports exactly 3.000s. Control commands:
-`markin` / `markout` / `clearrange`. Loading or creating a project clears
-stale ranges.
-
-## Audio-only export
-
-Exporting to `wav` / `mp3` / `m4a` / `ogg` / `flac` bypasses the video
-pipeline entirely and renders the project mix straight into the audio
-container (pcm_s16le / libmp3lame / aac / vorbis / flac), honoring range,
-solo/mute and all clip audio processing. The format button in the transport
-cycles mp4 → webm → gif → mov → mp3 → wav → png.
-
-## Drag-and-drop import
-
-Media files dragged from the OS file manager onto the media bin import
-straight into the pool — alongside the file-picker button.
-
-## Screen recording
-
-The media bin's **record screen** button captures the full screen with the
-cursor burned in (ffmpeg x11grab, 30 fps, ultrafast x264 into Matroska).
-Click again to stop — the finished clip imports straight into the media bin,
-ready to drop on the timeline for cropping, zooming into regions, splitting
-and the rest of the standard edit flow. Stopping sends SIGINT so ffmpeg
-finalizes the container cleanly; a hard kill would lose the buffered stream.
-The capture target display comes from `CAPTURE_DISPLAY`/`DISPLAY`.
-
-## Stream-copy passthrough export
-
-LosslessCut-style fast path: the settings bar's **re-encode/passthrough**
-toggle switches export into stream-copy mode. When the project is a single
-untouched clip — no effects, transforms, crop, transitions, or extra tracks —
-the encoded streams are copied instead of re-encoded, so export is near
-instant and generation-lossless. Cutting follows keyframe accuracy (ffmpeg
-seeks to the nearest keyframe before the cut point); anything beyond a plain
-trim silently falls back to the full re-encode pipeline. Export ranges
-disable passthrough.
-
-## Keyframe editor
-
-Every keyframe track on the selected clip lists in the inspector with a
-visual curve strip: the easing-aware envelope rendered through the same
-evaluator the export pipeline uses, with a dot per keyframe point and
-quarter-value gridlines. Click anywhere on the curve to scrub the playhead
-to that time — or grab a point dot and drag it: horizontal moves retime
-the keyframe, vertical moves revalue it, all coalesced into a single undo
-step and re-rendered live. Below it the points row: click a time to jump exactly onto
-the point (the property editors then show its value), cycle per-point
-easing (lin/in/out/io/bez/hold), delete points individually. Tracks vanish
-when their last point goes. Previously keyframes were effectively
-write-only — created at the playhead but impossible to inspect or adjust.
-
-Points eased `bez` expose draggable bezier control handles on the strip —
-orange dots tied to the segment endpoints by tangent lines, like CapCut's
-curve editor. Dragging a handle reshapes the segment live through the same
-cubic-bezier evaluator the export uses; handles that overshoot the strip
-pin to its edge and stay grabbable there, and handle drags coalesce into
-the same single undo step as point drags.
-
-![keyframe editor](screenshots/studio-keyframe-editor.webp)
-
-## Filler-word cutting
-
-Talking-head cleanup: the inspector's **cut fillers** transcribes the clip
-with faster-whisper word timestamps, finds the filler words (um/uh/erm/hmm
-plus эм/эээ/мм), cuts them and ripples the timeline closed in one undoable
-step — the same segmenting machinery as cut silence with a transcription
-detector. Accuracy depends on the whisper tiny model hearing fillers as
-fillers; clean close-mic speech works best. Control channel: `cutfillers`.
-
-## Chapter markers in export
-
-Timeline markers are muxed into exported mp4/mov/mkv as container chapters —
-YouTube turns them into seek-bar chapter navigation automatically. A chapter
-spans from its marker to the next one; content before the first marker gets
-a generic "start" chapter so early sections are never mislabeled.
-
-## Platform export presets
-
-The settings bar's **custom/youtube/tiktok/x/archive** cycle tunes the
-encode for the destination: youtube gets 1080p floor at crf18/slow (their
-recompression rewards clean input), tiktok/reels vertical 1080×1920,
-x/twitter a resilient 720p crf24, archive crf14/slow. An explicit size
-selection in the settings bar still wins over the preset.
-
-## A/B compare view
-
-The transport bar's **A/B** toggle turns the preview into a before/after
-split: left half renders the project with every effect and adjustment
-layer stripped, right half renders the full grade — one white divider
-baked between them. Standard colorist workflow for judging whether a
-treatment actually improves the picture. Control channel: `compare`
-
-![A/B compare view](screenshots/studio-compare.webp).
-
-## Auto-reframe
-
-CapCut-style vertical conversion: the inspector's **auto reframe** button
-(on a video clip, vertical/square canvases) analyzes motion frame-by-frame,
-finds the action's horizontal center, and writes animated `crop.left` /
-`crop.right` keyframes that keep the action centered in the narrower
-canvas — no manual keyframing. Positions are exponentially smoothed so
-noise never yanks the window, static frames hold the last position, and the
-window clamps inside the frame edges instead of showing black. Control
-channel: `reframe` with a clip selected.
-
-## Lottie animations
-
-Lottie vector animations (`.json` in the format lottie-web popularized)
-import straight into the media pool and drop onto the timeline like any
-clip. At render time rlottie rasterizes the animation frame-by-frame into a
-lossless qtrle intermediate with alpha — cached by content hash — so the
-whole pipeline (seeking, scaling, overlay compositing, transitions, export)
-treats it as ordinary video. Small animations rasterize at 2x so they stay
-crisp on large canvases.
-
-![Lottie overlay composited over footage](screenshots/lottie-export.webp)
-
-## Network stream import
-
-Media pool imports accept network URLs (`http(s)://`, `rtsp://`, `rtmp://`) —
-ffprobe/ffmpeg read them natively, so a stream can be edited like a local
-file. Automation: `importurl <url>` on the control channel.
-
-## Export destination
-
-The export button opens the platform save dialog (defaulting to the project
-directory). The control channel uses the headless temp path so automation
-never hits a dialog.
-
-## Rotated text and overlay transparency
-
-Overlay text clips with rotation (static or keyframed) render through the
-standard layer compositing chain — rasterized onto a transparent canvas,
-then rotated/scaled/positioned like any other layer — so export and live
-preview match. Rotated video/image overlays composite with correct
-transparent corners (alpha is materialized before the rotate filter;
-without it the corners decode as opaque black boxes).
-
-`setprop` in the control channel writes the keyframe value when a keyframe
-exists at the playhead, and falls back to the static property otherwise —
-`setprop transform.rotation_degrees 25` on an unkeyframed clip just rotates
-it. Transform keyframes animate rotation per-frame in both pipelines.
-
-![Rotated title in the live preview](screenshots/studio-rotated-text.webp)
+- Projects save atomically.
+- Edits autosave to `<project>.autosave.json` after a short dirty interval.
+- Opening a project with a newer autosave recovers it transparently.
+- Missing media appears as an offline placeholder; relinking one missing path repairs every clip using it.
+- Proxies are used for preview decode only; export always uses original media.
+- Render caches are disposable and are not part of the project format.

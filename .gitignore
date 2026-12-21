@@ -7,3 +7,4 @@
 
 # render caches
 .rustcut-render-cache/
+out/
