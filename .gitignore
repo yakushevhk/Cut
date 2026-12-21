@@ -4,3 +4,6 @@
 .DS_Store
 *.bak
 *.autosave*
+
+# render caches
+.rustcut-render-cache/

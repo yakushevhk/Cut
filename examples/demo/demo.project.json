@@ -13,13 +13,13 @@
  "markers": [
   {
    "time": 4.0,
-   "name": "Mountains",
+   "name": "Grid",
    "color": "blue",
    "id": "m0"
   },
   {
    "time": 8.0,
-   "name": "Forest",
+   "name": "Tunnel",
    "color": "green",
    "id": "m1"
   }
@@ -41,11 +41,11 @@
    "clips": [
     {
      "id": "sky",
-     "name": "City skyline",
+     "name": "Digital rain",
      "enabled": true,
      "color": null,
      "asset": {
-      "path": "skyline.mp4",
+      "path": "digital-rain.mp4",
       "proxy_path": null,
       "type": "video"
      },
@@ -101,11 +101,11 @@
     },
     {
      "id": "mtn",
-     "name": "Mountain road",
+     "name": "Neon grid",
      "enabled": true,
      "color": null,
      "asset": {
-      "path": "mountain.mp4",
+      "path": "neon-grid.mp4",
       "proxy_path": null,
       "type": "video"
      },
@@ -152,11 +152,11 @@
     },
     {
      "id": "forest",
-     "name": "Misty forest",
+     "name": "Data tunnel",
      "enabled": true,
      "color": null,
      "asset": {
-      "path": "forest.mp4",
+      "path": "data-tunnel.mp4",
       "proxy_path": null,
       "type": "video"
      },
@@ -226,7 +226,7 @@
      "enabled": true,
      "color": null,
      "asset": {
-      "path": "mountain.mp4",
+      "path": "neon-grid.mp4",
       "proxy_path": null,
       "type": "video"
      },
@@ -326,11 +326,11 @@
       "proxy_path": null,
       "type": "text"
      },
-     "text_content": "CITY LIGHTS",
+     "text_content": "DIGITAL RAIN",
      "text_style": {
       "font_file": null,
       "font_size": 86.0,
-      "color": "white",
+      "color": "#8dff9f",
       "border_color": "black@0.45",
       "border_width": 3.0,
       "line_spacing": 0.0,
@@ -415,7 +415,7 @@
      "text_style": {
       "font_file": null,
       "font_size": 64.0,
-      "color": "white",
+      "color": "#8dff9f",
       "border_color": "black@0.45",
       "border_width": 3.0,
       "line_spacing": 0.0,
