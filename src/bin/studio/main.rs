@@ -7592,7 +7592,7 @@ impl Studio {
                     )
                 })
                 .child({
-                    let swatches = ["#e8e8e8", "#c0c0c0", "#989898", "#707070", "#505050", "#787878"];
+                    let swatches = ["#56c977", "#3fa75e", "#2e8248", "#25653a", "#4b5a50", "#303a34"];
                     let mut swatch_row = h_flex().gap_1().items_center().child(
                         div()
                             .text_xs()
