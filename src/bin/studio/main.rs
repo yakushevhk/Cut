@@ -6112,7 +6112,7 @@ impl Studio {
         // responsive: the bin yields width to keep the inspector visible
         // when the window narrows; below 820px it collapses to a rail
         if self.window_width < 820.0 {
-            96.0
+            80.0
         } else if self.window_width < 1100.0 {
             170.0
         } else {
@@ -6123,10 +6123,8 @@ impl Studio {
     fn track_header_width(&self) -> f32 {
         // narrow windows cannot afford a full-width track header: shrink the
         // controls rail before sacrificing the clip viewport itself
-        if self.window_width < 820.0 {
-            112.0
-        } else if self.window_width < 1100.0 {
-            150.0
+        if self.window_width < 1100.0 {
+            170.0
         } else {
             TRACK_HEADER_WIDTH
         }
@@ -6154,7 +6152,7 @@ impl Studio {
         // preview/timeline center column keeps a usable minimum; both
         // side panels shrink before the center does
         if self.window_width < 820.0 {
-            210.0
+            185.0
         } else if self.window_width < 1100.0 {
             250.0
         } else {
@@ -6302,7 +6300,7 @@ impl Studio {
                                                             .px(px(2.0))
                                                             .rounded(px(5.0))
                                                             .bg(hsla(0.0, 0.0, 0.0, 0.65))
-                                                            .text_color(gpui::white().opacity(0.85))
+                                                            .text_color(theme.foreground.opacity(0.88))
                                                             .child(if total >= 60 {
                                                                 format!("{}:{:02}", total / 60, total % 60)
                                                             } else {
@@ -6586,7 +6584,7 @@ impl Studio {
                                             .rounded(px(5.0))
                                             .bg(hsla(0.0, 0.0, 0.0, 0.6))
                                             .text_xs()
-                                            .text_color(gpui::white().opacity(0.85))
+                                            .text_color(theme.foreground.opacity(0.88))
                                             .child(text.to_string());
                                         if left {
                                             chip_div.left(px(6.0))
@@ -6602,9 +6600,9 @@ impl Studio {
                                     // preview: thirds grid, center crosshair,
                                     // and vertical-platform safe zones so text
                                     // is not placed under TikTok/Shorts UI chrome
-                                    let line = gpui::white().opacity(0.45);
-                                    let zone = gpui::white().opacity(0.10);
-                                    let zone_edge = gpui::white().opacity(0.40);
+                                    let line = theme.ring.opacity(0.48);
+                                    let zone = theme.ring.opacity(0.08);
+                                    let zone_edge = theme.ring.opacity(0.38);
                                     let mut overlay = div()
                                         .absolute()
                                         .top(px(0.0))
@@ -9225,6 +9223,7 @@ impl Studio {
             for (key, action) in hints {
                 empty = empty.child(
                     h_flex()
+                        .flex_wrap()
                         .gap_2()
                         .child(
                             div()
@@ -9469,7 +9468,7 @@ impl Studio {
                         })
                         .px_1()
                         .text_xs()
-                        .text_color(gpui::white())
+                        .text_color(theme.foreground)
                         .overflow_hidden()
                         .when(
                             clip.asset.media_type == AssetType::Audio,
@@ -9697,6 +9696,7 @@ impl Studio {
             .child(ruler)
             .child({
                 let rows_entity = cx.entity();
+                let compact_headers = track_header_width < TRACK_HEADER_WIDTH;
                 let mut headers = v_flex().w(px(track_header_width)).flex_none();
                 for track in &self.project().tracks {
                     let track_id = track.id.clone();
@@ -9727,7 +9727,7 @@ impl Studio {
                             .child(
                                 h_flex()
                                     .w_full()
-                                    .gap_1()
+                                    .gap(px(1.0))
                                     .items_center()
                                     .child(
                                 Button::new(format!("mute-{}", track.id))
@@ -9834,10 +9834,13 @@ impl Studio {
                                 let volume = track.volume;
                                 row.child(
                                     Button::new(format!("tvol-{}", track_id.clone()))
-                                        // always the percent — a bare "V" at
-                                        // 100% reads identically to the
-                                        // visibility toggle next to it
-                                        .label(format!("{}%", (volume * 100.0).round() as i32))
+                                        // full rails show percent; compact rails use a
+                                        // short multiplier so the row still fits
+                                        .label(if compact_headers {
+                                            format!("{:.1}x", volume).replace(".0x", "x")
+                                        } else {
+                                            format!("{}%", (volume * 100.0).round() as i32)
+                                        })
                                         .xsmall()
                                         .when((volume - 1.0).abs() > 0.01, |b| b.primary())
                                         .on_click(cx.listener(move |this, _, _, cx| {
