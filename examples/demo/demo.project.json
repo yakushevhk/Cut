@@ -13,7 +13,7 @@
  "markers": [
   {
    "time": 4.0,
-   "name": "Grid",
+   "name": "Rain",
    "color": "blue",
    "id": "m0"
   },
@@ -41,11 +41,11 @@
    "clips": [
     {
      "id": "sky",
-     "name": "Digital rain",
+     "name": "Matrix rain",
      "enabled": true,
      "color": null,
      "asset": {
-      "path": "digital-rain.mp4",
+      "path": "matrix-rain.mp4",
       "proxy_path": null,
       "type": "video"
      },
@@ -222,11 +222,11 @@
    "clips": [
     {
      "id": "pip",
-     "name": "Inset",
+     "name": "Matrix inset",
      "enabled": true,
      "color": null,
      "asset": {
-      "path": "neon-grid.mp4",
+      "path": "matrix-rain.mp4",
       "proxy_path": null,
       "type": "video"
      },
@@ -259,10 +259,10 @@
      "transition_out": null,
      "blend_mode": "normal",
      "transform": {
-      "x": 400.0,
-      "y": 210.0,
-      "scale_x": 0.3,
-      "scale_y": 0.3,
+      "x": 330.0,
+      "y": 170.0,
+      "scale_x": 0.24,
+      "scale_y": 0.24,
       "rotation_degrees": 0.0,
       "anchor_x": 0.5,
       "anchor_y": 0.5,
@@ -318,7 +318,7 @@
    "clips": [
     {
      "id": "t1",
-     "name": "Title",
+     "name": "Cut tag",
      "enabled": true,
      "color": null,
      "asset": {
@@ -326,10 +326,10 @@
       "proxy_path": null,
       "type": "text"
      },
-     "text_content": "DIGITAL RAIN",
+     "text_content": "CUT",
      "text_style": {
       "font_file": null,
-      "font_size": 86.0,
+      "font_size": 46.0,
       "color": "#8dff9f",
       "border_color": "black@0.45",
       "border_width": 3.0,
@@ -359,7 +359,7 @@
      "blend_mode": "normal",
      "transform": {
       "x": 0.0,
-      "y": 0.0,
+      "y": 255.0,
       "scale_x": 1.0,
       "scale_y": 1.0,
       "rotation_degrees": 0.0,

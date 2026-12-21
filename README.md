@@ -8,7 +8,7 @@ The project is inspired by the editing model reverse-engineered from CapCut, but
 
 ![Animated demo export](docs/screenshots/cut-demo-preview.webp)
 
-The bundled demo is a 12-second original cyberpunk composition: procedural digital-rain, neon-grid and data-tunnel footage, dissolve transitions, a rounded picture-in-picture inset, animated titles, keyframes, and a generated synth bed. No stock photos or copied film frames are used. The rendered output is checked in at [`examples/demo/demo-export.mp4`](examples/demo/demo-export.mp4).
+The bundled demo is a 12-second Matrix-themed composition: a public-domain Matrix wordmark digital-rain asset, original neon-grid and data-tunnel footage, dissolve transitions, a rounded picture-in-picture inset, animated titles, keyframes, and a generated synth bed. The rendered output is checked in at [`examples/demo/demo-export.mp4`](examples/demo/demo-export.mp4); asset provenance is documented in [`examples/demo/CREDITS.md`](examples/demo/CREDITS.md).
 
 ## Cut Studio
 

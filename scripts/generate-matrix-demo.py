@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the license-clean cyber demo footage used by examples/demo.
+"""Generate the license-clean procedural cyber footage used by examples/demo.
 
 The clips are original procedural graphics inspired by phosphor-terminal
-aesthetics — no frames, glyphs, or assets are copied from any film.
+aesthetics. The Matrix wordmark rain asset is handled separately by
+scripts/update-matrix-rain.py.
 """
 
 from __future__ import annotations
@@ -73,62 +74,17 @@ def finish_frame(img: Image.Image, frame: int, noise_amount: float = 4.0) -> np.
     return np.clip(arr, 0, 255).astype(np.uint8)
 
 
-def write_video(name: str, render_frame, poster_name: str):
+def write_video(name: str, render_frame):
     proc = ffmpeg_writer(OUT / name)
-    poster = None
     assert proc.stdin is not None
     for frame in range(FRAMES):
         img = render_frame(frame / FPS, frame)
         arr = finish_frame(img, frame)
-        if frame == 12:
-            poster = Image.fromarray(arr)
         proc.stdin.write(arr.tobytes())
     proc.stdin.close()
     rc = proc.wait()
     if rc != 0:
         raise RuntimeError(f"ffmpeg failed for {name}")
-    if poster:
-        poster.save(OUT / poster_name, quality=90)
-
-
-def digital_rain(t: float, frame: int) -> Image.Image:
-    img = Image.new("RGB", (W, H), (0, 3, 1))
-    draw = ImageDraw.Draw(img, "RGBA")
-    rng = random.Random(4242)
-    columns = []
-    spacing = 24
-    for x in range(8, W, spacing):
-        columns.append(
-            {
-                "x": x,
-                "speed": rng.uniform(105, 255),
-                "offset": rng.uniform(0, H + 500),
-                "trail": rng.randint(9, 19),
-                "phase": rng.random() * 20,
-            }
-        )
-    for col in columns:
-        head = (col["offset"] + col["speed"] * t) % (H + 360) - 220
-        # occasional glitch-bright column pulses
-        pulse = 1.0 + 0.7 * max(0.0, math.sin(t * 3.7 + col["phase"]))
-        for n in range(col["trail"]):
-            y = head - n * 23
-            if y < -24 or y > H + 24:
-                continue
-            fade = (1 - n / col["trail"]) ** 1.8
-            green = int(72 + 168 * fade * pulse)
-            alpha = int(34 + 210 * fade)
-            row = int((y + col["offset"]) / 23)
-            glyph = GLYPHS[(row * 17 + col["x"] * 5 + int(t * (2 if n == 0 else 0))) % len(GLYPHS)]
-            color = (30, min(255, green), 88, alpha)
-            if n == 0:
-                color = (178, 255, 205, 235)
-            draw.text((col["x"], y), glyph, font=FONT, fill=color)
-    # subtle horizontal data bands
-    for band in range(5):
-        y = int((band * 173 + t * 34) % H)
-        draw.rectangle((0, y, W, y + 1), fill=(20, 120, 55, 28))
-    return img.filter(ImageFilter.GaussianBlur(0.15))
 
 
 def neon_grid(t: float, frame: int) -> Image.Image:
@@ -224,10 +180,9 @@ def data_tunnel(t: float, frame: int) -> Image.Image:
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    write_video("digital-rain.mp4", digital_rain, "digital-rain.jpg")
-    write_video("neon-grid.mp4", neon_grid, "neon-grid.jpg")
-    write_video("data-tunnel.mp4", data_tunnel, "data-tunnel.jpg")
-    print("generated cyber demo clips in examples/demo")
+    write_video("neon-grid.mp4", neon_grid)
+    write_video("data-tunnel.mp4", data_tunnel)
+    print("generated procedural cyber demo clips in examples/demo")
 
 
 if __name__ == "__main__":

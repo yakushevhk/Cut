@@ -8,6 +8,8 @@ cargo run --bin studio -- examples/demo/demo.project.json
 
 It uses the same UI-agnostic core as the command line and the legacy egui research UI: the versioned project model, validating command engine, undo/redo history, media analysis, compositor, and FFmpeg export pipeline.
 
+The bundled project opens with a Matrix wordmark digital-rain clip, then moves through original neon-grid and data-tunnel footage. The Matrix asset is reproducibly refreshed by `scripts/update-matrix-rain.py`; provenance and trademark notes live in [`examples/demo/CREDITS.md`](../examples/demo/CREDITS.md).
+
 ## Interface at a glance
 
 ![Cut Studio main window](screenshots/studio-main.webp)
