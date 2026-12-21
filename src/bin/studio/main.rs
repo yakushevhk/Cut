@@ -147,6 +147,7 @@ fn apply_total_black_theme(cx: &mut gpui::App) {
         theme.colors.status_bar = gray(0.012);
         theme.colors.status_bar_border = gray(0.13);
         theme.colors.tab_bar = gray(0.025);
+        theme.colors.tab_bar_segmented = gray(0.045);
         theme.colors.tab = gray(0.055);
         theme.colors.tab_active = gray(0.12);
         theme.colors.tab_foreground = gray(0.62);
@@ -251,7 +252,8 @@ fn apply_total_black_theme(cx: &mut gpui::App) {
         theme.colors.scrollbar = gray(0.0);
         theme.colors.scrollbar_thumb = gray(0.16);
         theme.colors.scrollbar_thumb_hover = gray(0.25);
-        theme.colors.switch_thumb = gray(0.90);
+        theme.colors.switch = gray(0.10);
+        theme.colors.switch_thumb = phosphor(0.54);
         theme.colors.sidebar_border = gray(0.13);
         theme.colors.sidebar_foreground = gray(0.89);
         theme.colors.sidebar_accent = hsla(0.39, 0.40, 0.13, 1.0);
