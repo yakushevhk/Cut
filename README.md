@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/cut-logo.svg" alt="Cut logo" width="112"></p>
+
 # Cut
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -8,7 +10,7 @@ The project is inspired by the editing model reverse-engineered from CapCut, but
 
 ![Animated demo export](docs/screenshots/cut-demo-preview.webp)
 
-The bundled demo is a 12-second Matrix-themed composition: a public-domain Matrix wordmark digital-rain asset, original neon-grid and data-tunnel footage, dissolve transitions, a rounded picture-in-picture inset, animated titles, keyframes, and a generated synth bed. The rendered output is checked in at [`examples/demo/demo-export.mp4`](examples/demo/demo-export.mp4); asset provenance is documented in [`examples/demo/CREDITS.md`](examples/demo/CREDITS.md).
+The bundled demo is a 12-second composition cut from real *Matrix* film-trailer footage: the dojo fight, subway hit, helicopter jump, rooftop bullet-time sequence, Neo/Morpheus shots, and closing title, with dissolve transitions, a rounded picture-in-picture inset, animated titles, keyframes, original trailer sound, and a quiet generated synth bed. The rendered output is checked in at [`examples/demo/demo-export.mp4`](examples/demo/demo-export.mp4), with generated [vertical](examples/demo/social-export/vertical-9x16.mp4), [square](examples/demo/social-export/square-1x1.mp4), and [YouTube](examples/demo/social-export/youtube-16x9.mp4) social variants plus a [poster cover](examples/demo/demo-cover.png); provenance and rights notes are documented in [`examples/demo/CREDITS.md`](examples/demo/CREDITS.md).
 
 ## Cut Studio
 
@@ -74,14 +76,15 @@ cargo clippy --all-targets -- -D warnings
 
 ## Editing capabilities
 
-- **Projects:** versioned JSON, atomic saves, autosave recovery, snapshots, portable bundles, markers, chapters, EDL/FCPXML/OpenTimelineIO interchange.
+- **Projects:** versioned JSON, atomic saves, autosave recovery, snapshots, portable bundles, markers, chapters, project cover frames, EDL/FCPXML/OpenTimelineIO interchange.
 - **Timeline:** multitrack video/audio/text/shape/adjustment lanes, compound clips, track solo/mute/lock/visibility, snapping, ripple/roll/slip/slide edits, grouping, marquee selection, copy/paste attributes, freeze frames, reverse, speed ramps, optical-flow slow motion.
 - **Preview:** persistent FFmpeg composition streaming, adaptive playback, scrubbing cache, filmstrips, waveform lanes, safe-area guides, histogram/scopes in the research UI, direct preview dragging, looped ranges, JKL shuttle, A/B compare.
 - **Visuals:** transforms, crop, fit/fill/stretch/blurred backgrounds, blend modes, masks, adjustment layers, chroma key, perspective corner-pin, LUTs, curves, color correction, blur/sharpen/noise/vignette, scanlines, echo, mirror, lens distortion, stabilization, motion tracking, auto-reframe.
 - **Transitions and animation:** 42 FFmpeg xfade transition types, handle-aware timing, fade/zoom/slide/typewriter and other editable keyframe presets, cubic-bezier/hold/eased keyframes, visual curve editing with draggable handles.
 - **Audio:** multitrack mixing, volume/pan automation, waveform synchronization, fades, ducking, noise gate/reduction, deesser, voice enhancement, pitch shift, EQ, compression, reverb, reverse playback, loudness measurement and normalization, audio-only export.
-- **Text and captions:** titles, lower thirds, alignment, borders, shadows, backgrounds, SRT/WebVTT import/export, optional whisper.cpp transcription, word-chunked auto-captions, optional Piper/espeak narration.
-- **Import/export:** media-bin proxies, screen recording, network streams, Lottie clips, MP4/WebM/MOV/GIF/PNG sequence/audio exports, x264/x265/AV1/ProRes/VP9 presets, platform presets, stream-copy passthrough, ranged export, cancellation and progress.
+- **Text and captions:** titles, lower thirds, alignment, borders, shadows, backgrounds, SRT/WebVTT/ASS import/export, optional whisper.cpp transcription, word-chunked auto-captions, optional Piper/espeak narration.
+- **Smart tools:** scene split, silence/filler cutting, transcription, text-to-speech, motion/face/planar tracking, stabilization, face blur, auto white balance, uniform-background removal, auto-reframe, beat markers, and transcript-style word captions.
+- **Import/export:** media-bin proxies, screen recording, network streams, Lottie clips, MP4/WebM/MOV/GIF/PNG sequence/audio exports, x264/x265/AV1/ProRes/VP9 presets, platform presets, center-crop aspect conversion, one-command YouTube/vertical/square social exports, stream-copy passthrough, ranged export, cancellation and progress.
 
 ## Command-line use
 
@@ -92,6 +95,7 @@ cargo run --bin rustcut -- validate project.json
 cargo run --bin rustcut -- preview project.json 4.0 frame.ppm
 cargo run --bin rustcut -- export project.json output.mp4 [START END]
 cargo run --bin rustcut -- audio-export project.json output.wav
+cargo run --bin rustcut -- social-export project.json social-out
 cargo run --bin rustcut -- snapshot project.json 4.0 frame.png
 cargo run --bin rustcut -- gpu-export project.json output.mp4 [START END]
 cargo run --bin rustcut -- bundle project.json project-bundle.tar.gz
@@ -124,11 +128,12 @@ Both interfaces share the same project model, command engine, media analysis, an
 - [Architecture](docs/architecture.md) — preview/export pipeline and implementation notes.
 - [Alternative editor research](docs/alternatives.md) — feature comparison with OpenCut, Shotcut, Kdenlive, and Olive.
 - [CapCut model map](docs/capcut-editor-map.md) — reverse-engineered object/transaction model and implementation mapping.
+- [CapCut feature audit](docs/capcut-feature-audit.md) — implemented features, local approximations, and deliberate non-goals.
 - [Demo media credits](examples/demo/CREDITS.md) — provenance for every bundled asset.
 
 ## Current limits
 
-Cut is broad and working, but not a one-for-one commercial editor clone. The experimental wgpu compositor still falls back to CPU for some effects; tracking is local template/face/planar tracking rather than production object tracking; audio playback is cached-mix based rather than a fully incremental audio engine; HDR is tone-mapped into BT.709 rather than complete scene-referred color management. Cloud collaboration, marketplaces, telemetry, account enforcement, proprietary effects, and server interoperability are deliberate clean-room non-goals.
+Cut is broad and working, but not a one-for-one commercial editor clone. CapCut-style cloud generation, avatars, proprietary stock marketplaces, account sharing, and server interoperability are deliberate clean-room non-goals; their local open-source equivalents here are stock stickers/sounds, templates, transcription, speech synthesis, background removal for uniform backgrounds, smart reframing, and multi-platform export. The experimental wgpu compositor still falls back to CPU for some effects; tracking is local template/face/planar tracking rather than production object tracking; audio playback is cached-mix based rather than a fully incremental audio engine; HDR is tone-mapped into BT.709 rather than complete scene-referred color management. Cloud collaboration, marketplaces, telemetry, account enforcement, and proprietary effects remain non-goals.
 
 ## License
 

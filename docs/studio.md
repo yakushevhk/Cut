@@ -8,14 +8,14 @@ cargo run --bin studio -- examples/demo/demo.project.json
 
 It uses the same UI-agnostic core as the command line and the legacy egui research UI: the versioned project model, validating command engine, undo/redo history, media analysis, compositor, and FFmpeg export pipeline.
 
-The bundled project opens with a Matrix wordmark digital-rain clip, then moves through original neon-grid and data-tunnel footage. The Matrix asset is reproducibly refreshed by `scripts/update-matrix-rain.py`; provenance and trademark notes live in [`examples/demo/CREDITS.md`](../examples/demo/CREDITS.md).
+The bundled project is cut from real *Matrix* film-trailer footage: the dojo fight, subway hit, helicopter jump, rooftop bullet-time sequence, Neo/Morpheus shots, and closing title. The asset is reproducibly refreshed by `scripts/update-matrix-film.py`; provenance and rights notes live in [`examples/demo/CREDITS.md`](../examples/demo/CREDITS.md).
 
 ## Interface at a glance
 
 ![Cut Studio main window](screenshots/studio-main.webp)
 
 - **Title bar:** new project, undo/redo, save, playback, export format/quality/size/passthrough/platform controls, settings, and Export.
-- **Media bin:** file import, screen recording, caption import, thumbnails, durations, waveforms, proxy generation, drag-and-drop import, and click-to-insert at the playhead.
+- **Media bin:** file import, screen recording, caption import/export, thumbnails, durations, waveforms, proxy generation, drag-and-drop import, built-in sounds/stickers, and click-to-insert at the playhead.
 - **Preview:** live composited playback through a persistent FFmpeg stream, direct manipulation of the selected layer, composition guides, safe zones, looped ranges, and A/B compare.
 - **Transport:** frame navigation, timecode, aspect ratio, track creation, gap closing, split, playback-rate cycling, timeline zoom, canvas size, and frame rate.
 - **Timeline:** multitrack editing with filmstrips, waveforms, transition diamonds, keyframe dots, markers, snapping, track controls, horizontal/vertical scrolling, and playback auto-follow.
@@ -98,7 +98,7 @@ Depending on clip type, the inspector exposes:
 - transition selection, duration, and removal
 - transform, crop, mask, blend-mode, effect, and keyframe controls
 - audio fades, normalization, detach-audio, pitch, and audio effects
-- motion/face/planar tracking, stabilization, blur-faces, scene split, silence cutting, filler cutting, transcription, and auto-reframe
+- motion/face/planar tracking, stabilization, blur-faces, scene split, silence cutting, filler cutting, transcription, uniform-background removal, auto white balance, and auto-reframe
 - animation presets such as ken burns, fade, zoom, slide, shake, spin, bounce, typewriter, and rotate
 
 Numeric edits are coalesced into single undo steps where appropriate.
@@ -132,7 +132,7 @@ Selected clips can also be nested into a compound clip. Compounds render recursi
 
 ## Settings
 
-The settings overlay contains canvas presets for landscape, vertical, square, and social outputs, frame-rate controls, snapping, and guides.
+The settings overlay contains canvas presets for landscape, vertical, square, and social outputs, frame-rate controls, project cover-frame controls, snapping, and guides. The cover can be set at the playhead, returned to automatic, or rendered as a PNG.
 
 ![Settings](screenshots/studio-settings.webp)
 
@@ -153,7 +153,8 @@ Export runs in the background with stage and percent progress in the status bar.
 For automation use:
 
 ```bash
-cargo run --bin rustcut -- export project.json output.mp4 [START END]
+cargo run --bin rustcut -- export project.json output.mp4 [START END] --aspect 9:16 --size 720x1280
+cargo run --bin rustcut -- social-export project.json social-out
 cargo run --bin rustcut -- audio-export project.json output.wav
 cargo run --bin rustcut -- gpu-export project.json output.mp4 [START END]
 ```
@@ -200,9 +201,11 @@ When Studio is running it listens only on `127.0.0.1:7899` for a line-oriented l
 printf 'scrub 5.2\nselect 5.2\nsplit\nundo\nexport\n' | nc 127.0.0.1 7899
 ```
 
-Useful commands include `play`, `pause`, `toggle`, `scrub`, `select`, `split`, `undo`, `redo`, `save`, `zoomfit`, `compare`, `guide`, `settings`, `help`, `contextmenu`, `export`, `copy`, `paste`, `delete`, `transition`, `keyframe`, `effect`, `addtext`, `addtrack`, `markin`, `markout`, and `clearrange`.
+Useful commands include `play`, `pause`, `toggle`, `scrub`, `select`, `split`, `undo`, `redo`, `save`, `zoomfit`, `compare`, `guide`, `settings`, `help`, `contextmenu`, `export`, `copy`, `paste`, `delete`, `transition`, `keyframe`, `effect`, `addtext`, `addtrack`, `markin`, `markout`, `clearrange`, `removebg`, `cover`, `coverclear`, and `captionsexport`.
 
 This interface exists so interactive behavior can be smoke-tested end-to-end in a virtual display without relying on pixel-perfect synthetic input.
+
+See also the [CapCut feature audit](capcut-feature-audit.md) for the current parity matrix.
 
 ## Recovery and media safety
 
