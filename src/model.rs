@@ -16,6 +16,11 @@ use std::path::Path;
 
 pub type Seconds = f64;
 
+/// Current project-file schema version. Versions 0/1 are accepted and
+/// normalized through serde defaults; newer files are rejected rather than
+/// silently misread by an older editor.
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ValidationError {
     InvalidCanvas,
@@ -988,7 +993,7 @@ impl Project {
         frame_rate: f64,
     ) -> Self {
         Self {
-            schema_version: 2,
+            schema_version: CURRENT_SCHEMA_VERSION,
             id: id.into(),
             name: name.into(),
             canvas: Canvas {
@@ -1166,6 +1171,14 @@ impl Project {
         let path = path.as_ref();
         let data = fs::read(path)?;
         let mut project: Project = serde_json::from_slice(&data)?;
+        if project.schema_version > CURRENT_SCHEMA_VERSION {
+            return Err(format!(
+                "project schema version {} is newer than supported version {CURRENT_SCHEMA_VERSION}",
+                project.schema_version
+            )
+            .into());
+        }
+        project.schema_version = CURRENT_SCHEMA_VERSION;
         // portable projects: relative asset paths resolve against the project
         // file's directory, never the process cwd — a project opened from
         // anywhere finds its media
@@ -1178,7 +1191,7 @@ impl Project {
     fn absolutize_assets(&mut self, dir: &Path) {
         let resolve = |path: &mut String| {
             let p = Path::new(path.as_str());
-            if p.is_relative() {
+            if !path.is_empty() && p.is_relative() {
                 *path = dir.join(p).to_string_lossy().into_owned();
             }
         };

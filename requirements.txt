@@ -1,0 +1,4 @@
+# Optional Python tooling used by Studio transcription/filler cleanup and
+# asset regeneration scripts. Rust build/export do not require these packages.
+faster-whisper>=1.0,<2.0
+Pillow>=10.0,<13.0

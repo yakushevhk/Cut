@@ -14,7 +14,7 @@ This document converts static reverse-engineering evidence into an implementable
 
 ## Evidence base
 
-The strongest evidence is the direct DEX/native binding inventory in `yakushevhk/REA`:
+The strongest evidence is the direct DEX/native binding inventory in the private `yakushevhk/REA` reverse-engineering archive. That archive is not distributed with Cut; the notes below record only structural observations, not proprietary code or assets:
 
 - 58,805 Java `native` declarations.
 - `libmiddle-bridge.so` exposes 50,147 direct `Java_...` symbols.

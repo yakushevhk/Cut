@@ -4576,7 +4576,7 @@ fn append_visual_composite_filters(
                 && !clip.keyframes.iter().any(|track| {
                     track.property.starts_with("crop.") && !track.points.is_empty()
                 });
-            let codec_opaque = crate::media::probe_media(&clip.asset.path)
+            let codec_opaque = crate::media::probe_media_lenient(&clip.asset.path)
                 .map(|info| {
                     info.video_codec
                         .as_deref()
@@ -4636,7 +4636,7 @@ fn append_visual_composite_filters(
                 // of the animated scale: coverage is resolution-independent
                 // (normalized X/W,Y/H) so applying it at the constant input
                 // size matches the geq form exactly, at memcpy cost per frame
-                let probe = crate::media::probe_media(&clip.asset.path).ok();
+                let probe = crate::media::probe_media_lenient(&clip.asset.path).ok();
                 let (mw, mh) = probe
                     .as_ref()
                     .and_then(|info| info.width.zip(info.height))
@@ -4693,10 +4693,11 @@ fn append_visual_composite_filters(
                     // multiply by coverage, merge back — the mask dims the
                     // input's own transparency instead of replacing it
                     parts.push(format!(
-                        "[{input_index}:v]fps={},setpts=PTS+{}/TB,{}format=rgba[ovpre{}];[ovpre{}]extractplanes=a[ovsrca{}];[ovsrca{}][masksrc{}]blend=all_mode=multiply[ovma{}];[ovpre{}][ovma{}]alphamerge{}[ovm{}]",
+                        "[{input_index}:v]fps={},setpts=PTS+{}/TB,{}format=rgba,split=2[ovprem{}][ovprea{}];[ovprea{}]extractplanes=a[ovsrca{}];[ovsrca{}][masksrc{}]blend=all_mode=multiply[ovma{}];[ovprem{}][ovma{}]alphamerge{}[ovm{}]",
                         format_number(project.frame_rate),
                         format_number(start),
                         pre_merge,
+                        index,
                         index,
                         index,
                         index,

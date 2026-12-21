@@ -18,12 +18,24 @@ FILLERS = {
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
-        print("usage: fillers.py INPUT [START END]", file=sys.stderr)
+    usage = "usage: fillers.py INPUT [START END]"
+    if len(sys.argv) > 1 and sys.argv[1] in {"-h", "--help"}:
+        print(usage)
+        return 0
+    if len(sys.argv) < 2 or len(sys.argv) > 4:
+        print(usage, file=sys.stderr)
         return 2
     media = sys.argv[1]
-    start = float(sys.argv[2]) if len(sys.argv) > 2 else 0.0
-    end = float(sys.argv[3]) if len(sys.argv) > 3 else None
+    try:
+        start = float(sys.argv[2]) if len(sys.argv) > 2 else 0.0
+        end = float(sys.argv[3]) if len(sys.argv) > 3 else None
+    except ValueError:
+        print("START and END must be numeric seconds", file=sys.stderr)
+        print(usage, file=sys.stderr)
+        return 2
+    if end is not None and end <= start:
+        print("END must be greater than START", file=sys.stderr)
+        return 2
     import os
     # tiny is the interactive default; WHISPER_MODEL=small/base trades time
     # for noticeably better filler recognition on real speech

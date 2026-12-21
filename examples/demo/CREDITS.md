@@ -10,9 +10,10 @@
   and scales the result to 720p.
 - *The Matrix* footage, title, and wordmark are copyrighted/trademarked
   Warner Bros. material. They are bundled only as a recognisable editor
-  demonstration sample at the project owner's direction, not as open-source
-  or royalty-free stock media. Replace them before using Cut commercially or
-  redistributing a product/demo outside this repository.
+  demonstration sample in this repository, not as open-source or royalty-free
+  stock media. This notice does not grant redistribution rights; replace them
+  before using Cut commercially or redistributing a product/demo outside this
+  repository.
 - `demo-export.mp4`, `demo-cover.png`, and `social-export/*.mp4` are
   rendered derivatives of the same demo project and carry the same Matrix
   footage rights restrictions.

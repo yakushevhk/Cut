@@ -4,7 +4,11 @@
 .DS_Store
 *.bak
 *.autosave*
+__pycache__/
+*.py[cod]
 
 # render caches
 .rustcut-render-cache/
-out/
+
+# generated demo output
+examples/demo/out/

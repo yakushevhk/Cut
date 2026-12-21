@@ -1,11 +1,40 @@
+#!/usr/bin/env python3
+"""Randomized export smoke fuzzing for a valid project JSON.
+
+Usage: scripts/fuzz-export.py BASE_PROJECT.json [SEEDS]
+"""
 import json, random, subprocess, os, sys
 
-base=json.load(open(sys.argv[1] if len(sys.argv)>1 else '/tmp/inner.json'))
+repo_root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+base_path=os.path.abspath(sys.argv[1] if len(sys.argv)>1 else os.path.join(repo_root,'examples/showcase/showcase.project.json'))
+base=json.load(open(base_path))
+base_dir=os.path.dirname(base_path)
+# The mutated project is written under /tmp, so project-relative media paths
+# must be made absolute before randomization; otherwise they resolve beside
+# the temporary JSON rather than beside the source project.
+def absolutize_asset(asset):
+    path=asset.get('path')
+    if path and not os.path.isabs(path):
+        asset['path']=os.path.join(base_dir,path)
+    proxy=asset.get('proxy_path')
+    if proxy and not os.path.isabs(proxy):
+        asset['proxy_path']=os.path.join(base_dir,proxy)
+for track in base.get('tracks',[]):
+    for clip in track.get('clips',[]):
+        absolutize_asset(clip.get('asset',{}))
+for asset in base.get('media_pool',[]):
+    absolutize_asset(asset)
+# Overlay randomization can choose this tiny image; create it deterministically
+# instead of depending on leftover machine state.
+subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=white:size=64x64:duration=0.1','-frames:v','1','/tmp/white.png'],check=False)
 fails=[]
 for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
     random.seed(seed+1000)
     d=json.loads(json.dumps(base))
     d['name']=f'fuzz{seed}'
+    # keep only the template's primary video track; otherwise inherited text,
+    # overlay, and music clips make the expected-duration calculation invalid
+    d['tracks']=d['tracks'][:1]
     clips=[]
     n=random.randint(1,5)
     t=0.0
@@ -17,6 +46,9 @@ for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
         c['source_in']=0.0
         c['speed']=random.choice([0.5,1.0,1.0,2.0,4.0])
         if random.random()<0.3: c['reverse']=True
+        # the source template may already carry a transition id; copied clips
+        # must start clean or duplicated ids fail project validation
+        c.pop('transition_out',None)
         has_transition = random.random()<0.4 and i<n-1
         if has_transition:
             c['transition_out']={'id':f't{i}','kind':random.choice(['dissolve','wipe_left','fade_black','slide_up']),'duration':0.1,'alignment':random.choice(['center','start','end'])}
@@ -97,7 +129,7 @@ for seed in range(int(sys.argv[2]) if len(sys.argv)>2 else 10):
     p=f'/tmp/fz{seed}.json'
     json.dump(d, open(p,'w'))
     out=f'/tmp/fz{seed}.mp4'
-    r=subprocess.run(['cargo','run','--quiet','--','export',p,out],cwd='/home/ubuntu/repos/rustcut',capture_output=True,timeout=280,env={**os.environ})
+    r=subprocess.run(['cargo','run','--quiet','--bin','rustcut','--','export',p,out],cwd=repo_root,capture_output=True,timeout=280,env={**os.environ})
     ok = r.returncode==0
     dur=None
     if ok:

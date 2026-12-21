@@ -21,7 +21,7 @@ copy of CapCut code or assets.
 
 | CapCut capability | Cut status |
 | --- | --- |
-| Transitions | 42 FFmpeg xfade transition types with editable duration/alignment |
+| Transitions | 42 transition types implemented through native xfade or compatible blend graphs, with editable duration/alignment |
 | Effects and filters | Broad local stack: color, blur/sharpen, noise, vignette, pixelate, glitch, VHS, old film, scanlines, mirror, lens, stroke, corner radius, LUT, curves, levels, wheels, chroma key and more |
 | Adjustments | Adjustment-layer clips plus brightness/contrast/saturation/gamma/temperature/tint, color balance, selective color, lift/gamma/gain, vibrance, dehaze |
 | Crop, resize, fit/fill/stretch/blurred background, flip, rotation | Implemented |
@@ -40,9 +40,9 @@ copy of CapCut code or assets.
 | Text titles, lower thirds, captions, styles, borders, shadows, backgrounds | Implemented |
 | Text templates | Implemented presets plus a social hook template |
 | Stickers | Implemented as vector/raster image clips with bundled open stickers |
-| Auto captions | Optional local whisper.cpp transcription; word-chunked caption mode implemented |
+| Auto captions | Studio uses optional local faster-whisper transcription; the research UI can use whisper.cpp; word-chunked caption mode implemented |
 | Caption import/export | SRT, WebVTT, and ASS import/export |
-| Text-to-speech | Optional local Piper/espeak synthesis |
+| Text-to-speech | Studio uses FFmpeg flite locally; the research UI can use Piper or espeak |
 | Lottie/vector animation | Implemented through rlottie |
 | Commercial template marketplace | Non-goal; open templates can be added as ordinary project files |
 

@@ -1483,7 +1483,7 @@ pub fn retime_clip_keyframes(clip: &mut crate::model::Clip, time_offset: f64) {
     clip.keyframes.retain(|track| !track.points.is_empty());
 }
 
-fn unique_clip_id(project: &Project, base: &str) -> String {
+pub fn unique_clip_id(project: &Project, base: &str) -> String {
     let mut candidate = base.to_string();
     let mut counter = 2;
     while project

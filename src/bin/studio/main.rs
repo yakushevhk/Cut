@@ -2084,7 +2084,7 @@ impl Studio {
     // shared caption-clip creation for the import dialog and transcription:
     // captions are placed on a fresh text track in the lower third, shifted
     // by `time_offset` (zero for file import, the clip start for per-clip
-    // transcription), with overlaps truncated to the next caption start
+    // transcription), with overlaps resolved for a single non-overlapping caption track
     fn add_captions(
         &mut self,
         captions: Vec<rustcut::captions::Caption>,
@@ -2113,19 +2113,10 @@ impl Studio {
         // captions belong in the lower third (NLE convention), not dead-center
         let caption_y = (self.project().canvas.height as f64) * 0.33;
         // real-world srt files overlap constantly; clips cannot overlap on a
-        // track, so truncate each caption where the next one starts
+        // track, so the shared importer normalization clips overlapped starts
+        // deterministically instead of rejecting the whole caption batch
         let mut captions = captions;
-        captions.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
-        for index in 0..captions.len() {
-            if let Some(next) = captions.get(index + 1) {
-                let next_start = next.start;
-                let caption = &mut captions[index];
-                if caption.end > next_start {
-                    caption.end = next_start.max(caption.start + 0.1);
-                }
-            }
-        }
-        captions.retain(|caption| caption.end - caption.start > 0.05);
+        rustcut::captions::normalize_overlaps(&mut captions);
         for caption in captions {
             let mut clip = rustcut::model::Clip::new_text(
                 format!("cap-{}", uuid_simple()),

@@ -5833,6 +5833,77 @@ fn export_lottie_overlay_composites_with_alpha() {
 }
 
 #[test]
+fn export_masked_png_overlay_uses_input_sized_alpha_coverage() {
+    let unique = format!("rustcut-masked-png-overlay-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let overlay_path = std::env::temp_dir().join(&unique).with_extension("overlay.png");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:size=32x32",
+            "-frames:v",
+            "1",
+            overlay_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let mut project = matrix_project_with_media(&media);
+    let mut overlay = clip("png-overlay", 0.0, 1.0);
+    overlay.asset.path = overlay_path.to_string_lossy().into_owned();
+    overlay.asset.media_type = AssetType::Image;
+    overlay.mask = Some(Mask {
+        kind: MaskKind::Rectangle,
+        x: 0.25,
+        y: 0.25,
+        width: 0.5,
+        height: 0.5,
+        ..Mask::default()
+    });
+    project.tracks.push(Track {
+        id: "png-overlay-track".into(),
+        name: "overlay".into(),
+        kind: TrackKind::Video,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips: vec![overlay],
+    });
+    project.validate().unwrap();
+    let output = std::env::temp_dir().join(&unique).with_extension("out.mp4");
+    rustcut::render::export_project(&project, &output).unwrap();
+    assert!(output.metadata().unwrap().len() > 1000);
+    let decoded = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            output.to_str().unwrap(),
+            "-f",
+            "null",
+            "-",
+        ])
+        .status()
+        .unwrap();
+    assert!(decoded.success());
+    let _ = std::fs::remove_file(media);
+    let _ = std::fs::remove_file(overlay_path);
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn reframe_tracks_moving_subject() {
     let media = std::env::temp_dir().join(format!("rustcut-reframe-{}.mp4", std::process::id()));
     let generated = std::process::Command::new("ffmpeg")
@@ -5955,4 +6026,330 @@ fn preview_applies_effects_to_text_clips() {
         "blur must soften edges: clean {clean_whites} vs blurred {blurred_whites}"
     );
     assert_ne!(clean_data, blurred_data, "effect must change the raster");
+}
+
+#[test]
+fn caption_overlap_normalization_is_deterministic_and_nonoverlapping() {
+    let mut captions = vec![
+        rustcut::captions::Caption {
+            start: 1.5,
+            end: 4.0,
+            text: "third".into(),
+        },
+        rustcut::captions::Caption {
+            start: 0.0,
+            end: 2.0,
+            text: "first".into(),
+        },
+        rustcut::captions::Caption {
+            start: 1.0,
+            end: 1.2,
+            text: "nested".into(),
+        },
+    ];
+    rustcut::captions::normalize_overlaps(&mut captions);
+    assert_eq!(captions.len(), 2);
+    assert_eq!(captions[0].text, "first");
+    assert_eq!(captions[0].start, 0.0);
+    assert_eq!(captions[0].end, 2.0);
+    assert_eq!(captions[1].text, "third");
+    assert_eq!(captions[1].start, 2.0);
+    assert_eq!(captions[1].end, 4.0);
+    assert!(captions[0].end <= captions[1].start);
+}
+
+#[test]
+fn captions_import_creates_fresh_nonoverlapping_tracks() {
+    let unique = format!("rustcut-captions-import-{}", std::process::id());
+    let directory = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&directory).unwrap();
+    let project_path = directory.join("project.json");
+    let captions_path = directory.join("captions.srt");
+    Project::new("captions-test", "captions test", 1280, 720, 30.0)
+        .save_json(&project_path)
+        .unwrap();
+    std::fs::write(
+        &captions_path,
+        "1\n00:00:00,000 --> 00:00:02,000\nhello\n\n2\n00:00:01,000 --> 00:00:03,000\nworld\n",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+            .args([
+                "captions-import",
+                captions_path.to_str().unwrap(),
+                project_path.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "captions-import failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let project = Project::load_json(&project_path).unwrap();
+    project.validate().unwrap();
+    let caption_tracks: Vec<_> = project
+        .tracks
+        .iter()
+        .filter(|track| track.id.starts_with("caption-track-"))
+        .collect();
+    assert_eq!(caption_tracks.len(), 2);
+    let mut ids = Vec::new();
+    for track in caption_tracks {
+        assert_eq!(track.clips.len(), 2);
+        let mut clips = track.clips.clone();
+        clips.sort_by(|left, right| left.timeline_start.total_cmp(&right.timeline_start));
+        assert!(clips[0].end() <= clips[1].timeline_start + 0.000_001);
+        ids.extend(clips.iter().map(|clip| clip.id.clone()));
+    }
+    ids.sort();
+    let unique_count = ids.iter().collect::<std::collections::BTreeSet<_>>().len();
+    assert_eq!(unique_count, ids.len());
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn markers_import_out_flag_writes_requested_project() {
+    let unique = format!("rustcut-markers-import-{}", std::process::id());
+    let directory = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&directory).unwrap();
+    let project_path = directory.join("project.json");
+    let markers_path = directory.join("markers.csv");
+    let output_path = directory.join("with-markers.json");
+    Project::new("markers-test", "markers test", 1280, 720, 30.0)
+        .save_json(&project_path)
+        .unwrap();
+    std::fs::write(&markers_path, "time,name,color
+1.5,beat,#ffcc00
+").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+        .args([
+            "markers-import",
+            project_path.to_str().unwrap(),
+            markers_path.to_str().unwrap(),
+            "--out",
+            output_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "markers-import failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let imported = Project::load_json(&output_path).unwrap();
+    assert_eq!(imported.markers.len(), 1);
+    assert_eq!(imported.markers[0].name, "beat");
+    assert_eq!(imported.markers[0].time, 1.5);
+    assert!(!std::path::Path::new("--out").exists());
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn project_load_normalizes_old_schema_and_rejects_future_schema() {
+    let unique = format!("rustcut-schema-test-{}", std::process::id());
+    let directory = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&directory).unwrap();
+    let project_path = directory.join("project.json");
+    Project::new("schema-test", "schema test", 1280, 720, 30.0)
+        .save_json(&project_path)
+        .unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&project_path).unwrap()).unwrap();
+    json["schema_version"] = serde_json::json!(1);
+    std::fs::write(&project_path, serde_json::to_vec_pretty(&json).unwrap()).unwrap();
+    let loaded = Project::load_json(&project_path).unwrap();
+    assert_eq!(loaded.schema_version, rustcut::model::CURRENT_SCHEMA_VERSION);
+    json.as_object_mut().unwrap().remove("schema_version");
+    std::fs::write(&project_path, serde_json::to_vec_pretty(&json).unwrap()).unwrap();
+    let loaded = Project::load_json(&project_path).unwrap();
+    assert_eq!(loaded.schema_version, rustcut::model::CURRENT_SCHEMA_VERSION);
+    json["schema_version"] = serde_json::json!(999);
+    std::fs::write(&project_path, serde_json::to_vec_pretty(&json).unwrap()).unwrap();
+    let error = Project::load_json(&project_path).unwrap_err().to_string();
+    assert!(error.contains("newer than supported"), "{error}");
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn cli_import_classifies_still_images_with_default_duration() {
+    let unique = format!("rustcut-image-import-{}", std::process::id());
+    let directory = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&directory).unwrap();
+    let image_path = directory.join("still.png");
+    let project_path = directory.join("image-project.json");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:size=32x32",
+            "-frames:v",
+            "1",
+            image_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+        .args([
+            "import",
+            image_path.to_str().unwrap(),
+            project_path.to_str().unwrap(),
+            "image import",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "image import failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let project = Project::load_json(&project_path).unwrap();
+    project.validate().unwrap();
+    let clip = &project.tracks[0].clips[0];
+    assert_eq!(clip.asset.media_type, AssetType::Image);
+    assert_eq!(clip.duration, 5.0);
+    assert_eq!(project.duration(), 5.0);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn cut_silence_cli_generates_unique_clip_ids_across_clips() {
+    let unique = format!("rustcut-cut-silence-cli-{}", std::process::id());
+    let directory = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&directory).unwrap();
+    let audio_path = directory.join("speech.wav");
+    let generated = std::process::Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            r"aevalsrc=sin(440*2*PI*t)*lt(t\,0.4):s=48000:d=1.2",
+            audio_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    let mut project = Project::new("silence-cli", "silence cli", 1280, 720, 30.0);
+    let mut clips = Vec::new();
+    for index in 0..2 {
+        let mut audio = clip(&format!("voice{index}"), index as f64 * 2.0, 1.2);
+        audio.asset.path = audio_path.to_string_lossy().into_owned();
+        audio.asset.media_type = AssetType::Audio;
+        clips.push(audio);
+    }
+    project.tracks.push(Track {
+        id: "audio".into(),
+        name: "audio".into(),
+        kind: TrackKind::Audio,
+        muted: false,
+        visible: true,
+        solo: false,
+        locked: false,
+        volume: 1.0,
+        volume_keyframes: Vec::new(),
+        ducking: 0.0,
+        height: 42.0,
+        clips,
+    });
+    let first_path = directory.join("first.json");
+    let intermediate_path = directory.join("intermediate.json");
+    let second_path = directory.join("second.json");
+    project.save_json(&first_path).unwrap();
+    for (clip_id, input_path, output_path) in [
+        ("voice0", &first_path, &intermediate_path),
+        ("voice1", &intermediate_path, &second_path),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+            .args([
+                "edit",
+                input_path.to_str().unwrap(),
+                "cut-silence",
+                clip_id,
+                "--out",
+                output_path.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "cut-silence failed for {clip_id}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let edited = Project::load_json(&second_path).unwrap();
+    edited.validate().unwrap();
+    let mut ids: Vec<_> = edited
+        .tracks
+        .iter()
+        .flat_map(|track| track.clips.iter().map(|clip| clip.id.clone()))
+        .collect();
+    ids.sort();
+    let unique_count = ids.iter().collect::<std::collections::BTreeSet<_>>().len();
+    assert_eq!(unique_count, ids.len(), "duplicate clip ids: {ids:?}");
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn bundle_roundtrip_handles_text_clips_and_relative_media() {
+    let unique = format!("rustcut-bundle-test-{}", std::process::id());
+    let directory = std::env::temp_dir().join(unique);
+    let bundle = directory.join("showcase.tar.gz");
+    let extracted = directory.join("extracted");
+    std::fs::create_dir_all(&directory).unwrap();
+    let project_path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/showcase/showcase.project.json"
+    );
+    let bundle_output = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+        .args(["bundle", project_path, bundle.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        bundle_output.status.success(),
+        "bundle failed: {}",
+        String::from_utf8_lossy(&bundle_output.stderr)
+    );
+    let unbundle_output = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+        .args(["unbundle", bundle.to_str().unwrap(), extracted.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        unbundle_output.status.success(),
+        "unbundle failed: {}",
+        String::from_utf8_lossy(&unbundle_output.stderr)
+    );
+    let project = Project::load_json(extracted.join("project.json")).unwrap();
+    project.validate().unwrap();
+    assert!(
+        project
+            .tracks
+            .iter()
+            .flat_map(|track| &track.clips)
+            .filter(|clip| clip.asset.media_type == AssetType::Text)
+            .all(|clip| clip.asset.path.is_empty()),
+        "text clips must keep empty asset paths rather than resolving to the project directory"
+    );
+    assert!(
+        project
+            .tracks
+            .iter()
+            .flat_map(|track| &track.clips)
+            .filter(|clip| matches!(clip.asset.media_type, AssetType::Video | AssetType::Audio))
+            .all(|clip| std::path::Path::new(&clip.asset.path).is_file()),
+        "bundled media paths must resolve to extracted files"
+    );
+    assert!(!extracted.join("project.json.bak").exists());
+    let _ = std::fs::remove_dir_all(directory);
 }

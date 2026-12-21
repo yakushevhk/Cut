@@ -70,41 +70,75 @@ cargo run --bin rustcut -- export examples/demo/demo.project.json /tmp/cut-demo.
 Run checks:
 
 ```bash
-cargo test
+cargo test --all-targets
 cargo clippy --all-targets -- -D warnings
+```
+
+Optional Python tooling for Studio transcription/filler cleanup and asset regeneration scripts:
+
+```bash
+python3 -m pip install -r requirements.txt
 ```
 
 ## Editing capabilities
 
 - **Projects:** versioned JSON, atomic saves, autosave recovery, snapshots, portable bundles, markers, chapters, project cover frames, EDL/FCPXML/OpenTimelineIO interchange.
-- **Timeline:** multitrack video/audio/text/shape/adjustment lanes, compound clips, track solo/mute/lock/visibility, snapping, ripple/roll/slip/slide edits, grouping, marquee selection, copy/paste attributes, freeze frames, reverse, speed ramps, optical-flow slow motion.
+- **Timeline:** multitrack video/audio/text/sticker/adjustment lanes, compound clips, track solo/mute/lock/visibility, snapping, ripple/roll/slip/slide edits, grouping, marquee selection, copy/paste attributes, freeze frames, reverse, speed ramps, optical-flow slow motion.
 - **Preview:** persistent FFmpeg composition streaming, adaptive playback, scrubbing cache, filmstrips, waveform lanes, safe-area guides, histogram/scopes in the research UI, direct preview dragging, looped ranges, JKL shuttle, A/B compare.
 - **Visuals:** transforms, crop, fit/fill/stretch/blurred backgrounds, blend modes, masks, adjustment layers, chroma key, perspective corner-pin, LUTs, curves, color correction, blur/sharpen/noise/vignette, scanlines, echo, mirror, lens distortion, stabilization, motion tracking, auto-reframe.
-- **Transitions and animation:** 42 FFmpeg xfade transition types, handle-aware timing, fade/zoom/slide/typewriter and other editable keyframe presets, cubic-bezier/hold/eased keyframes, visual curve editing with draggable handles.
+- **Transitions and animation:** 42 transition types implemented through native xfade or compatible blend graphs, handle-aware timing, fade/zoom/slide/typewriter and other editable keyframe presets, cubic-bezier/hold/eased keyframes, visual curve editing with draggable handles.
 - **Audio:** multitrack mixing, volume/pan automation, waveform synchronization, fades, ducking, noise gate/reduction, deesser, voice enhancement, pitch shift, EQ, compression, reverb, reverse playback, loudness measurement and normalization, audio-only export.
-- **Text and captions:** titles, lower thirds, alignment, borders, shadows, backgrounds, SRT/WebVTT/ASS import/export, optional whisper.cpp transcription, word-chunked auto-captions, optional Piper/espeak narration.
+- **Text and captions:** titles, lower thirds, alignment, borders, shadows, backgrounds, SRT/WebVTT/ASS import/export, word-chunked auto-captions, optional faster-whisper transcription in Studio and optional whisper.cpp transcription in the research UI, plus local text-to-speech.
 - **Smart tools:** scene split, silence/filler cutting, transcription, text-to-speech, motion/face/planar tracking, stabilization, face blur, auto white balance, uniform-background removal, auto-reframe, beat markers, and transcript-style word captions.
 - **Import/export:** media-bin proxies, screen recording, network streams, Lottie clips, MP4/WebM/MOV/GIF/PNG sequence/audio exports, x264/x265/AV1/ProRes/VP9 presets, platform presets, center-crop aspect conversion, one-command YouTube/vertical/square social exports, stream-copy passthrough, ranged export, cancellation and progress.
 
 ## Command-line use
 
 ```bash
+# projects and media
 cargo run --bin rustcut -- import input.mp4 project.json "Project name"
-cargo run --bin rustcut -- inspect input.mp4
 cargo run --bin rustcut -- validate project.json
+cargo run --bin rustcut -- inspect input.mp4
+cargo run --bin rustcut -- bundle project.json project-bundle.tar.gz
+cargo run --bin rustcut -- unbundle project-bundle.tar.gz extracted-project
+
+# analysis
+cargo run --bin rustcut -- scenes input.mp4 [THRESHOLD]
+cargo run --bin rustcut -- beats input.mp4
+cargo run --bin rustcut -- silences input.mp4 [THRESHOLD_DB] [MIN_DURATION]
+cargo run --bin rustcut -- loudness input.mp4
+cargo run --bin rustcut -- waveform input.mp4 [BUCKETS]
+
+# captions, covers, and markers
+cargo run --bin rustcut -- captions-export project.json captions.srt
+cargo run --bin rustcut -- captions-import captions.srt project.json
+cargo run --bin rustcut -- cover-set project.json 4.4
+cargo run --bin rustcut -- cover-export project.json cover.png
+cargo run --bin rustcut -- markers-export project.json markers.csv
+cargo run --bin rustcut -- markers-import project.json markers.csv --out project-with-markers.json
+
+# preview and export
 cargo run --bin rustcut -- preview project.json 4.0 frame.ppm
-cargo run --bin rustcut -- export project.json output.mp4 [START END]
+cargo run --bin rustcut -- snapshot project.json 4.0 frame.png
+cargo run --bin rustcut -- gpu-snapshot project.json 4.0 frame.png
+cargo run --bin rustcut -- export project.json output.mp4 [START END] [--aspect 9:16] [--size 720x1280]
+cargo run --bin rustcut -- gpu-export project.json output.mp4 [START END]
+cargo run --bin rustcut -- audio project.json [CACHE_DIR]
 cargo run --bin rustcut -- audio-export project.json output.wav
 cargo run --bin rustcut -- social-export project.json social-out
-cargo run --bin rustcut -- snapshot project.json 4.0 frame.png
-cargo run --bin rustcut -- gpu-export project.json output.mp4 [START END]
-cargo run --bin rustcut -- bundle project.json project-bundle.tar.gz
+cargo run --bin rustcut -- frames-export project.json frames-dir [START END]
+
+# interchange
 cargo run --bin rustcut -- edl-export project.json timeline.edl
 cargo run --bin rustcut -- otio-export project.json timeline.otio
+cargo run --bin rustcut -- otio-import timeline.otio project.json
 cargo run --bin rustcut -- fcpxml-export project.json timeline.fcpxml
+cargo run --bin rustcut -- fcpxml-import timeline.fcpxml project.json
 ```
 
-Optional auto-captioning uses a local `whisper-cli`/whisper.cpp installation (`RUSTCUT_WHISPER_MODEL`, optionally `RUSTCUT_WHISPER_BIN` and `RUSTCUT_WHISPER_LANGUAGE`). Optional speech synthesis uses Piper or espeak (`RUSTCUT_PIPER_BIN`, `RUSTCUT_PIPER_MODEL`).
+Caption import is non-destructive: it creates a fresh text track, normalizes overlapping cue timings, and gives every imported cue a unique clip id.
+
+Studio transcription and filler cutting use `scripts/transcribe.py` and `scripts/fillers.py` with the Python `faster-whisper` package. The tiny model is the interactive default; `WHISPER_MODEL=base` or `small` can be used for filler detection when accuracy matters more than speed. `RUSTCUT_TRANSCRIBE` can point Studio at a compatible transcription script. Studio text-to-speech uses FFmpeg's local flite voice. The legacy research UI additionally supports whisper.cpp (`RUSTCUT_WHISPER_MODEL`, optionally `RUSTCUT_WHISPER_BIN` and `RUSTCUT_WHISPER_LANGUAGE`) and Piper/espeak synthesis (`RUSTCUT_PIPER_BIN`, `RUSTCUT_PIPER_MODEL`).
 
 ## Interfaces
 
@@ -125,11 +159,14 @@ Both interfaces share the same project model, command engine, media analysis, an
 ## Documentation
 
 - [Cut Studio manual](docs/studio.md) — interface, editing workflow, adaptive layout, keyboard shortcuts, export.
+- [Command-line reference](docs/cli.md) — project/media commands, export options, edit operations, captions, markers, and interchange formats.
+- [Project JSON format](docs/project-format.md) — schema, timing model, validation, paths, versioning, and recovery semantics.
 - [Architecture](docs/architecture.md) — preview/export pipeline and implementation notes.
 - [Alternative editor research](docs/alternatives.md) — feature comparison with OpenCut, Shotcut, Kdenlive, and Olive.
 - [CapCut model map](docs/capcut-editor-map.md) — reverse-engineered object/transaction model and implementation mapping.
 - [CapCut feature audit](docs/capcut-feature-audit.md) — implemented features, local approximations, and deliberate non-goals.
-- [Demo media credits](examples/demo/CREDITS.md) — provenance for every bundled asset.
+- [Demo media credits](examples/demo/CREDITS.md) — Matrix demo provenance and rights restrictions.
+- [Bundled asset credits](assets/CREDITS.md) — logo, generated sounds/stickers, and face-detection model provenance.
 
 ## Current limits
 
@@ -137,4 +174,4 @@ Cut is broad and working, but not a one-for-one commercial editor clone. CapCut-
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+The Cut source code, documentation, original logo, and procedurally generated sounds/stickers are MIT-licensed; see [LICENSE](LICENSE). Third-party components and test assets keep their own licenses, documented in [assets/CREDITS.md](assets/CREDITS.md) and [examples/LOTTIE-CREDITS.md](examples/LOTTIE-CREDITS.md). The bundled *Matrix* trailer footage and rendered demo derivatives are not MIT-licensed stock media; their restrictions are documented in [examples/demo/CREDITS.md](examples/demo/CREDITS.md).

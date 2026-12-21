@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")/../assets/sounds"
 
 # click — short filtered noise tick
-ffmpeg -y -v error -f lavfi -i "anoisesrc=color=white:duration=0.06" \
+ffmpeg -y -v error -f lavfi -i "anoisesrc=color=white:duration=0.06:seed=101" \
   -af "highpass=f=2000,volume='min(1,t*200)*(1-t/0.06)':eval=frame" click.wav
 
 # pop — pitch-dropping sine burst
@@ -19,7 +19,7 @@ ffmpeg -y -v error -f lavfi -i "sine=frequency=880:duration=1.2" \
   -filter_complex "[0][1]amix=inputs=2:weights=1|0.4,volume='exp(-4*t)':eval=frame" ding.wav
 
 # whoosh — bandpassed noise sweep up
-ffmpeg -y -v error -f lavfi -i "anoisesrc=color=pink:duration=0.7" \
+ffmpeg -y -v error -f lavfi -i "anoisesrc=color=pink:duration=0.7:seed=102" \
   -af "bandpass=f=1200:w=800,volume='sin(3.14159*t/0.7)':eval=frame" whoosh.wav
 
 # riser — rising tone build-up
@@ -35,11 +35,11 @@ ffmpeg -y -v error -f lavfi -i "sine=frequency=1000:duration=0.18" \
   -af "volume='min(1,t*80)*(1-t/0.18)':eval=frame" beep.wav
 
 # shutter — camera double-click
-ffmpeg -y -v error -f lavfi -i "anoisesrc=color=white:duration=0.05" \
+ffmpeg -y -v error -f lavfi -i "anoisesrc=color=white:duration=0.05:seed=103" \
   -af "highpass=f=1500,volume=2" shutter.wav
 
 # swoosh — downward noise sweep
-ffmpeg -y -v error -f lavfi -i "anoisesrc=color=pink:duration=0.5" \
+ffmpeg -y -v error -f lavfi -i "anoisesrc=color=pink:duration=0.5:seed=104" \
   -af "bandpass=f=600:w=500,volume='sin(3.14159*t/0.5)':eval=frame" swoosh.wav
 
 # chime — soft major third

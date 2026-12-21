@@ -1,6 +1,6 @@
 # Cut architecture
 
-Cut is a clean-room Rust implementation plan for a CapCut-class video editor. It uses the reverse-engineering archive as architectural evidence, not copied ByteDance code.
+Cut is a clean-room Rust implementation of a CapCut-class video editor. It uses the reverse-engineering archive as architectural evidence, not copied ByteDance code. The serializable document format is documented in [project-format.md](project-format.md).
 
 ## Preview/export parity
 
@@ -64,7 +64,6 @@ soften identically in both pipelines (regression test
   clamped upward: a 0.3s minimum used to stretch sub-0.3s words into their
   neighbors, overlap the track, and get the entire caption batch rejected
   by validation — measured as zero clips added before the fix
-- **Text-to-speech** — see below
 - **Loop playback within in/out points** — ctrl+l toggles looping; the
   playhead wraps to the in-point when passing the out-point instead of
   stopping (verified: oscillating playhead samples)
@@ -85,9 +84,9 @@ soften identically in both pipelines (regression test
   deliberately does not re-apply it (a double application used to cancel
   the mirror entirely — regression test `export_flip_horizontal_actually_mirrors`)
 - **Clip color labels** — swatch row in the inspector; under the
-  monochrome design system the timeline renders labels as perceptual
-  luminance steps, so differently-labeled clips still scan distinctly
-  without breaking the gray ramp
+  total-black design system the timeline renders labels as perceptually
+  dimmed luminance steps, so differently-labeled clips still scan
+  distinctly without becoming bright interface chrome
 - **Text-to-speech** — the tts button narrates a text clip through ffmpeg
   flite, persists the wav next to the project file, and drops it on an
   audio track aligned to the text position
@@ -102,7 +101,7 @@ soften identically in both pipelines (regression test
   at the very top of the inspector; relinking repoints every clip that
   referenced the missing path in one undoable step
 - **Full effect palette** — every implemented effect kind is reachable
-  from the inspector (an audit found 19 implemented effects — glitch,
+  from the inspector (an earlier audit found 19 implemented effects — glitch,
   vhs, emboss, scanlines, lens distortion… — with no way to add them)
 - **Heart and diamond masks** — implicit-curve heart and polygonal
   diamond join rectangle/ellipse/linear/mirror/rounded/star/polygon in
@@ -134,11 +133,11 @@ soften identically in both pipelines (regression test
 
 The implementation is a broad working native editor rather than only a plan:
 
-1. Project model: canvas/frame-rate validation, video/audio/text/sticker/shape/adjustment tracks, recursive compound clips, markers, crop, multiple mask shapes, transforms/anchors/flips, opacity/volume/pan, blend modes, transitions, scalar keyframes with easing/Bezier/hold, effect instances, grouping, multicam groups, track/master automation, ducking, and fit modes.
+1. Project model: canvas/frame-rate validation, video/audio/text/sticker/adjustment tracks, recursive compound clips, markers, crop, multiple mask shapes, transforms/anchors/flips, opacity/volume/pan, blend modes, transitions, scalar keyframes with easing/Bezier/hold, effect instances, grouping, multicam groups, track/master automation, ducking, and fit modes.
 2. Timeline operations: transactional undo/redo for move/trim/split/split-all/duplicate/copy/paste/delete/ripple-delete/ripple-insert/overwrite/close-gap/roll/slide/slip/freeze-frame/scene-split/relink/detach-audio/group/multicam edits, multi-select group dragging, frame snapping, autosave recovery, portable bundles, and atomic project writes.
-3. Cut Studio (gpui application, primary UI): dock layout with media bin, preview, timeline and inspector; per-point keyframe editor with drag/bezier handles/easing cycling; control channel automation surface (see below); A/B compare view; composition guides; platform export presets; auto-reframe; filler-word cutting; bundled SFX/sticker/lottie libraries. The earlier egui shell (`rustcut` binary) remains as a research UI with the deeper analysis tooling: filtering, metadata, thumbnails, proxies, waveform lanes, optional whisper.cpp auto captions and Piper/espeak text-to-speech, drag-and-drop import, interactive horizontal/vertical timeline editing, zoom/pan/ruler/markers, track controls, inspector, keyframe/effect/mask/transition editors, mixer, shortcut help, safe guides, histogram scopes, adaptive-quality composited preview, background cancellable export with progress, motion tracking, multicam cutting, loop playback, and JKL shuttle.
+3. Cut Studio (gpui application, primary UI): dock layout with media bin, preview, timeline and inspector; per-point keyframe editor with drag/bezier handles/easing cycling; control channel automation surface (see below); A/B compare view; composition guides; platform export presets; auto-reframe; filler-word cutting; bundled SFX/sticker/lottie libraries. The earlier egui shell (`rustcut_ui` binary) remains as a research UI with the deeper analysis tooling: filtering, metadata, thumbnails, proxies, waveform lanes, optional whisper.cpp auto captions and Piper/espeak text-to-speech, drag-and-drop import, interactive horizontal/vertical timeline editing, zoom/pan/ruler/markers, track controls, inspector, keyframe/effect/mask/transition editors, mixer, shortcut help, safe guides, histogram scopes, adaptive-quality composited preview, background cancellable export with progress, motion tracking, multicam cutting, loop playback, and JKL shuttle.
 4. Preview/audio: persistent composited FFmpeg raw-video streaming for primary sequences, gaps, transitions, overlays, text, effects, masks, blend modes and keyframes; cached project audio playback through rodio, including reverse shuttle direction. Audio mixing supports pan, fades, automation, sidechain ducking, noise gate/deesser/voice cleanup/noise reduction/pitch/reverb/EQ/compressor/loudness effects and overlay-video audio.
-5. FFmpeg export: persistent segment-level cache/resume, cancellation/progress, ranged export, speed/reverse/speed ramps, centered handle-aware xfade transitions, gap filling, canvas/fps/pixel-format normalization, crop/fit/transforms, masks, adjustment layers, LUT/curves/color correction/chroma-key/spill/denoise/custom filters, overlays, timed/animated text, external audio mixing, master automation post-processing, x264/x265/ProRes/VP9 presets, BT.709/BT.2020 metadata, chapters, audio-only output, frame sequences, and snapshots.
+5. FFmpeg export: persistent segment-level cache/resume, stream-copy passthrough for pure cuts, cancellation/progress, ranged export, speed/reverse/speed ramps, centered handle-aware xfade transitions, gap filling, canvas/fps/pixel-format normalization, crop/fit/transforms, masks, adjustment layers, LUT/curves/color correction/chroma-key/spill/denoise/custom filters, overlays, timed/animated text, external audio mixing, master automation post-processing, x264/x265/AV1/ProRes/VP9 presets, BT.709/BT.2020 metadata, chapters, audio-only output, frame sequences, and snapshots.
 6. Automation/analysis: two-pass vidstab stabilization plus normalized-template center tracking, Rustface/SeetaFace frontal-face tracking, and multi-point planar tracking that can stabilize primary footage, drive overlay/text transforms or masks, and animate corner-pin warps from primary-video motion.
 7. Render architecture foundations: CPU reference compositor plus an experimental wgpu layer compositor for the future incremental renderer, logical render-graph construction, dependency ordering, cache invalidation, and persistent render-segment caching.
 

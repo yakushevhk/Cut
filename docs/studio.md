@@ -8,7 +8,13 @@ cargo run --bin studio -- examples/demo/demo.project.json
 
 It uses the same UI-agnostic core as the command line and the legacy egui research UI: the versioned project model, validating command engine, undo/redo history, media analysis, compositor, and FFmpeg export pipeline.
 
-The bundled project is cut from real *Matrix* film-trailer footage: the dojo fight, subway hit, helicopter jump, rooftop bullet-time sequence, Neo/Morpheus shots, and closing title. The asset is reproducibly refreshed by `scripts/update-matrix-film.py`; provenance and rights notes live in [`examples/demo/CREDITS.md`](../examples/demo/CREDITS.md).
+The bundled project is cut from real *Matrix* film-trailer footage: the dojo fight, subway hit, helicopter jump, rooftop bullet-time sequence, Neo/Morpheus shots, and closing title. The asset is reproducibly refreshed by:
+
+```bash
+python3 scripts/update-matrix-film.py
+```
+
+The script downloads the exact Internet Archive trailer copy, verifies its SHA-256, cuts the montage, removes black/promotional flash frames and letterbox bars, and rewrites `examples/demo/matrix-film.mp4`. Provenance and rights notes live in [`examples/demo/CREDITS.md`](../examples/demo/CREDITS.md).
 
 ## Interface at a glance
 
@@ -148,7 +154,7 @@ The title bar controls export interactively:
 - **passthrough/re-encode:** stream-copy when the project is a pure cut, otherwise re-encode
 - **platform:** custom, youtube, tiktok, x, archive
 
-Export runs in the background with stage and percent progress in the status bar. In/out points restrict the exported range. Audio-only formats black out the visual pipeline appropriately; PNG exports a frame sequence. Marker chapters and optional caption streams are included where the container supports them.
+Export runs in the background with stage and percent progress in the status bar. In/out points restrict the exported range. Audio-only formats black out the visual pipeline appropriately; the interactive PNG format renders a full-resolution snapshot at the playhead, while the CLI `frames-export` command writes PNG frame sequences. Marker chapters and optional caption streams are included where the container supports them.
 
 For automation use:
 
@@ -158,6 +164,9 @@ cargo run --bin rustcut -- social-export project.json social-out
 cargo run --bin rustcut -- audio-export project.json output.wav
 cargo run --bin rustcut -- gpu-export project.json output.mp4 [START END]
 ```
+
+The full command grammar, including every `edit` operation and interchange
+format, is documented in the [command-line reference](cli.md).
 
 ## Keyboard shortcuts
 
@@ -180,6 +189,7 @@ cargo run --bin rustcut -- gpu-export project.json output.mp4 [START END]
 | up/down | previous/next edit point |
 | q/w | ripple trim start/end to playhead |
 | ctrl+- / ctrl+= / ctrl+0 | zoom in/out/fit project |
+| - / = | zoom out/in without the ctrl modifier |
 | ctrl+s / ctrl+o | save/open project |
 | ctrl+l | toggle loop playback |
 | i / o / shift+x | mark export in/out/clear range |
@@ -206,6 +216,18 @@ Useful commands include `play`, `pause`, `toggle`, `scrub`, `select`, `split`, `
 This interface exists so interactive behavior can be smoke-tested end-to-end in a virtual display without relying on pixel-perfect synthetic input.
 
 See also the [CapCut feature audit](capcut-feature-audit.md) for the current parity matrix.
+
+## Optional transcription and speech tools
+
+Studio caption transcription and filler-word cutting use the Python `faster-whisper` package through `scripts/transcribe.py` and `scripts/fillers.py`. From the repository root install the optional dependencies with:
+
+```bash
+python3 -m pip install -r requirements.txt
+```
+
+The tiny model is used interactively for transcription. Filler detection honors `WHISPER_MODEL` (for example `base` or `small`). `RUSTCUT_TRANSCRIBE` can point to a compatible script. Text-to-speech in Studio uses FFmpeg's local flite voice and writes the generated WAV beside the project when possible.
+
+Caption file import is non-destructive: it creates a fresh text track and resolves overlapping cue timings deterministically instead of corrupting the timeline. In Studio the batch is one undoable operation; the CLI writes the normalized caption track directly to the project file.
 
 ## Recovery and media safety
 

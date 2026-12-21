@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Transcribe a media file to SRT captions with faster-whisper.
 
-Usage: transcribe.py INPUT_MEDIA OUTPUT.srt [model]
+Usage: transcribe.py INPUT_MEDIA OUTPUT.srt [model] [words]
 
 Designed to be called by rustcut-studio for the auto-captions feature:
 audio is extracted by the caller, segments become caption clips. The
@@ -22,12 +22,20 @@ def format_srt_time(time: float) -> str:
 
 
 def main() -> int:
-    if len(sys.argv) < 3:
-        print("usage: transcribe.py INPUT OUTPUT.srt [model]", file=sys.stderr)
+    usage = "usage: transcribe.py INPUT OUTPUT.srt [model] [words]"
+    if len(sys.argv) > 1 and sys.argv[1] in {"-h", "--help"}:
+        print(usage)
+        return 0
+    if len(sys.argv) < 3 or len(sys.argv) > 5:
+        print(usage, file=sys.stderr)
+        return 2
+    if len(sys.argv) > 4 and sys.argv[4] != "words":
+        print(f"unknown transcription mode: {sys.argv[4]}", file=sys.stderr)
+        print(usage, file=sys.stderr)
         return 2
     media, output = sys.argv[1], sys.argv[2]
     model_name = sys.argv[3] if len(sys.argv) > 3 else "tiny"
-    word_mode = len(sys.argv) > 4 and sys.argv[4] == "words"
+    word_mode = len(sys.argv) > 4
     model = WhisperModel(model_name, device="cpu", compute_type="int8")
     segments, _info = model.transcribe(media, vad_filter=True, word_timestamps=True)
     # word-level chunking, CapCut-style: short fast captions of a few words

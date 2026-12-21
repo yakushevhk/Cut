@@ -10,7 +10,7 @@ use rustcut::commands::{Command as EditCommand, CommandEngine};
 use rustcut::edl::write_edl;
 use rustcut::fcpxml::{read_fcpxml, write_fcpxml};
 use rustcut::gpu::render_project_gpu_preview;
-use rustcut::media::{extract_waveform, probe_media};
+use rustcut::media::{extract_waveform, probe_media_lenient};
 use rustcut::model::{
     AssetRef, AssetType, Clip, Crop, Effect, EffectKind, KeyframeTrack, Project, Track, TrackKind,
     Transform,
@@ -45,7 +45,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some("inspect") => {
             let path = args.next().ok_or("usage: rustcut inspect MEDIA")?;
-            let info = probe_media(path)?;
+            let info = probe_media_lenient(path)?;
             println!("{}", serde_json::to_string_pretty(&info)?);
         }
         Some("waveform") => {
@@ -185,7 +185,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let mut timeline_cursor = clip.timeline_start;
                 for (index, (start, end)) in audible.iter().enumerate() {
                     let mut segment = clip.clone();
-                    segment.id = rustcut::commands::unique_transition_id(
+                    segment.id = rustcut::commands::unique_clip_id(
                         engine.project(),
                         &format!("silence-cut-{index}"),
                     );
@@ -413,35 +413,36 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if captions.is_empty() {
                 return Err("no captions found in input".into());
             }
+            let mut captions = captions;
+            rustcut::captions::normalize_overlaps(&mut captions);
+            if captions.is_empty() {
+                return Err("captions are empty after overlap normalization".into());
+            }
             let mut project = Project::load_json(&project_path)?;
-            let track_id = if let Some(track) = project
-                .tracks
-                .iter()
-                .find(|track| track.kind == rustcut::model::TrackKind::Text)
-            {
-                track.id.clone()
-            } else {
-                let track_id = format!("caption-track-{}", project.tracks.len() + 1);
-                project.tracks.push(rustcut::model::Track {
-                    id: track_id.clone(),
-                    name: "Captions".into(),
-                    kind: rustcut::model::TrackKind::Text,
-                    muted: false,
-                    visible: true,
-                    solo: false,
-                    locked: false,
-                    volume: 1.0,
-                    volume_keyframes: Vec::new(),
-                    ducking: 0.0,
-                    height: 42.0,
-                    clips: Vec::new(),
-                });
-                track_id
-            };
+            let mut track_number = project.tracks.len() + 1;
+            let mut track_id = format!("caption-track-{track_number}");
+            while project.tracks.iter().any(|track| track.id == track_id) {
+                track_number += 1;
+                track_id = format!("caption-track-{track_number}");
+            }
+            project.tracks.push(rustcut::model::Track {
+                id: track_id.clone(),
+                name: format!("Captions {track_number}"),
+                kind: rustcut::model::TrackKind::Text,
+                muted: false,
+                visible: true,
+                solo: false,
+                locked: false,
+                volume: 1.0,
+                volume_keyframes: Vec::new(),
+                ducking: 0.0,
+                height: 42.0,
+                clips: Vec::new(),
+            });
             let count = captions.len();
             for (index, caption) in captions.iter().enumerate() {
                 let clip = rustcut::model::Clip {
-                    id: format!("caption-{}-{index}", project.tracks.len()),
+                    id: rustcut::commands::unique_clip_id(&project, &format!("caption-{index}")),
                     name: format!("Caption {}", index + 1),
                     enabled: true,
                     color: Some("yellow".into()),
@@ -503,7 +504,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .next()
                 .and_then(|value| value.parse::<f64>().ok())
                 .unwrap_or(0.5);
-            let duration = rustcut::media::probe_media(&media)
+            let duration = rustcut::media::probe_media_lenient(&media)
                 .map(|info| info.duration)
                 .unwrap_or(0.0);
             let intervals =
@@ -636,11 +637,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("markers-import") => {
             let project_path = args
                 .next()
-                .ok_or("usage: rustcut markers-import PROJECT.json INPUT.(txt|csv) [OUT.json]")?;
+                .ok_or("usage: rustcut markers-import PROJECT.json INPUT.(txt|csv) [--out OUTPUT.json]")?;
             let input = args
                 .next()
-                .ok_or("usage: rustcut markers-import PROJECT.json INPUT.(txt|csv) [OUT.json]")?;
-            let output = args.next().unwrap_or_else(|| project_path.clone());
+                .ok_or("usage: rustcut markers-import PROJECT.json INPUT.(txt|csv) [--out OUTPUT.json]")?;
+            let mut output = None;
+            while let Some(value) = args.next() {
+                match value.as_str() {
+                    "--out" => {
+                        output = Some(args.next().ok_or(
+                            "usage: rustcut markers-import PROJECT.json INPUT.(txt|csv) [--out OUTPUT.json]",
+                        )?);
+                    }
+                    _ if output.is_none() => output = Some(value),
+                    _ => return Err(format!("unknown markers-import argument: {value}").into()),
+                }
+            }
+            let output = output.unwrap_or_else(|| project_path.clone());
             let count = import_markers(
                 Path::new(&project_path),
                 Path::new(&input),
@@ -888,7 +901,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             eprintln!(
-                "rustcut — clean-room Rust video editor\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut scenes MEDIA [THRESHOLD]\n  rustcut beats MEDIA\n  rustcut silences MEDIA [THRESHOLD_DB] [MIN_DURATION]\n  rustcut loudness MEDIA\n  rustcut captions-export PROJECT.json OUTPUT.(srt|vtt|ass)\n  rustcut captions-import INPUT.(srt|vtt|ass) PROJECT.json\n  rustcut cover-set PROJECT.json TIME\n  rustcut cover-export PROJECT.json OUTPUT.png\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut preview PROJECT.json TIME OUTPUT.ppm\n  rustcut snapshot PROJECT.json TIME OUTPUT.png\n  rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png\n  rustcut export PROJECT.json OUTPUT.(mp4|mov|webm|gif) [START END] [--codec C] [--preset P] [--crf N] [--size WxH] [--aspect W:H] [--watermark T] [--normalize] [--quality low|medium|high|lossless]\n  rustcut gpu-export PROJECT.json OUTPUT.mp4\n  rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)\n  rustcut social-export PROJECT.json OUTPUT_DIR\n  rustcut frames-export PROJECT.json DIRECTORY [START END]\n  rustcut markers-export PROJECT.json OUTPUT.csv\n  rustcut markers-import PROJECT.json MARKERS.csv [--out OUTPUT.json]\n  rustcut edl-export PROJECT.json OUTPUT.edl\n  rustcut fcpxml-export PROJECT.json OUTPUT.fcpxml\n  rustcut fcpxml-import INPUT.fcpxml PROJECT.json\n  rustcut otio-export PROJECT.json OUTPUT.otio\n  rustcut otio-import INPUT.otio PROJECT.json\n  rustcut bundle PROJECT.json OUTPUT.zip\n  rustcut unbundle INPUT.zip DIRECTORY\n  rustcut demo [OUTPUT.mp4]"
+                "rustcut — clean-room Rust video editor\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut scenes MEDIA [THRESHOLD]\n  rustcut beats MEDIA\n  rustcut silences MEDIA [THRESHOLD_DB] [MIN_DURATION]\n  rustcut loudness MEDIA\n  rustcut captions-export PROJECT.json OUTPUT.(srt|vtt|ass)\n  rustcut captions-import INPUT.(srt|vtt|ass) PROJECT.json\n  rustcut cover-set PROJECT.json TIME\n  rustcut cover-export PROJECT.json OUTPUT.png\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut audio PROJECT.json [CACHE_DIR]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut preview PROJECT.json TIME OUTPUT.ppm\n  rustcut snapshot PROJECT.json TIME OUTPUT.png\n  rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png\n  rustcut export PROJECT.json OUTPUT.(mp4|mov|webm|gif) [START END] [--codec C] [--preset P] [--crf N] [--size WxH] [--aspect W:H] [--watermark T] [--normalize] [--quality low|medium|high|lossless] [--fps N]\n  rustcut gpu-export PROJECT.json OUTPUT.mp4 [START END]\n  rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)\n  rustcut social-export PROJECT.json OUTPUT_DIR\n  rustcut frames-export PROJECT.json DIRECTORY [START END]\n  rustcut markers-export PROJECT.json OUTPUT.(txt|csv)\n  rustcut markers-import PROJECT.json MARKERS.(txt|csv) [--out OUTPUT.json]\n  rustcut edl-export PROJECT.json OUTPUT.edl\n  rustcut fcpxml-export PROJECT.json OUTPUT.fcpxml\n  rustcut fcpxml-import INPUT.fcpxml PROJECT.json\n  rustcut otio-export PROJECT.json OUTPUT.otio\n  rustcut otio-import INPUT.otio PROJECT.json\n  rustcut bundle PROJECT.json OUTPUT.tar.gz\n  rustcut unbundle INPUT.tar.gz DIRECTORY\n  rustcut demo [OUTPUT.mp4]"
             );
             std::process::exit(2);
         }
@@ -1290,7 +1303,7 @@ fn parse_edit_operation(
         },
         _ => {
             return Err(format!(
-                "unknown edit operation {operation}; expected split/move/trim-start/trim-end/opacity/volume/pan/rename/remove/duplicate/ripple-delete/slip/speed/reverse/optical-flow/enable/disable/fit-mode/close-gap/ripple-insert/add-clip/add-text/transition/effect/effect-clear/keyframe/keyframe-clear/freeze/animate/roll-edit/slide-edit"
+                "unknown edit operation {operation}; expected split/move/trim-start/trim-end/opacity/volume/pan/rename/remove/duplicate/ripple-delete/slip/speed/reverse/loop/unloop/optical-flow/enable/disable/fit-mode/close-gap/ripple-insert/add-clip/add-text/transition/effect/effect-clear/keyframe/keyframe-clear/freeze/animate/roll-edit/slide-edit/cut-silence/split-scenes"
             )
             .into())
         }
@@ -1384,6 +1397,10 @@ fn unbundle_project(
         }
     }
     project.save_json(&project_path)?;
+    // save_json's safety backup is useful for user edits, but unbundle's
+    // immediate canonical-path rewrite must not leave a duplicate backup
+    // beside every extracted project
+    let _ = std::fs::remove_file(project_path.with_extension("json.bak"));
     Ok(project_path)
 }
 
@@ -1640,14 +1657,27 @@ fn clip_count(project: &Project) -> usize {
 }
 
 fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error::Error>> {
-    let info = probe_media(path)?;
-    let media_type = if info.has_video() {
+    let info = probe_media_lenient(path)?;
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    let media_type = if matches!(
+        extension.as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tiff" | "tif"
+    ) {
+        AssetType::Image
+    } else if info.has_video() {
         AssetType::Video
     } else if info.has_audio() {
         AssetType::Audio
     } else {
         return Err("media has neither video nor audio streams".into());
     };
+    if media_type != AssetType::Image && info.duration <= 0.000_001 {
+        return Err("media duration is missing or empty".into());
+    }
     let mut project = Project::new("imported-project", name, 1280, 720, 30.0);
     if let (Some(width), Some(height)) = (info.width, info.height) {
         project.canvas.width = width - width % 2;
@@ -1673,7 +1703,11 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
         text_content: None,
         text_style: None,
         timeline_start: 0.0,
-        duration: info.duration,
+        duration: if media_type == AssetType::Image && info.duration <= 0.000_001 {
+            5.0
+        } else {
+            info.duration
+        },
         source_in: 0.0,
         speed: 1.0,
         maintain_pitch: true,

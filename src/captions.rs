@@ -13,6 +13,41 @@ pub struct Caption {
     pub text: String,
 }
 
+/// Sort captions and resolve overlaps for a single non-overlapping text track.
+///
+/// Caption files often contain overlapping cues. The editing timeline cannot
+/// represent those overlaps on one track, so a later cue's overlapped prefix
+/// is clipped to the previous cue end. Fully nested or extremely short cues
+/// are dropped rather than shifted unboundedly into the future.
+pub fn normalize_overlaps(captions: &mut Vec<Caption>) {
+    captions.sort_by(|left, right| {
+        left.start
+            .partial_cmp(&right.start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| {
+                left.end
+                    .partial_cmp(&right.end)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    });
+    let mut normalized = Vec::with_capacity(captions.len());
+    let mut occupied_end = f64::NEG_INFINITY;
+    for mut caption in captions.drain(..) {
+        if !caption.start.is_finite() || !caption.end.is_finite() {
+            continue;
+        }
+        if caption.start < occupied_end {
+            caption.start = occupied_end;
+        }
+        if caption.end - caption.start <= 0.05 {
+            continue;
+        }
+        occupied_end = caption.end;
+        normalized.push(caption);
+    }
+    *captions = normalized;
+}
+
 pub fn parse_srt(input: &str) -> Vec<Caption> {
     let normalized = input.replace("\r\n", "\n").replace('\r', "\n");
     let mut captions = Vec::new();
