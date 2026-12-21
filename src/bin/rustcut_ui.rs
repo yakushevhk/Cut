@@ -40,7 +40,8 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Rustcut",
         options,
-        Box::new(move |_creation_context| {
+        Box::new(move |creation_context| {
+            apply_total_black_egui_theme(&creation_context.egui_ctx);
             let mut app = RustcutApp::default();
             if let Some(path) = project_path {
                 app.open_project(path);
@@ -48,6 +49,61 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+/// Shared total-black shell for the legacy research interface. The primary
+/// Studio UI has a fully custom theme; this keeps the older egui surface
+/// consistent instead of leaving it on egui's gray default chrome.
+fn apply_total_black_egui_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    let black = Color32::BLACK;
+    let panel = Color32::from_gray(4);
+    let control = Color32::from_gray(14);
+    let control_hover = Color32::from_gray(26);
+    let control_active = Color32::from_gray(34);
+    let stroke = Color32::from_gray(42);
+    let text = Color32::from_gray(226);
+    let phosphor = Color32::from_rgb(86, 218, 128);
+
+    visuals.panel_fill = black;
+    visuals.window_fill = panel;
+    visuals.extreme_bg_color = black;
+    visuals.faint_bg_color = Color32::from_gray(8);
+    visuals.code_bg_color = Color32::from_gray(18);
+    visuals.window_stroke = Stroke::new(1.0_f32, stroke);
+    visuals.window_corner_radius = egui::CornerRadius::same(14);
+    visuals.menu_corner_radius = egui::CornerRadius::same(12);
+    visuals.hyperlink_color = phosphor;
+    visuals.selection.bg_fill = Color32::from_rgb(18, 92, 48);
+    visuals.selection.stroke = Stroke::new(1.0_f32, phosphor);
+    visuals.text_cursor.stroke = Stroke::new(2.0_f32, phosphor);
+
+    for widget in [
+        &mut visuals.widgets.noninteractive,
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+        &mut visuals.widgets.open,
+    ] {
+        widget.corner_radius = egui::CornerRadius::same(9);
+        widget.bg_stroke = Stroke::new(1.0_f32, stroke);
+        widget.fg_stroke = Stroke::new(1.0_f32, text);
+        widget.bg_fill = control;
+        widget.weak_bg_fill = control;
+    }
+    visuals.widgets.noninteractive.bg_fill = panel;
+    visuals.widgets.noninteractive.weak_bg_fill = panel;
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::from_gray(150));
+    visuals.widgets.hovered.bg_fill = control_hover;
+    visuals.widgets.hovered.weak_bg_fill = control_hover;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, phosphor);
+    visuals.widgets.active.bg_fill = control_active;
+    visuals.widgets.active.weak_bg_fill = control_active;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, phosphor);
+    visuals.widgets.open.bg_fill = panel;
+    visuals.widgets.open.weak_bg_fill = control_hover;
+
+    ctx.set_visuals(visuals);
 }
 
 type MotionTrackReceiver = Receiver<Result<(String, Vec<KeyframeTrack>, bool, bool, f64), String>>;
@@ -5275,7 +5331,7 @@ impl eframe::App for RustcutApp {
                             let desired = Vec2::new(110.0, 28.0);
                             let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
                             let painter = ui.painter_at(rect);
-                            painter.rect_filled(rect, 2.0, Color32::from_rgb(26, 29, 35));
+                            painter.rect_filled(rect, 8.0, Color32::from_rgb(7, 8, 8));
                             if peaks.len() > 1 {
                                 let maximum = peaks.iter().copied().fold(0.001_f64, f64::max);
                                 let points = peaks
@@ -5293,7 +5349,7 @@ impl eframe::App for RustcutApp {
                                     .collect::<Vec<_>>();
                                 painter.add(egui::Shape::line(
                                     points,
-                                    Stroke::new(1.0_f32, Color32::from_rgb(90, 190, 255)),
+                                    Stroke::new(1.0_f32, Color32::from_rgb(86, 218, 128)),
                                 ));
                             }
                         }
@@ -8338,7 +8394,7 @@ impl eframe::App for RustcutApp {
                             ui.painter().rect_stroke(
                                 mask_rect,
                                 0.0,
-                                Stroke::new(1.5_f32, Color32::from_rgb(60, 220, 255)),
+                                Stroke::new(1.5_f32, Color32::from_rgb(86, 218, 128)),
                                 egui::StrokeKind::Inside,
                             );
                         }
@@ -8518,7 +8574,7 @@ fn draw_rgb_histogram(ui: &mut egui::Ui, image: &ColorImage) {
     let desired = Vec2::new(ui.available_width().max(180.0), 82.0);
     let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, Color32::from_rgb(18, 20, 25));
+    painter.rect_filled(rect, 10.0, Color32::from_rgb(3, 4, 4));
     let draw_series = |values: &[u32; BINS], color: Color32| {
         let points = values
             .iter()
@@ -8563,12 +8619,12 @@ fn draw_waveform_scope(ui: &mut egui::Ui, image: &ColorImage) {
     let desired = Vec2::new((ui.available_width() * 0.62).max(140.0), 82.0);
     let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, Color32::from_rgb(18, 20, 25));
+    painter.rect_filled(rect, 10.0, Color32::from_rgb(3, 4, 4));
     for row in 1..4 {
         let y = rect.top() + rect.height() * row as f32 / 4.0;
         painter.line_segment(
             [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
-            Stroke::new(0.5_f32, Color32::from_rgb(55, 58, 65)),
+            Stroke::new(0.5_f32, Color32::from_rgb(18, 20, 21)),
         );
     }
     for (x, column) in luma_columns.iter().enumerate() {
@@ -8598,30 +8654,30 @@ fn draw_vectorscope(ui: &mut egui::Ui, image: &ColorImage) {
     let painter = ui.painter_at(rect);
     let center = rect.center();
     let radius = size * 0.46;
-    painter.rect_filled(rect, 3.0, Color32::from_rgb(18, 20, 25));
+    painter.rect_filled(rect, 10.0, Color32::from_rgb(3, 4, 4));
     painter.circle_stroke(
         center,
         radius,
-        Stroke::new(1.0_f32, Color32::from_rgb(65, 68, 76)),
+        Stroke::new(1.0_f32, Color32::from_rgb(24, 26, 28)),
     );
     painter.circle_stroke(
         center,
         radius * 0.5,
-        Stroke::new(0.6_f32, Color32::from_rgb(48, 51, 58)),
+        Stroke::new(0.6_f32, Color32::from_rgb(14, 16, 17)),
     );
     painter.line_segment(
         [
             Pos2::new(center.x - radius, center.y),
             Pos2::new(center.x + radius, center.y),
         ],
-        Stroke::new(0.5_f32, Color32::from_rgb(48, 51, 58)),
+        Stroke::new(0.5_f32, Color32::from_rgb(14, 16, 17)),
     );
     painter.line_segment(
         [
             Pos2::new(center.x, center.y - radius),
             Pos2::new(center.x, center.y + radius),
         ],
-        Stroke::new(0.5_f32, Color32::from_rgb(48, 51, 58)),
+        Stroke::new(0.5_f32, Color32::from_rgb(14, 16, 17)),
     );
     let step = (image.width().max(1) / 160).max(1);
     for y in (0..image.height()).step_by(step) {
@@ -8678,7 +8734,7 @@ fn draw_audio_level_meter(ui: &mut egui::Ui, level: f64) {
     let desired = Vec2::new(ui.available_width().max(90.0), 8.0);
     let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 2.0, Color32::from_rgb(28, 31, 38));
+    painter.rect_filled(rect, 8.0, Color32::from_rgb(7, 8, 9));
     let fill_width = rect.width() * level.clamp(0.0, 1.0) as f32;
     if fill_width > 0.5 {
         let color = if level > 0.85 {
@@ -8941,7 +8997,7 @@ fn draw_keyframe_curve(ui: &mut egui::Ui, track: &mut KeyframeTrack, duration: f
         egui::Sense::click_and_drag(),
     );
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, Color32::from_rgb(24, 27, 34));
+    painter.rect_filled(rect, 10.0, Color32::from_rgb(5, 6, 7));
     let min_value = track
         .points
         .iter()
@@ -8976,7 +9032,7 @@ fn draw_keyframe_curve(ui: &mut egui::Ui, track: &mut KeyframeTrack, duration: f
     if samples.len() > 1 {
         painter.add(egui::Shape::line(
             samples,
-            Stroke::new(1.5_f32, Color32::from_rgb(100, 210, 255)),
+            Stroke::new(1.5_f32, Color32::from_rgb(86, 218, 128)),
         ));
     }
     let mut changed = false;
@@ -9027,7 +9083,7 @@ fn draw_keyframe_curve(ui: &mut egui::Ui, track: &mut KeyframeTrack, duration: f
             .data_mut(|data| data.remove::<usize>(drag_state_id));
     }
     for point in &track.points {
-        painter.circle_filled(position(point.time, point.value), 3.0, Color32::WHITE);
+        painter.circle_filled(position(point.time, point.value), 3.0, Color32::from_gray(226));
     }
     changed
 }
@@ -9066,7 +9122,15 @@ fn upsert_keyframe(keyframes: &mut Vec<KeyframeTrack>, property: &str, time: f64
 
 fn color_picker(ui: &mut egui::Ui, value: &mut String) {
     let parse_hex = |text: &str| {
-        let hex = text.trim().trim_start_matches('#');
+        let hex = text.trim().split('@').next().unwrap_or("").trim_start_matches('#');
+        match hex {
+            "black" => return Some(Color32::BLACK),
+            "white" => return Some(Color32::from_gray(240)),
+            "red" => return Some(Color32::from_rgb(220, 60, 60)),
+            "green" => return Some(Color32::from_rgb(70, 180, 100)),
+            "blue" => return Some(Color32::from_rgb(70, 130, 220)),
+            _ => {}
+        }
         if hex.len() >= 6 {
             let red = u8::from_str_radix(&hex[0..2], 16).ok()?;
             let green = u8::from_str_radix(&hex[2..4], 16).ok()?;
@@ -9076,7 +9140,7 @@ fn color_picker(ui: &mut egui::Ui, value: &mut String) {
             None
         }
     };
-    let mut color = parse_hex(value).unwrap_or(Color32::WHITE);
+    let mut color = parse_hex(value).unwrap_or(Color32::BLACK);
     if ui.color_edit_button_srgba(&mut color).changed() {
         *value = format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b());
     }
@@ -9085,12 +9149,12 @@ fn color_picker(ui: &mut egui::Ui, value: &mut String) {
 
 fn clip_color(color: Option<&str>) -> Color32 {
     match color {
-        Some("green") => Color32::from_rgb(54, 130, 82),
-        Some("yellow") => Color32::from_rgb(150, 130, 45),
-        Some("orange") => Color32::from_rgb(165, 95, 45),
-        Some("red") => Color32::from_rgb(155, 65, 65),
-        Some("purple") => Color32::from_rgb(115, 80, 155),
-        _ => Color32::from_rgb(55, 90, 145),
+        Some("green") => Color32::from_rgb(18, 62, 35),
+        Some("yellow") => Color32::from_rgb(55, 48, 18),
+        Some("orange") => Color32::from_rgb(64, 34, 17),
+        Some("red") => Color32::from_rgb(62, 22, 22),
+        Some("purple") => Color32::from_rgb(42, 27, 58),
+        _ => Color32::from_rgb(18, 24, 28),
     }
 }
 
@@ -9405,7 +9469,7 @@ fn draw_timeline(
     let desired = Vec2::new(available.x, timeline_height.max(150.0));
     let (rect, _timeline_frame_response) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, Color32::from_rgb(18, 20, 25));
+    painter.rect_filled(rect, 12.0, Color32::from_rgb(3, 4, 4));
     let mut commands = Vec::new();
     let duration = project.duration().max(1.0);
     let content_left = rect.left() + 200.0;
@@ -9532,12 +9596,12 @@ fn draw_timeline(
             painter.rect_filled(
                 range_rect,
                 0.0,
-                Color32::from_rgba_unmultiplied(70, 130, 210, 22),
+                Color32::from_rgba_unmultiplied(86, 218, 128, 20),
             );
             painter.rect_stroke(
                 range_rect,
                 0.0,
-                Stroke::new(1.0_f32, Color32::from_rgb(70, 130, 210)),
+                Stroke::new(1.0_f32, Color32::from_rgb(18, 92, 48)),
                 egui::StrokeKind::Inside,
             );
         }
@@ -9558,7 +9622,7 @@ fn draw_timeline(
             Pos2::new(content_left, top),
             Vec2::new(content_width, row_height),
         );
-        painter.rect_filled(lane, 3.0, Color32::from_rgb(32, 35, 42));
+        painter.rect_filled(lane, 10.0, Color32::from_rgb(10, 11, 12));
         painter.text(
             Pos2::new(rect.left() + 8.0, top + 2.0),
             egui::Align2::LEFT_TOP,
@@ -9567,7 +9631,7 @@ fn draw_timeline(
             if track.muted {
                 Color32::from_gray(110)
             } else {
-                Color32::WHITE
+                Color32::from_gray(226)
             },
         );
         let mute_rect = Rect::from_min_size(
@@ -9625,7 +9689,7 @@ fn draw_timeline(
             if track.muted {
                 Color32::from_rgb(150, 70, 70)
             } else {
-                Color32::from_rgb(55, 60, 70)
+                Color32::from_rgb(18, 21, 22)
             },
         );
         painter.rect_filled(
@@ -9634,46 +9698,46 @@ fn draw_timeline(
             if track.locked {
                 Color32::from_rgb(150, 110, 50)
             } else {
-                Color32::from_rgb(55, 60, 70)
+                Color32::from_rgb(18, 21, 22)
             },
         );
-        painter.rect_filled(z_down_rect, 2.0, Color32::from_rgb(55, 60, 70));
-        painter.rect_filled(z_up_rect, 2.0, Color32::from_rgb(55, 60, 70));
+        painter.rect_filled(z_down_rect, 8.0, Color32::from_rgb(18, 21, 22));
+        painter.rect_filled(z_up_rect, 8.0, Color32::from_rgb(18, 21, 22));
         painter.text(
             z_down_rect.center(),
             egui::Align2::CENTER_CENTER,
             "z-",
             egui::FontId::proportional(10.0),
-            Color32::WHITE,
+            Color32::from_gray(226),
         );
         painter.text(
             z_up_rect.center(),
             egui::Align2::CENTER_CENTER,
             "z+",
             egui::FontId::proportional(10.0),
-            Color32::WHITE,
+            Color32::from_gray(226),
         );
-        painter.rect_filled(remove_track_rect, 2.0, Color32::from_rgb(110, 50, 50));
+        painter.rect_filled(remove_track_rect, 8.0, Color32::from_rgb(110, 50, 50));
         painter.text(
             remove_track_rect.center(),
             egui::Align2::CENTER_CENTER,
             "x",
             egui::FontId::proportional(10.0),
-            Color32::WHITE,
+            Color32::from_gray(226),
         );
         painter.text(
             mute_rect.center(),
             egui::Align2::CENTER_CENTER,
             if track.muted { "muted" } else { "mute" },
             egui::FontId::proportional(10.0),
-            Color32::WHITE,
+            Color32::from_gray(226),
         );
         painter.text(
             lock_rect.center(),
             egui::Align2::CENTER_CENTER,
             if track.locked { "locked" } else { "lock" },
             egui::FontId::proportional(10.0),
-            Color32::WHITE,
+            Color32::from_gray(226),
         );
         if mute_response.clicked() {
             commands.push(Command::SetTrackMuted {
@@ -9696,7 +9760,7 @@ fn draw_timeline(
             visible_rect,
             2.0,
             if track.visible {
-                Color32::from_rgb(55, 60, 70)
+                Color32::from_rgb(18, 21, 22)
             } else {
                 Color32::from_rgb(120, 60, 110)
             },
@@ -9706,7 +9770,7 @@ fn draw_timeline(
             egui::Align2::CENTER_CENTER,
             "v",
             egui::FontId::proportional(10.0),
-            Color32::WHITE,
+            Color32::from_gray(226),
         );
         if lock_response.clicked() {
             commands.push(Command::SetTrackLocked {
@@ -9849,11 +9913,11 @@ fn draw_clip(
     let fill = if !clip.enabled {
         Color32::from_rgb(55, 58, 64)
     } else if selected {
-        Color32::from_rgb(70, 130, 210)
+        Color32::from_rgb(18, 92, 48)
     } else {
         clip_color(clip.color.as_deref())
     };
-    painter.rect_filled(clip_rect, 3.0, fill);
+    painter.rect_filled(clip_rect, 10.0, fill);
     let strip_rect = clip_rect.shrink2(Vec2::new(2.0, 2.0));
     let cell_width = strip_rect.width() / THUMBNAILS_PER_CLIP as f32;
     for thumbnail_index in 0..THUMBNAILS_PER_CLIP {
@@ -9904,7 +9968,7 @@ fn draw_clip(
         Stroke::new(
             if selected { 2.0 } else { 1.0_f32 },
             if selected {
-                Color32::WHITE
+                Color32::from_gray(226)
             } else if clip.group_id.is_some() {
                 Color32::from_rgb(190, 100, 255)
             } else {
@@ -9919,7 +9983,7 @@ fn draw_clip(
             Pos2::new(clip_rect.left() + handle_width, clip_rect.bottom()),
         ),
         2.0,
-        Color32::from_rgb(245, 190, 60),
+        Color32::from_rgb(38, 120, 68),
     );
     painter.rect_filled(
         Rect::from_min_max(
@@ -9927,14 +9991,14 @@ fn draw_clip(
             clip_rect.right_bottom(),
         ),
         2.0,
-        Color32::from_rgb(245, 190, 60),
+        Color32::from_rgb(38, 120, 68),
     );
     painter.text(
         clip_rect.left_top() + Vec2::new(5.0, 5.0),
         egui::Align2::LEFT_TOP,
         &clip.name,
         egui::FontId::proportional(12.0),
-        Color32::WHITE,
+        Color32::from_gray(226),
     );
     if response.clicked() {
         let additive = ui.input(|input| input.modifiers.ctrl);
