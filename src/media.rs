@@ -139,7 +139,8 @@ fn waveform_peaks(pcm_s16le: &[u8], buckets: usize) -> Vec<f64> {
     let mut peaks = vec![0.0_f64; buckets];
     for (index, sample) in samples.iter().enumerate() {
         let bucket = (index * buckets / samples.len()).min(buckets - 1);
-        peaks[bucket] = peaks[bucket].max(f64::from(sample.abs()) / f64::from(i16::MAX));
+        let magnitude = i32::from(*sample).abs().min(i32::from(i16::MAX));
+        peaks[bucket] = peaks[bucket].max(f64::from(magnitude) / f64::from(i16::MAX));
     }
     peaks
 }
@@ -479,5 +480,12 @@ mod tests {
         assert_eq!(peaks.len(), 2);
         assert!(peaks[0] > 0.0);
         assert!(peaks[1] > peaks[0]);
+    }
+
+    #[test]
+    fn waveform_peaks_handles_i16_minimum() {
+        let pcm = i16::MIN.to_le_bytes();
+        let peaks = waveform_peaks(&pcm, 1);
+        assert_eq!(peaks, vec![1.0]);
     }
 }

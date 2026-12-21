@@ -27,6 +27,27 @@ use std::time::Duration;
 const TRACK_HEADER_WIDTH: f32 = 190.0;
 const MEDIA_BIN_WIDTH: f32 = 230.0;
 
+struct StudioAssets;
+
+impl gpui::AssetSource for StudioAssets {
+    fn load(&self, path: &str) -> gpui::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        if matches!(path, "cut-logo.png" | "/cut-logo.png" | "assets/cut-logo.png") {
+            return Ok(Some(std::borrow::Cow::Borrowed(
+                include_bytes!("../../../assets/cut-logo.png") as &[u8],
+            )));
+        }
+        gpui::assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
+        let mut paths = gpui::assets::Assets.list(path)?;
+        paths.push("cut-logo.png".into());
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+}
+
 actions!(studio, [McCut1, McCut2, McCut3, McCut4, McCut5, McCut6, McCut7, McCut8, McCut9, TogglePlay, StepBack, StepForward, UndoEdit, RedoEdit, DeleteClip, ZoomIn, ZoomOut, SplitAtPlayhead, SaveProject, CopyClip, PasteClip, RippleDelete, OpenProject, AddMarkerAtPlayhead, DuplicateClip, NudgeLeft, NudgeRight, SlipLeft, SlipRight, ToggleLoop, NextMarker, PrevMarker, JumpStart, JumpEnd, SelectAllClips, ZoomFit, EscapeBack,
     SetExportIn,
     SetExportOut,
@@ -44,7 +65,7 @@ actions!(studio, [McCut1, McCut2, McCut3, McCut4, McCut5, McCut6, McCut7, McCut8
 
 fn main() {
     gpui::application()
-        .with_assets(gpui::assets::Assets)
+        .with_assets(StudioAssets)
         .run(move |cx| {
             gpui::init(cx);
             ensure_studio_bounds_store(cx);
@@ -1298,6 +1319,51 @@ impl Studio {
             );
         }
         panel = panel.child(fps_row);
+        // draft cover/poster frame — CapCut exposes this as the project cover
+        let cover_label = project
+            .cover_time
+            .map(|time| format!("cover {time:.2}s"))
+            .unwrap_or_else(|| "cover auto".into());
+        panel = panel.child(
+            h_flex()
+                .gap_1()
+                .items_center()
+                .child(
+                    div()
+                        .w(px(130.0))
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(cover_label),
+                )
+                .child(
+                    Button::new("cover-set-playhead")
+                        .label("set at playhead")
+                        .tooltip("use the current frame as the project cover")
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let time = this.playhead;
+                            this.execute(Command::SetCoverTime { cover_time: Some(time) }, cx);
+                        })),
+                )
+                .child(
+                    Button::new("cover-clear")
+                        .label("auto")
+                        .tooltip("use the first frame as the project cover")
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.execute(Command::SetCoverTime { cover_time: None }, cx);
+                        })),
+                )
+                .child(
+                    Button::new("cover-export")
+                        .label("export png")
+                        .tooltip("render the project cover frame as a png")
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.export_cover_image(cx);
+                        })),
+                ),
+        );
         // editor toggles
         let snapping = self.snapping_enabled;
         let guides = self.guide_mode;
@@ -1364,6 +1430,10 @@ impl Studio {
                     .border_color(theme.border)
                     .rounded_lg()
                     .shadow_lg()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                    )
                     .child(panel),
             )
             .into_any_element()
@@ -1617,10 +1687,21 @@ impl Studio {
             .border_b_1()
             .border_color(theme.border)
             .child(
-                div()
-                    .text_color(theme.foreground)
-                    .font_weight(FontWeight::BOLD)
-                    .child("Cut"),
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        img("cut-logo.png")
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .rounded(px(7.0)),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.foreground)
+                            .font_weight(FontWeight::BOLD)
+                            .child("Cut"),
+                    ),
             )
             .child(
                 Button::new("new-project")
@@ -1803,6 +1884,44 @@ impl Studio {
             )
     }
 
+    fn export_cover_image(&mut self, cx: &mut Context<Self>) {
+        let project = self.project().clone();
+        let time = project.cover_time.unwrap_or(0.0);
+        let directory = self
+            .project_path
+            .as_ref()
+            .and_then(|path| path.parent().map(|parent| parent.to_path_buf()))
+            .unwrap_or_else(std::env::temp_dir);
+        let prompt = cx.prompt_for_new_path(&directory, Some("cut-cover.png"));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = prompt.await {
+                let result = smol::unblock(move || {
+                    let ppm = render_preview_ppm(&project, time, &ExportConfig::default())
+                        .map_err(|error| format!("cover render failed: {error}"))?;
+                    let image = image::load_from_memory_with_format(&ppm, image::ImageFormat::Pnm)
+                        .map_err(|error| format!("cover decode failed: {error}"))?;
+                    let mut png = std::io::Cursor::new(Vec::new());
+                    image
+                        .write_to(&mut png, image::ImageFormat::Png)
+                        .map_err(|error| format!("cover encode failed: {error}"))?;
+                    std::fs::write(&path, png.into_inner())
+                        .map_err(|error| format!("cover write failed: {error}"))?;
+                    Ok::<_, String>(path)
+                })
+                .await;
+                this.update(cx, |this, cx| {
+                    this.status = match result {
+                        Ok(path) => format!("cover exported to {}", path.display()).into(),
+                        Err(error) => format!("cover export failed: {error}").into(),
+                    };
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     fn import_media(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -1906,6 +2025,60 @@ impl Studio {
         self.add_captions(captions, 0.0, cx);
         self.status = format!("imported {} captions", count).into();
         cx.notify();
+    }
+
+    fn export_captions(&mut self, cx: &mut Context<Self>) {
+        let project = self.project().clone();
+        let directory = self
+            .project_path
+            .as_ref()
+            .and_then(|path| path.parent().map(|parent| parent.to_path_buf()))
+            .unwrap_or_else(std::env::temp_dir);
+        let prompt = cx.prompt_for_new_path(&directory, Some("captions.srt"));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = prompt.await {
+                let mut captions: Vec<rustcut::captions::Caption> = project
+                    .tracks
+                    .iter()
+                    .filter(|track| track.kind == rustcut::model::TrackKind::Text)
+                    .flat_map(|track| track.clips.iter())
+                    .filter_map(|clip| {
+                        clip.text_content.as_ref().map(|text| rustcut::captions::Caption {
+                            start: clip.timeline_start,
+                            end: clip.end(),
+                            text: text.clone(),
+                        })
+                    })
+                    .collect();
+                captions.sort_by(|left, right| left.start.total_cmp(&right.start));
+                let result = if captions.is_empty() {
+                    Err("no text captions to export".to_string())
+                } else {
+                    let extension = path
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    let contents = match extension.as_str() {
+                        "vtt" => rustcut::captions::write_vtt(&captions),
+                        "ass" | "ssa" => rustcut::captions::write_ass(&captions),
+                        _ => rustcut::captions::write_srt(&captions),
+                    };
+                    std::fs::write(&path, contents)
+                        .map(|_| captions.len())
+                        .map_err(|error| format!("caption export failed: {error}"))
+                };
+                this.update(cx, |this, cx| {
+                    this.status = match result {
+                        Ok(count) => format!("exported {count} captions").into(),
+                        Err(error) => error.into(),
+                    };
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     // shared caption-clip creation for the import dialog and transcription:
@@ -2427,6 +2600,125 @@ impl Studio {
         self.execute(Command::Batch { commands }, cx);
         self.selected_clip = first_id;
         self.status = "social hook template inserted".into();
+        cx.notify();
+    }
+
+    fn remove_background_selected(&mut self, cx: &mut Context<Self>) {
+        // CapCut-style one-click background removal, implemented locally and
+        // honestly: detect a uniform corner/edge color and convert it into an
+        // editable chroma-key effect. It handles green screens and solid-color
+        // backgrounds without sending media to a cloud model; complex scenes
+        // still get a clear refusal rather than a fake AI result.
+        let Some(selected) = self.selected_clip.clone() else {
+            self.status = "select a clip for background removal".into();
+            cx.notify();
+            return;
+        };
+        let Some((_, clip)) = self
+            .project()
+            .find_clip(&selected)
+            .map(|(track, clip)| (track.clone(), clip.clone()))
+        else {
+            return;
+        };
+        if !matches!(clip.asset.media_type, AssetType::Video | AssetType::Image) {
+            self.status = "background removal needs a video or image clip".into();
+            cx.notify();
+            return;
+        }
+        let clip_elapsed = if self.playhead >= clip.timeline_start
+            && self.playhead <= clip.end()
+        {
+            self.playhead - clip.timeline_start
+        } else {
+            clip.duration * 0.5
+        };
+        let elapsed = clip_elapsed * clip.speed.max(0.000_001);
+        let source_time = if clip.reverse {
+            (clip.source_out() - elapsed).max(clip.source_in)
+        } else {
+            clip.source_in + elapsed
+        };
+        let output = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel", "error",
+                "-ss", &format!("{source_time:.6}"),
+                "-i", &clip.asset.path,
+                "-frames:v", "1",
+                "-vf", "scale=64:36",
+                "-f", "rawvideo",
+                "-pix_fmt", "rgb24",
+                "-",
+            ])
+            .output();
+        let Ok(output) = output else {
+            self.status = "background analysis failed: ffmpeg unavailable".into();
+            cx.notify();
+            return;
+        };
+        if !output.status.success() || output.stdout.len() != 64 * 36 * 3 {
+            self.status = "background analysis failed: no decodable frame".into();
+            cx.notify();
+            return;
+        }
+        let mut red = Vec::new();
+        let mut green = Vec::new();
+        let mut blue = Vec::new();
+        for (corner_x, corner_y) in [(0usize, 0usize), (56, 0), (0, 30), (56, 30)] {
+            for y in corner_y..corner_y + 6 {
+                for x in corner_x..corner_x + 8 {
+                    let index = (y * 64 + x) * 3;
+                    red.push(output.stdout[index]);
+                    green.push(output.stdout[index + 1]);
+                    blue.push(output.stdout[index + 2]);
+                }
+            }
+        }
+        fn median(values: &mut [u8]) -> u8 {
+            values.sort_unstable();
+            values[values.len() / 2]
+        }
+        let r = median(&mut red);
+        let g = median(&mut green);
+        let b = median(&mut blue);
+        let deviation = red
+            .iter()
+            .zip(&green)
+            .zip(&blue)
+            .map(|((rr, gg), bb)| {
+                (f64::from(*rr) - f64::from(r)).abs()
+                    + (f64::from(*gg) - f64::from(g)).abs()
+                    + (f64::from(*bb) - f64::from(b)).abs()
+            })
+            .sum::<f64>()
+            / (red.len() as f64 * 3.0);
+        if deviation > 38.0 {
+            self.status = "background is not uniform enough — use chroma key manually".into();
+            cx.notify();
+            return;
+        }
+        let mut effects = clip.effects.clone();
+        effects.retain(|effect| effect.kind != rustcut::model::EffectKind::ChromaKey);
+        effects.push(rustcut::model::Effect {
+            id: format!("fx-{}", uuid_like()),
+            kind: rustcut::model::EffectKind::ChromaKey,
+            enabled: true,
+            params: serde_json::json!({
+                "color": format!("0x{r:02x}{g:02x}{b:02x}"),
+                "similarity": 0.32,
+                "blend": 0.08,
+                "spill": 0.45
+            }),
+        });
+        self.execute(Command::SetEffects {
+            clip_id: selected,
+            effects,
+        }, cx);
+        self.status = format!(
+            "background removed with chroma #{r:02x}{g:02x}{b:02x} — tune similarity in effects"
+        )
+        .into();
         cx.notify();
     }
 
@@ -4639,6 +4931,50 @@ impl Studio {
             "cutsilence" => {
                 self.cut_silence_selected(cx);
             }
+            "removebg" => {
+                self.remove_background_selected(cx);
+            }
+            "cover" => {
+                let time = self.playhead;
+                self.execute(Command::SetCoverTime { cover_time: Some(time) }, cx);
+            }
+            "coverclear" => {
+                self.execute(Command::SetCoverTime { cover_time: None }, cx);
+            }
+            "captionsexport" => {
+                let output = parts.next().unwrap_or("/tmp/studio-captions.srt");
+                let mut captions: Vec<rustcut::captions::Caption> = self
+                    .project()
+                    .tracks
+                    .iter()
+                    .filter(|track| track.kind == rustcut::model::TrackKind::Text)
+                    .flat_map(|track| track.clips.iter())
+                    .filter_map(|clip| {
+                        clip.text_content.as_ref().map(|text| rustcut::captions::Caption {
+                            start: clip.timeline_start,
+                            end: clip.end(),
+                            text: text.clone(),
+                        })
+                    })
+                    .collect();
+                captions.sort_by(|left, right| left.start.total_cmp(&right.start));
+                if captions.is_empty() {
+                    self.status = "no text captions to export".into();
+                } else {
+                    let contents = if output.ends_with(".vtt") {
+                        rustcut::captions::write_vtt(&captions)
+                    } else if output.ends_with(".ass") || output.ends_with(".ssa") {
+                        rustcut::captions::write_ass(&captions)
+                    } else {
+                        rustcut::captions::write_srt(&captions)
+                    };
+                    self.status = match std::fs::write(output, contents) {
+                        Ok(()) => format!("exported {} captions", captions.len()).into(),
+                        Err(error) => format!("caption export failed: {error}").into(),
+                    };
+                }
+                cx.notify();
+            }
             "faceblur" => {
                 self.start_face_blur(cx);
             }
@@ -5116,6 +5452,24 @@ impl Studio {
                     self.preview_img_bounds.map(|b| (f32::from(b.size.width) as i32, f32::from(b.size.height) as i32, f32::from(b.origin.x) as i32, f32::from(b.origin.y) as i32)),
                     self.window_width as i32,
                     self.window_height as i32,
+                );
+                let selected_effects = self
+                    .selected_clip
+                    .as_deref()
+                    .and_then(|id| self.project().find_clip(id))
+                    .map(|(_, clip)| {
+                        clip.effects
+                            .iter()
+                            .map(|effect| format!("{:?}", effect.kind))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    })
+                    .unwrap_or_else(|| "-".into());
+                eprintln!(
+                    "selection debug: effects={} cover={:?} status={}",
+                    selected_effects,
+                    self.project().cover_time,
+                    self.status,
                 );
             }
             _ => {}
@@ -6226,6 +6580,16 @@ impl Studio {
                 .w_full()
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.import_captions(window, cx);
+                })),
+        )
+        .child(
+            Button::new("export-captions")
+                .label("Export captions…")
+                .tooltip("write timeline text as srt, vtt or ass subtitles")
+                .xsmall()
+                .w_full()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.export_captions(cx);
                 })),
         );
         let mut seen = std::collections::HashSet::new();
@@ -7705,6 +8069,17 @@ impl Studio {
                                     .xsmall()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.auto_reframe_selected(cx);
+                                    }))
+                            })
+                        })
+                        .when(!is_audio_clip, |row| {
+                            row.child({
+                                Button::new("remove-background")
+                                    .label("remove bg")
+                                    .tooltip("detect a solid background and apply editable chroma key")
+                                    .xsmall()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.remove_background_selected(cx);
                                     }))
                             })
                         })

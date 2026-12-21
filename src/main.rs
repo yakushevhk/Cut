@@ -17,7 +17,7 @@ use rustcut::model::{
 };
 use rustcut::otio::{read_otio, write_otio};
 use rustcut::render::{
-    ExportConfig, export_project_gpu_with_config, export_project_with_config, render_preview_ppm,
+    export_project_gpu_with_config, export_project_with_config, render_preview_ppm, ExportConfig,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -69,12 +69,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("audio mix: {}", output.display());
         }
         Some("audio-export") => {
-            let project_path = args
-                .next()
-                .ok_or("usage: rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)")?;
-            let output = args
-                .next()
-                .ok_or("usage: rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)")?;
+            let project_path = args.next().ok_or(
+                "usage: rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)",
+            )?;
+            let output = args.next().ok_or(
+                "usage: rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)",
+            )?;
             let project = Project::load_json(project_path)?;
             let extension = std::path::Path::new(&output)
                 .extension()
@@ -243,8 +243,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     .find(|clip| clip.id == clip_id)
                     .ok_or_else(|| format!("clip not found: {clip_id}"))?
                     .clone();
-                let source_times = rustcut::media::detect_scene_changes(&clip.asset.path, threshold)
-                    .map_err(|error| format!("scene detection failed: {error}"))?;
+                let source_times =
+                    rustcut::media::detect_scene_changes(&clip.asset.path, threshold)
+                        .map_err(|error| format!("scene detection failed: {error}"))?;
                 let mut cuts: Vec<f64> = source_times
                     .iter()
                     .filter_map(|source_time| {
@@ -360,10 +361,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("captions-export") => {
             let project_path = args
                 .next()
-                .ok_or("usage: rustcut captions-export PROJECT.json OUTPUT.(srt|vtt)")?;
+                .ok_or("usage: rustcut captions-export PROJECT.json OUTPUT.(srt|vtt|ass)")?;
             let output = args
                 .next()
-                .ok_or("usage: rustcut captions-export PROJECT.json OUTPUT.(srt|vtt)")?;
+                .ok_or("usage: rustcut captions-export PROJECT.json OUTPUT.(srt|vtt|ass)")?;
             let project = Project::load_json(&project_path)?;
             let mut captions: Vec<rustcut::captions::Caption> = project
                 .tracks
@@ -371,11 +372,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .filter(|track| track.kind == rustcut::model::TrackKind::Text)
                 .flat_map(|track| track.clips.iter())
                 .filter_map(|clip| {
-                    clip.text_content.as_ref().map(|text| rustcut::captions::Caption {
-                        start: clip.timeline_start,
-                        end: clip.end(),
-                        text: text.clone(),
-                    })
+                    clip.text_content
+                        .as_ref()
+                        .map(|text| rustcut::captions::Caption {
+                            start: clip.timeline_start,
+                            end: clip.end(),
+                            text: text.clone(),
+                        })
                 })
                 .collect();
             captions.sort_by(|left, right| left.start.total_cmp(&right.start));
@@ -395,10 +398,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("captions-import") => {
             let input = args
                 .next()
-                .ok_or("usage: rustcut captions-import INPUT.(srt|vtt) PROJECT.json")?;
+                .ok_or("usage: rustcut captions-import INPUT.(srt|vtt|ass) PROJECT.json")?;
             let project_path = args
                 .next()
-                .ok_or("usage: rustcut captions-import INPUT.(srt|vtt) PROJECT.json")?;
+                .ok_or("usage: rustcut captions-import INPUT.(srt|vtt|ass) PROJECT.json")?;
             let contents = std::fs::read_to_string(&input)?;
             let captions = if input.ends_with(".vtt") {
                 rustcut::captions::parse_vtt(&contents)
@@ -474,11 +477,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     keyframes: Vec::new(),
                     group_id: None,
                 };
-                if let Some(track) = project
-                    .tracks
-                    .iter_mut()
-                    .find(|track| track.id == track_id)
-                {
+                if let Some(track) = project.tracks.iter_mut().find(|track| track.id == track_id) {
                     track.clips.push(clip);
                 }
             }
@@ -507,10 +506,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let duration = rustcut::media::probe_media(&media)
                 .map(|info| info.duration)
                 .unwrap_or(0.0);
-            let intervals = rustcut::media::detect_silence_intervals(
-                &media, 0.0, duration, threshold, minimum,
-            )
-            .map_err(|error| format!("silence detection failed: {error}"))?;
+            let intervals =
+                rustcut::media::detect_silence_intervals(&media, 0.0, duration, threshold, minimum)
+                    .map_err(|error| format!("silence detection failed: {error}"))?;
             println!("{} silent intervals:", intervals.len());
             for (start, end) in &intervals {
                 println!("  {start:.3}..{end:.3}");
@@ -694,6 +692,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut preset = None;
             let mut crf = None;
             let mut size = None;
+            let mut aspect = None;
             let mut watermark = None;
             let mut normalize = false;
             let mut quality = None;
@@ -704,6 +703,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "--preset" => preset = args.next(),
                     "--crf" => crf = args.next(),
                     "--size" => size = args.next(),
+                    "--aspect" => aspect = args.next(),
                     "--watermark" => watermark = args.next(),
                     "--normalize" => normalize = true,
                     "--quality" => quality = args.next(),
@@ -766,6 +766,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }) {
                 config.output_size = Some(size);
             }
+            if let Some(aspect) = aspect {
+                let Some((width, height)) = aspect.split_once(':') else {
+                    return Err("--aspect expects WIDTH:HEIGHT, for example 9:16".into());
+                };
+                let width = width.parse::<u32>().map_err(|_| "invalid --aspect width")?;
+                let height = height
+                    .parse::<u32>()
+                    .map_err(|_| "invalid --aspect height")?;
+                if width == 0 || height == 0 {
+                    return Err("--aspect dimensions must be positive".into());
+                }
+                config.output_aspect = Some((width, height));
+            }
             if let Some(watermark) = watermark {
                 config.watermark_text = Some(watermark);
             }
@@ -814,6 +827,46 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 report.duration_seconds
             );
         }
+        Some("social-export") => {
+            let project_path = args
+                .next()
+                .ok_or("usage: rustcut social-export PROJECT.json OUTPUT_DIR")?;
+            let output_dir = args
+                .next()
+                .ok_or("usage: rustcut social-export PROJECT.json OUTPUT_DIR")?;
+            let output_dir = PathBuf::from(output_dir);
+            std::fs::create_dir_all(&output_dir)?;
+            let project = Project::load_json(project_path)?;
+            // CapCut-style multi-platform sharing targets. The vertical and
+            // square versions crop the finished composition at export time,
+            // so the source project remains untouched; use Studio's
+            // auto-reframe first when the subject is not centered.
+            let targets = [
+                ("youtube-16x9.mp4", (1280, 720), None, 18u8),
+                ("vertical-9x16.mp4", (720, 1280), Some((9u32, 16u32)), 20),
+                ("square-1x1.mp4", (720, 720), Some((1u32, 1u32)), 20),
+            ];
+            for (name, size, aspect, crf) in targets {
+                let output = output_dir.join(name);
+                let config = ExportConfig {
+                    output_size: Some(size),
+                    output_aspect: aspect,
+                    crf,
+                    preset: "veryfast".into(),
+                    normalize_audio: true,
+                    ..ExportConfig::default()
+                };
+                eprintln!("social export {}…", output.display());
+                let report = export_project_with_config(&project, &output, &config)?;
+                println!(
+                    "exported {} ({} clips, {} gaps, {:.3}s)",
+                    report.output.display(),
+                    report.rendered_clips,
+                    report.gap_segments,
+                    report.duration_seconds
+                );
+            }
+        }
         Some("demo") => {
             let output = args
                 .next()
@@ -835,7 +888,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             eprintln!(
-                "rustcut — clean-room Rust video editor\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut scenes MEDIA [THRESHOLD]\n  rustcut beats MEDIA\n  rustcut silences MEDIA [THRESHOLD_DB] [MIN_DURATION]\n  rustcut loudness MEDIA\n  rustcut captions-export PROJECT.json OUTPUT.(srt|vtt)\n  rustcut captions-import INPUT.(srt|vtt) PROJECT.json\n  rustcut cover-set PROJECT.json TIME\n  rustcut cover-export PROJECT.json OUTPUT.png\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut preview PROJECT.json TIME OUTPUT.ppm\n  rustcut snapshot PROJECT.json TIME OUTPUT.png\n  rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png\n  rustcut export PROJECT.json OUTPUT.(mp4|mov|webm|gif) [START END] [--codec C] [--preset P] [--crf N] [--size WxH] [--watermark T] [--normalize] [--quality low|medium|high|lossless]\n  rustcut gpu-export PROJECT.json OUTPUT.mp4\n  rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)\n  rustcut frames-export PROJECT.json DIRECTORY [START END]\n  rustcut markers-export PROJECT.json OUTPUT.csv\n  rustcut markers-import PROJECT.json MARKERS.csv [--out OUTPUT.json]\n  rustcut edl-export PROJECT.json OUTPUT.edl\n  rustcut fcpxml-export PROJECT.json OUTPUT.fcpxml\n  rustcut fcpxml-import INPUT.fcpxml PROJECT.json\n  rustcut otio-export PROJECT.json OUTPUT.otio\n  rustcut otio-import INPUT.otio PROJECT.json\n  rustcut bundle PROJECT.json OUTPUT.zip\n  rustcut unbundle INPUT.zip DIRECTORY\n  rustcut demo [OUTPUT.mp4]"
+                "rustcut — clean-room Rust video editor\n\nusage:\n  rustcut validate PROJECT.json\n  rustcut import MEDIA PROJECT.json [NAME]\n  rustcut inspect MEDIA\n  rustcut scenes MEDIA [THRESHOLD]\n  rustcut beats MEDIA\n  rustcut silences MEDIA [THRESHOLD_DB] [MIN_DURATION]\n  rustcut loudness MEDIA\n  rustcut captions-export PROJECT.json OUTPUT.(srt|vtt|ass)\n  rustcut captions-import INPUT.(srt|vtt|ass) PROJECT.json\n  rustcut cover-set PROJECT.json TIME\n  rustcut cover-export PROJECT.json OUTPUT.png\n  rustcut waveform MEDIA [BUCKETS]\n  rustcut edit PROJECT.json OPERATION [ARGS] [--out OUTPUT.json]\n  rustcut preview PROJECT.json TIME OUTPUT.ppm\n  rustcut snapshot PROJECT.json TIME OUTPUT.png\n  rustcut gpu-snapshot PROJECT.json TIME OUTPUT.png\n  rustcut export PROJECT.json OUTPUT.(mp4|mov|webm|gif) [START END] [--codec C] [--preset P] [--crf N] [--size WxH] [--aspect W:H] [--watermark T] [--normalize] [--quality low|medium|high|lossless]\n  rustcut gpu-export PROJECT.json OUTPUT.mp4\n  rustcut audio-export PROJECT.json OUTPUT.(wav|mp3|m4a)\n  rustcut social-export PROJECT.json OUTPUT_DIR\n  rustcut frames-export PROJECT.json DIRECTORY [START END]\n  rustcut markers-export PROJECT.json OUTPUT.csv\n  rustcut markers-import PROJECT.json MARKERS.csv [--out OUTPUT.json]\n  rustcut edl-export PROJECT.json OUTPUT.edl\n  rustcut fcpxml-export PROJECT.json OUTPUT.fcpxml\n  rustcut fcpxml-import INPUT.fcpxml PROJECT.json\n  rustcut otio-export PROJECT.json OUTPUT.otio\n  rustcut otio-import INPUT.otio PROJECT.json\n  rustcut bundle PROJECT.json OUTPUT.zip\n  rustcut unbundle INPUT.zip DIRECTORY\n  rustcut demo [OUTPUT.mp4]"
             );
             std::process::exit(2);
         }
@@ -1626,7 +1679,7 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
         maintain_pitch: true,
         reverse: false,
         loop_source: false,
-                    freeze_frame: None,
+        freeze_frame: None,
         optical_flow: false,
         fit_mode: rustcut::model::FitMode::Fit,
         crop: Crop::default(),
@@ -1644,7 +1697,9 @@ fn import_project(path: &Path, name: &str) -> Result<Project, Box<dyn std::error
     let kind = match clip.asset.media_type {
         AssetType::Video => TrackKind::Video,
         AssetType::Audio => TrackKind::Audio,
-        AssetType::Image | AssetType::Generated | AssetType::Compound | AssetType::Lottie => TrackKind::Video,
+        AssetType::Image | AssetType::Generated | AssetType::Compound | AssetType::Lottie => {
+            TrackKind::Video
+        }
         AssetType::Text => TrackKind::Text,
     };
     project.tracks.push(Track {
@@ -1864,7 +1919,7 @@ fn make_clip(
         maintain_pitch: true,
         reverse: false,
         loop_source: false,
-                    freeze_frame: None,
+        freeze_frame: None,
         optical_flow: false,
         fit_mode: rustcut::model::FitMode::Fit,
         crop: Crop::default(),

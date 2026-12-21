@@ -76,6 +76,9 @@ pub enum Command {
     SetFrameRate {
         frame_rate: f64,
     },
+    SetCoverTime {
+        cover_time: Option<f64>,
+    },
     SetMasterVolume {
         volume: f64,
     },
@@ -526,6 +529,16 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
         }
         Command::SetFrameRate { frame_rate } => {
             project.frame_rate = frame_rate;
+        }
+        Command::SetCoverTime { cover_time } => {
+            if let Some(time) = cover_time
+                && (!time.is_finite() || time < 0.0)
+            {
+                return Err(CommandError::Invalid(
+                    "cover time must be zero or positive".into(),
+                ));
+            }
+            project.cover_time = cover_time;
         }
         Command::SetMasterVolume { volume } => {
             if !volume.is_finite() || !(0.0..=10.0).contains(&volume) {

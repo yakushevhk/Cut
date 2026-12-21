@@ -339,6 +339,33 @@ fn opacity_and_volume_commands_validate_ranges() {
 }
 
 #[test]
+fn cover_time_command_validates_and_is_undoable() {
+    let mut engine = CommandEngine::new(project());
+    engine
+        .execute(Command::SetCoverTime {
+            cover_time: Some(2.5),
+        })
+        .unwrap();
+    assert_eq!(engine.project().cover_time, Some(2.5));
+    assert!(engine.undo());
+    assert_eq!(engine.project().cover_time, None);
+    assert!(
+        engine
+            .execute(Command::SetCoverTime {
+                cover_time: Some(-1.0),
+            })
+            .is_err()
+    );
+    assert!(
+        engine
+            .execute(Command::SetCoverTime {
+                cover_time: Some(f64::NAN),
+            })
+            .is_err()
+    );
+}
+
+#[test]
 fn ripple_delete_shifts_following_clips() {
     let mut engine = CommandEngine::new(project());
     engine

@@ -9957,7 +9957,7 @@ fn draw_clip(
                         Pos2::new(x, middle - half_height),
                         Pos2::new(x, middle + half_height),
                     ],
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(210, 240, 255, 220)),
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(87, 242, 135, 215)),
                 );
             }
         }
