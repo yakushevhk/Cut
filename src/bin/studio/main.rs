@@ -113,7 +113,7 @@ fn main() {
             ]);
             gpui::open_window(options, cx, move |window, cx| {
                 Theme::change(ThemeMode::Dark, Some(window), cx);
-                apply_monochrome_theme(cx);
+                apply_total_black_theme(cx);
                 cx.new(|cx| Studio::new(project_path.clone(), window, cx))
             })
             .detach_and_log_err(cx);
@@ -121,167 +121,167 @@ fn main() {
 }
 
 
-/// Monochrome design system: every semantic color in the gpui-component
-/// dark theme collapses onto a neutral gray scale. Differentiation that
-/// normally rides on hue (accent blue, danger red, success green) instead
-/// rides on luminance steps, so the interface reads as one continuous
-/// grayscale surface — the picture in the viewer is the only color.
-fn apply_monochrome_theme(cx: &mut gpui::App) {
+/// Total-black design system: chrome sits on true black with only hairline
+/// charcoal separation. Primary interaction uses a restrained phosphor-green
+/// accent instead of white fills, so the picture remains the brightest object
+/// while focus, selection and export state stay legible.
+fn apply_total_black_theme(cx: &mut gpui::App) {
     fn gray(l: f32) -> gpui::Hsla {
         hsla(0.0, 0.0, l, 1.0)
     }
+    fn phosphor(l: f32) -> gpui::Hsla {
+        hsla(0.39, 0.72, l, 1.0)
+    }
     Theme::update(cx, |theme| {
-        // surfaces — a tight dark ramp with enough separation that panel
-        // boundaries read without hue contrast
-        theme.colors.background = gray(0.055);
-        theme.colors.sidebar = gray(0.075);
-        theme.colors.secondary = gray(0.10);
-        theme.colors.secondary_hover = gray(0.14);
-        theme.colors.secondary_active = gray(0.17);
+        // surfaces — true black first, then a narrow charcoal ramp
+        theme.colors.background = gray(0.0);
+        theme.colors.sidebar = gray(0.025);
+        theme.colors.secondary = gray(0.060);
+        theme.colors.secondary_hover = gray(0.105);
+        theme.colors.secondary_active = gray(0.145);
         theme.colors.secondary_foreground = gray(0.90);
-        theme.colors.popover = gray(0.09);
-        theme.colors.popover_foreground = gray(0.90);
-        theme.colors.title_bar = gray(0.065);
-        theme.colors.title_bar_border = gray(0.16);
-        theme.colors.status_bar = gray(0.065);
-        theme.colors.status_bar_border = gray(0.16);
-        theme.colors.tab_bar = gray(0.07);
-        theme.colors.tab = gray(0.10);
-        theme.colors.tab_active = gray(0.16);
-        theme.colors.tab_foreground = gray(0.65);
-        theme.colors.tab_active_foreground = gray(0.95);
-        theme.colors.list = gray(0.07);
-        theme.colors.list_even = gray(0.09);
-        theme.colors.list_head = gray(0.11);
-        theme.colors.list_hover = gray(0.15);
-        theme.colors.list_active = gray(0.22);
-        theme.colors.list_active_border = gray(0.35);
+        theme.colors.popover = gray(0.030);
+        theme.colors.popover_foreground = gray(0.91);
+        theme.colors.title_bar = gray(0.012);
+        theme.colors.title_bar_border = gray(0.13);
+        theme.colors.status_bar = gray(0.012);
+        theme.colors.status_bar_border = gray(0.13);
+        theme.colors.tab_bar = gray(0.025);
+        theme.colors.tab = gray(0.055);
+        theme.colors.tab_active = gray(0.12);
+        theme.colors.tab_foreground = gray(0.62);
+        theme.colors.tab_active_foreground = gray(0.94);
+        theme.colors.list = gray(0.018);
+        theme.colors.list_even = gray(0.035);
+        theme.colors.list_head = gray(0.060);
+        theme.colors.list_hover = gray(0.095);
+        theme.colors.list_active = hsla(0.39, 0.48, 0.16, 1.0);
+        theme.colors.list_active_border = phosphor(0.36);
         theme.colors.list_highlight_foreground = gray(0.95);
-        theme.colors.table = gray(0.07);
-        theme.colors.table_even = gray(0.09);
-        theme.colors.table_head = gray(0.11);
-        theme.colors.table_head_foreground = gray(0.85);
-        theme.colors.table_foot = gray(0.11);
-        theme.colors.table_foot_foreground = gray(0.85);
-        theme.colors.table_hover = gray(0.15);
-        theme.colors.table_active = gray(0.22);
-        theme.colors.table_active_border = gray(0.35);
-        theme.colors.table_row_border = gray(0.16);
-        theme.colors.group_box = gray(0.09);
+        theme.colors.table = gray(0.018);
+        theme.colors.table_even = gray(0.035);
+        theme.colors.table_head = gray(0.060);
+        theme.colors.table_head_foreground = gray(0.84);
+        theme.colors.table_foot = gray(0.060);
+        theme.colors.table_foot_foreground = gray(0.84);
+        theme.colors.table_hover = gray(0.095);
+        theme.colors.table_active = hsla(0.39, 0.48, 0.16, 1.0);
+        theme.colors.table_active_border = phosphor(0.36);
+        theme.colors.table_row_border = gray(0.12);
+        theme.colors.group_box = gray(0.035);
         theme.colors.group_box_foreground = gray(0.90);
-        theme.colors.accordion = gray(0.09);
-        theme.colors.input = gray(0.12);
-        theme.colors.overlay = hsla(0.0, 0.0, 0.0, 0.6);
-        theme.colors.window_border = gray(0.16);
-        theme.colors.muted = gray(0.12);
-        theme.colors.skeleton = gray(0.16);
+        theme.colors.accordion = gray(0.035);
+        theme.colors.input = gray(0.065);
+        theme.colors.overlay = hsla(0.0, 0.0, 0.0, 0.72);
+        theme.colors.window_border = gray(0.13);
+        theme.colors.muted = gray(0.070);
+        theme.colors.skeleton = gray(0.10);
         // lines
-        theme.colors.border = gray(0.17);
-        theme.colors.drag_border = gray(0.60);
-        theme.colors.drop_target = gray(0.35);
+        theme.colors.border = gray(0.13);
+        theme.colors.drag_border = phosphor(0.44);
+        theme.colors.drop_target = hsla(0.39, 0.50, 0.22, 1.0);
         // text
-        theme.colors.foreground = gray(0.92);
-        theme.colors.muted_foreground = gray(0.52);
-        theme.colors.description_list_label = gray(0.12);
-        theme.colors.description_list_label_foreground = gray(0.60);
-        theme.colors.caret = gray(0.95);
-        // the accent IS white: selections, focus, primary actions
-        theme.colors.accent = gray(0.28);
-        theme.colors.accent_foreground = gray(0.95);
-        theme.colors.primary = gray(0.85);
-        theme.colors.primary_hover = gray(0.95);
-        theme.colors.primary_active = gray(0.70);
-        theme.colors.primary_foreground = gray(0.06);
-        theme.colors.secondary = gray(0.10);
-        theme.colors.selection = hsla(0.0, 0.0, 0.85, 0.25);
-        theme.colors.ring = gray(0.80);
-        theme.colors.link = gray(0.85);
-        theme.colors.link_hover = gray(1.0);
-        theme.colors.link_active = gray(0.70);
-        // semantic hues flatten into luminance steps
-        theme.colors.info = gray(0.70);
-        theme.colors.info_hover = gray(0.80);
-        theme.colors.info_active = gray(0.60);
-        theme.colors.info_foreground = gray(0.06);
-        theme.colors.success = gray(0.80);
-        theme.colors.success_hover = gray(0.90);
-        theme.colors.success_active = gray(0.68);
-        theme.colors.success_foreground = gray(0.06);
-        theme.colors.warning = gray(0.55);
-        theme.colors.warning_hover = gray(0.65);
-        theme.colors.warning_active = gray(0.45);
-        theme.colors.warning_foreground = gray(0.06);
-        theme.colors.danger = gray(0.35);
-        theme.colors.danger_hover = gray(0.45);
-        theme.colors.danger_active = gray(0.28);
+        theme.colors.foreground = gray(0.91);
+        theme.colors.muted_foreground = gray(0.50);
+        theme.colors.description_list_label = gray(0.08);
+        theme.colors.description_list_label_foreground = gray(0.58);
+        theme.colors.caret = phosphor(0.58);
+        // phosphor accent, never a white slab
+        theme.colors.accent = hsla(0.39, 0.56, 0.23, 1.0);
+        theme.colors.accent_foreground = gray(0.94);
+        theme.colors.primary = hsla(0.39, 0.62, 0.28, 1.0);
+        theme.colors.primary_hover = hsla(0.39, 0.66, 0.35, 1.0);
+        theme.colors.primary_active = hsla(0.39, 0.58, 0.22, 1.0);
+        theme.colors.primary_foreground = gray(0.95);
+        theme.colors.selection = hsla(0.39, 0.72, 0.42, 0.24);
+        theme.colors.ring = phosphor(0.52);
+        theme.colors.link = phosphor(0.54);
+        theme.colors.link_hover = phosphor(0.66);
+        theme.colors.link_active = phosphor(0.43);
+        // semantic states remain dim enough not to read as light panels
+        theme.colors.info = hsla(0.53, 0.45, 0.30, 1.0);
+        theme.colors.info_hover = hsla(0.53, 0.48, 0.37, 1.0);
+        theme.colors.info_active = hsla(0.53, 0.42, 0.24, 1.0);
+        theme.colors.info_foreground = gray(0.94);
+        theme.colors.success = hsla(0.39, 0.62, 0.28, 1.0);
+        theme.colors.success_hover = hsla(0.39, 0.66, 0.35, 1.0);
+        theme.colors.success_active = hsla(0.39, 0.58, 0.22, 1.0);
+        theme.colors.success_foreground = gray(0.95);
+        theme.colors.warning = hsla(0.12, 0.68, 0.30, 1.0);
+        theme.colors.warning_hover = hsla(0.12, 0.72, 0.37, 1.0);
+        theme.colors.warning_active = hsla(0.12, 0.62, 0.24, 1.0);
+        theme.colors.warning_foreground = gray(0.95);
+        theme.colors.danger = hsla(0.0, 0.58, 0.29, 1.0);
+        theme.colors.danger_hover = hsla(0.0, 0.62, 0.36, 1.0);
+        theme.colors.danger_active = hsla(0.0, 0.54, 0.23, 1.0);
         theme.colors.danger_foreground = gray(0.95);
-        // buttons follow the same ladder
-        theme.colors.button = gray(0.13);
-        theme.colors.button_hover = gray(0.18);
-        theme.colors.button_active = gray(0.23);
-        theme.colors.button_foreground = gray(0.90);
-        theme.colors.button_primary = gray(0.85);
-        theme.colors.button_primary_hover = gray(0.95);
-        theme.colors.button_primary_active = gray(0.70);
-        theme.colors.button_primary_foreground = gray(0.06);
-        theme.colors.button_secondary = gray(0.13);
-        theme.colors.button_secondary_hover = gray(0.18);
-        theme.colors.button_secondary_active = gray(0.23);
-        theme.colors.button_secondary_foreground = gray(0.90);
-        theme.colors.button_danger = gray(0.30);
-        theme.colors.button_danger_hover = gray(0.38);
-        theme.colors.button_danger_active = gray(0.24);
+        // buttons follow the same dark ladder
+        theme.colors.button = gray(0.070);
+        theme.colors.button_hover = gray(0.115);
+        theme.colors.button_active = gray(0.155);
+        theme.colors.button_foreground = gray(0.89);
+        theme.colors.button_primary = hsla(0.39, 0.62, 0.28, 1.0);
+        theme.colors.button_primary_hover = hsla(0.39, 0.66, 0.35, 1.0);
+        theme.colors.button_primary_active = hsla(0.39, 0.58, 0.22, 1.0);
+        theme.colors.button_primary_foreground = gray(0.96);
+        theme.colors.button_secondary = gray(0.070);
+        theme.colors.button_secondary_hover = gray(0.115);
+        theme.colors.button_secondary_active = gray(0.155);
+        theme.colors.button_secondary_foreground = gray(0.89);
+        theme.colors.button_danger = hsla(0.0, 0.54, 0.25, 1.0);
+        theme.colors.button_danger_hover = hsla(0.0, 0.58, 0.32, 1.0);
+        theme.colors.button_danger_active = hsla(0.0, 0.50, 0.20, 1.0);
         theme.colors.button_danger_foreground = gray(0.95);
-        theme.colors.button_info = gray(0.13);
-        theme.colors.button_info_hover = gray(0.18);
-        theme.colors.button_info_active = gray(0.23);
-        theme.colors.button_info_foreground = gray(0.90);
-        theme.colors.button_success = gray(0.13);
-        theme.colors.button_success_hover = gray(0.18);
-        theme.colors.button_success_active = gray(0.23);
-        theme.colors.button_success_foreground = gray(0.90);
-        theme.colors.button_warning = gray(0.13);
-        theme.colors.button_warning_hover = gray(0.18);
-        theme.colors.button_warning_active = gray(0.23);
-        theme.colors.button_warning_foreground = gray(0.90);
+        theme.colors.button_info = gray(0.070);
+        theme.colors.button_info_hover = gray(0.115);
+        theme.colors.button_info_active = gray(0.155);
+        theme.colors.button_info_foreground = gray(0.89);
+        theme.colors.button_success = hsla(0.39, 0.48, 0.22, 1.0);
+        theme.colors.button_success_hover = hsla(0.39, 0.54, 0.28, 1.0);
+        theme.colors.button_success_active = hsla(0.39, 0.44, 0.18, 1.0);
+        theme.colors.button_success_foreground = gray(0.94);
+        theme.colors.button_warning = hsla(0.12, 0.52, 0.23, 1.0);
+        theme.colors.button_warning_hover = hsla(0.12, 0.58, 0.29, 1.0);
+        theme.colors.button_warning_active = hsla(0.12, 0.48, 0.18, 1.0);
+        theme.colors.button_warning_foreground = gray(0.94);
         // misc controls
-        theme.colors.progress_bar = gray(0.80);
-        theme.colors.slider_bar = gray(0.25);
-        theme.colors.slider_thumb = gray(0.90);
-        theme.colors.scrollbar = gray(0.05);
-        theme.colors.scrollbar_thumb = gray(0.22);
-        theme.colors.scrollbar_thumb_hover = gray(0.32);
+        theme.colors.progress_bar = phosphor(0.48);
+        theme.colors.slider_bar = hsla(0.39, 0.55, 0.30, 1.0);
+        theme.colors.slider_thumb = phosphor(0.54);
+        theme.colors.scrollbar = gray(0.0);
+        theme.colors.scrollbar_thumb = gray(0.16);
+        theme.colors.scrollbar_thumb_hover = gray(0.25);
         theme.colors.switch_thumb = gray(0.90);
-        theme.colors.sidebar_border = gray(0.16);
-        theme.colors.sidebar_foreground = gray(0.90);
-        theme.colors.sidebar_accent = gray(0.14);
-        theme.colors.sidebar_accent_foreground = gray(0.95);
-        theme.colors.sidebar_primary = gray(0.85);
-        theme.colors.sidebar_primary_foreground = gray(0.06);
-        // charts and named palette entries — pure grayscale scale
-        theme.colors.chart_1 = gray(0.85);
-        theme.colors.chart_2 = gray(0.65);
-        theme.colors.chart_3 = gray(0.50);
-        theme.colors.chart_4 = gray(0.38);
-        theme.colors.chart_5 = gray(0.28);
-        theme.colors.chart_bullish = gray(0.85);
-        theme.colors.chart_bearish = gray(0.40);
-        theme.colors.chart_grid = gray(0.16);
-        theme.colors.red = gray(0.55);
-        theme.colors.red_light = gray(0.75);
-        theme.colors.green = gray(0.60);
-        theme.colors.green_light = gray(0.80);
-        theme.colors.blue = gray(0.58);
-        theme.colors.blue_light = gray(0.78);
-        theme.colors.yellow = gray(0.70);
-        theme.colors.yellow_light = gray(0.85);
-        theme.colors.magenta = gray(0.62);
-        theme.colors.magenta_light = gray(0.80);
-        theme.colors.cyan = gray(0.65);
-        theme.colors.cyan_light = gray(0.82);
-        // tighter geometry for a denser pro-editor feel
-        theme.radius = px(4.0);
-        theme.radius_lg = px(6.0);
+        theme.colors.sidebar_border = gray(0.13);
+        theme.colors.sidebar_foreground = gray(0.89);
+        theme.colors.sidebar_accent = hsla(0.39, 0.40, 0.13, 1.0);
+        theme.colors.sidebar_accent_foreground = gray(0.94);
+        theme.colors.sidebar_primary = hsla(0.39, 0.62, 0.28, 1.0);
+        theme.colors.sidebar_primary_foreground = gray(0.95);
+        // charts and named palette entries — dark-first with phosphor signal
+        theme.colors.chart_1 = phosphor(0.54);
+        theme.colors.chart_2 = gray(0.62);
+        theme.colors.chart_3 = gray(0.45);
+        theme.colors.chart_4 = gray(0.32);
+        theme.colors.chart_5 = gray(0.22);
+        theme.colors.chart_bullish = phosphor(0.50);
+        theme.colors.chart_bearish = hsla(0.0, 0.56, 0.38, 1.0);
+        theme.colors.chart_grid = gray(0.12);
+        theme.colors.red = hsla(0.0, 0.55, 0.43, 1.0);
+        theme.colors.red_light = hsla(0.0, 0.62, 0.58, 1.0);
+        theme.colors.green = phosphor(0.42);
+        theme.colors.green_light = phosphor(0.60);
+        theme.colors.blue = hsla(0.58, 0.52, 0.48, 1.0);
+        theme.colors.blue_light = hsla(0.58, 0.58, 0.64, 1.0);
+        theme.colors.yellow = hsla(0.13, 0.70, 0.50, 1.0);
+        theme.colors.yellow_light = hsla(0.13, 0.75, 0.64, 1.0);
+        theme.colors.magenta = hsla(0.83, 0.48, 0.50, 1.0);
+        theme.colors.magenta_light = hsla(0.83, 0.55, 0.64, 1.0);
+        theme.colors.cyan = hsla(0.50, 0.52, 0.48, 1.0);
+        theme.colors.cyan_light = hsla(0.50, 0.58, 0.63, 1.0);
+        // generous rounding across every themed component
+        theme.radius = px(10.0);
+        theme.radius_lg = px(16.0);
     });
 }
 
@@ -1166,7 +1166,7 @@ impl Studio {
         let width_px = (self.window_width
             - self.media_bin_width()
             - self.inspector_width()
-            - TRACK_HEADER_WIDTH
+            - self.track_header_width()
             - 60.0)
         .max(200.0);
         let playhead_px = (self.playhead as f32) * self.px_per_second;
@@ -1593,7 +1593,7 @@ impl Studio {
                         .bg(popover_bg)
                         .border_1()
                         .border_color(border_c)
-                        .rounded(px(6.0))
+                        .rounded(px(12.0))
                         .shadow_lg()
                         .child(menu_col),
                 )
@@ -1604,11 +1604,12 @@ impl Studio {
 
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let compact = self.window_width < 900.0;
         h_flex()
             .w_full()
             .h(px(40.0))
-            .px_3()
-            .gap_2()
+            .when(compact, |bar| bar.px_2().gap_1())
+            .when(!compact, |bar| bar.px_3().gap_2())
             .items_center()
             .bg(theme.title_bar)
             .border_b_1()
@@ -1714,7 +1715,7 @@ impl Studio {
                 // also scales the export mixdown
                 let pct = (self.project().master_volume * 100.0).round() as i32;
                 Button::new("master-volume")
-                    .label(format!("vol {pct}%"))
+                    .label(if compact { format!("{pct}%") } else { format!("vol {pct}%") })
                     .tooltip("master volume — click to cycle")
                     .small()
                     .ghost()
@@ -1756,7 +1757,9 @@ impl Studio {
             )
             .child(
                 Button::new("export-stream-copy")
-                    .label(if self.export_stream_copy { "passthrough" } else { "re-encode" })
+                    .label(if self.export_stream_copy {
+                        if compact { "pass" } else { "passthrough" }
+                    } else if compact { "enc" } else { "re-encode" })
                     .tooltip("passthrough copies untouched streams without re-encoding")
                     .small()
                     .ghost()
@@ -6117,6 +6120,18 @@ impl Studio {
         }
     }
 
+    fn track_header_width(&self) -> f32 {
+        // narrow windows cannot afford a full-width track header: shrink the
+        // controls rail before sacrificing the clip viewport itself
+        if self.window_width < 820.0 {
+            112.0
+        } else if self.window_width < 1100.0 {
+            150.0
+        } else {
+            TRACK_HEADER_WIDTH
+        }
+    }
+
     fn zoom_timeline_to_fit(&mut self) {
         // fit the whole project into the visible timeline, like shift+z in
         // most editors — viewport math mirrors the scroll clamping
@@ -6127,7 +6142,7 @@ impl Studio {
         let viewport = (self.window_width
             - self.media_bin_width()
             - self.inspector_width()
-            - TRACK_HEADER_WIDTH
+            - self.track_header_width()
             - 60.0)
             .max(160.0);
         self.px_per_second = ((viewport - 40.0) / duration as f32).clamp(10.0, 640.0);
@@ -6251,7 +6266,7 @@ impl Studio {
                             .w_full()
                             .px_2()
                             .py_1()
-                            .rounded(px(4.0))
+                            .rounded(px(9.0))
                             .bg(theme.secondary)
                             .text_xs()
                             .text_color(theme.secondary_foreground)
@@ -6272,7 +6287,7 @@ impl Studio {
                                                     img(source)
                                                         .w(px(64.0))
                                                         .h(px(36.0))
-                                                        .rounded(px(3.0))
+                                                        .rounded(px(7.0))
                                                         .object_fit(gpui::ObjectFit::Cover),
                                                 )
                                                 // CapCut-style duration chip
@@ -6285,7 +6300,7 @@ impl Studio {
                                                             .right(px(1.0))
                                                             .bottom(px(1.0))
                                                             .px(px(2.0))
-                                                            .rounded(px(2.0))
+                                                            .rounded(px(5.0))
                                                             .bg(hsla(0.0, 0.0, 0.0, 0.65))
                                                             .text_color(gpui::white().opacity(0.85))
                                                             .child(if total >= 60 {
@@ -6390,7 +6405,7 @@ impl Studio {
                                 .w_full()
                                 .px_2()
                                 .py_1()
-                                .rounded(px(4.0))
+                                .rounded(px(9.0))
                                 .bg(theme.secondary)
                                 .text_xs()
                                 .text_color(theme.secondary_foreground)
@@ -6568,7 +6583,7 @@ impl Studio {
                                             .absolute()
                                             .top(px(6.0))
                                             .px_1()
-                                            .rounded(px(2.0))
+                                            .rounded(px(5.0))
                                             .bg(hsla(0.0, 0.0, 0.0, 0.6))
                                             .text_xs()
                                             .text_color(gpui::white().opacity(0.85))
@@ -7046,6 +7061,7 @@ impl Studio {
             // audio automatically
             column = column.child(
                 h_flex()
+                    .flex_wrap()
                     .gap_1()
                     .items_center()
                     .child(
@@ -7338,7 +7354,7 @@ impl Studio {
                         .child(clip_info),
                 );
                 let clip_id_speed = clip_id.clone();
-                let mut speed_row = h_flex().gap_1().items_center().child(
+                let mut speed_row = h_flex().flex_wrap().gap_1().items_center().child(
                     div()
                         .text_xs()
                         .text_color(theme.muted_foreground)
@@ -7394,6 +7410,7 @@ impl Studio {
                 let reversed = clip.reverse;
                 column = column.child(
                     h_flex()
+                        .flex_wrap()
                         .gap_1()
                         .items_center()
                         .child(
@@ -7492,6 +7509,7 @@ impl Studio {
                 .when(!is_audio_clip, |el| {
                     el.child(
                     h_flex()
+                        .flex_wrap()
                         .gap_1()
                         .items_center()
                         .child({
@@ -8390,7 +8408,7 @@ impl Studio {
                         .bg(theme.background)
                         .border_1()
                         .border_color(theme.border)
-                        .rounded(px(3.0))
+                        .rounded(px(7.0))
                         .on_prepaint(move |bounds, _window, cx| {
                             graph_entity.update(cx, |state, _| {
                                 state
@@ -8414,8 +8432,8 @@ impl Studio {
                                 .top(px(y))
                                 .w(px(8.0))
                                 .h(px(8.0))
-                                .bg(hsla(0.0, 0.0, 0.65, 1.0))
-                                .rounded(px(2.0))
+                                .bg(theme.ring)
+                                .rounded(px(5.0))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, _, _, cx| {
@@ -9242,7 +9260,8 @@ impl Studio {
         let theme = cx.theme();
         let px_per_second = self.px_per_second;
         let scroll = self.timeline_scroll;
-        let viewport = (self.window_width - self.media_bin_width() - self.inspector_width() - TRACK_HEADER_WIDTH - 60.0)
+        let track_header_width = self.track_header_width();
+        let viewport = (self.window_width - self.media_bin_width() - self.inspector_width() - track_header_width - 60.0)
             .max(160.0);
         let track_height = 44.0_f32;
         let duration = self.duration();
@@ -9302,8 +9321,8 @@ impl Studio {
                     .top(px(2.0))
                     .w(px(7.0))
                     .h(px(7.0))
-                    .rounded(px(1.0))
-                    .bg(hsla(0.0, 0.0, 0.85, 1.0))
+                    .rounded(px(3.0))
+                    .bg(theme.ring)
                     // right-click removes the marker — the only way to get
                     // rid of one, so it has to be discoverable-by-click
                     .on_mouse_down(
@@ -9332,8 +9351,8 @@ impl Studio {
                         .top(px(0.0))
                         .w(px(9.0))
                         .h(px(5.0))
-                        .rounded(px(1.0))
-                        .bg(gpui::white()),
+                        .rounded(px(3.0))
+                        .bg(theme.ring),
                 )
                 .child(
                     div()
@@ -9342,7 +9361,7 @@ impl Studio {
                         .top(px(5.0))
                         .w(px(1.0))
                         .h(px(17.0))
-                        .bg(gpui::white()),
+                        .bg(theme.ring),
                 );
         }
         let ruler_entity = cx.entity();
@@ -9371,7 +9390,7 @@ impl Studio {
             );
         let ruler = h_flex()
             .w_full()
-            .child(div().w(px(TRACK_HEADER_WIDTH)).h_full().bg(theme.secondary).border_b_1().border_color(theme.border))
+            .child(div().w(px(track_header_width)).h_full().bg(theme.secondary).border_b_1().border_color(theme.border))
             .child(ruler_inner);
 
         // Clip rows: absolutely positioned blocks per track.
@@ -9403,7 +9422,7 @@ impl Studio {
                         // perceived luminance, so differently-labeled clips
                         // still read as distinct shades of gray
                         let (rf, gf, bf) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
-                        let luma = (0.2126 * rf + 0.7152 * gf + 0.0722 * bf) * 0.5 + 0.12;
+                        let luma = (0.2126 * rf + 0.7152 * gf + 0.0722 * bf) * 0.12 + 0.035;
                         Some(hsla(0.0, 0.0, luma, 1.0))
                     } else {
                         None
@@ -9412,18 +9431,18 @@ impl Studio {
                 let color = if offline {
                     // missing source media renders as a dark shade with a
                     // bright border, like CapCut/iMovie offline placeholders
-                    hsla(0.0, 0.0, 0.16, 1.0)
+                    hsla(0.0, 0.0, 0.075, 1.0)
                 } else if let Some(tint) = clip_tint {
                     tint
                 } else {
                     match clip.asset.media_type {
-                        AssetType::Video => hsla(0.0, 0.0, 0.34, 1.0),
-                        AssetType::Audio => hsla(0.0, 0.0, 0.24, 1.0),
-                        AssetType::Image => hsla(0.0, 0.0, 0.42, 1.0),
-                        AssetType::Text => hsla(0.0, 0.0, 0.50, 1.0),
-                        AssetType::Generated => hsla(0.0, 0.0, 0.38, 1.0),
-                        AssetType::Compound => hsla(0.0, 0.0, 0.28, 1.0),
-                        AssetType::Lottie => hsla(0.0, 0.0, 0.46, 1.0),
+                        AssetType::Video => hsla(0.0, 0.0, 0.115, 1.0),
+                        AssetType::Audio => hsla(0.0, 0.0, 0.085, 1.0),
+                        AssetType::Image => hsla(0.0, 0.0, 0.135, 1.0),
+                        AssetType::Text => hsla(0.0, 0.0, 0.120, 1.0),
+                        AssetType::Generated => hsla(0.0, 0.0, 0.125, 1.0),
+                        AssetType::Compound => hsla(0.0, 0.0, 0.100, 1.0),
+                        AssetType::Lottie => hsla(0.0, 0.0, 0.145, 1.0),
                     }
                 };
                 let selected = self.multi_selection.iter().any(|id| id == &clip.id)
@@ -9438,15 +9457,15 @@ impl Studio {
                         .top(px(4.0))
                         .w(px(width))
                         .h(px(track_height - 8.0))
-                        .rounded(px(4.0))
+                        .rounded(px(9.0))
                         .bg(color)
                         .border_1()
                         .border_color(if offline {
-                            hsla(0.0, 0.0, 0.75, 1.0)
+                            hsla(0.0, 0.58, 0.42, 1.0)
                         } else if selected {
-                            gpui::white()
+                            theme.ring
                         } else {
-                            color.alpha(0.0)
+                            hsla(0.0, 0.0, 0.0, 0.0)
                         })
                         .px_1()
                         .text_xs()
@@ -9518,7 +9537,7 @@ impl Studio {
                         .child(
                             div()
                                 .px_1()
-                                .rounded(px(3.0))
+                                .rounded(px(7.0))
                                 .bg(hsla(0.0, 0.0, 0.0, 0.55))
                                 .child(if offline {
                                     format!("{} (offline)", clip.name)
@@ -9539,8 +9558,8 @@ impl Studio {
                                                 .top(px(0.0))
                                                 .w(px(4.0))
                                                 .h(px(4.0))
-                                                .rounded(px(1.0))
-                                                .bg(hsla(0.0, 0.0, 0.92, 1.0)),
+                                                .rounded(px(3.0))
+                                                .bg(theme.ring),
                                         );
                                     }
                                 }
@@ -9555,8 +9574,8 @@ impl Studio {
                                     .top(px(2.0))
                                     .w(px(6.0))
                                     .h(px(6.0))
-                                    .rounded(px(1.0))
-                                    .bg(gpui::white()),
+                                    .rounded(px(3.0))
+                                    .bg(theme.ring),
                             )
                         })
                         .on_mouse_down(
@@ -9678,7 +9697,7 @@ impl Studio {
             .child(ruler)
             .child({
                 let rows_entity = cx.entity();
-                let mut headers = v_flex().w(px(TRACK_HEADER_WIDTH)).flex_none();
+                let mut headers = v_flex().w(px(track_header_width)).flex_none();
                 for track in &self.project().tracks {
                     let track_id = track.id.clone();
                     let muted = track.muted;
@@ -10294,7 +10313,7 @@ impl Studio {
                             .top(px(0.0))
                             .w(px(2.0))
                             .h_full()
-                            .bg(gpui::white()),
+                            .bg(theme.ring),
                     )
                     // rubber band while marquee-selecting
                     .when_some(self.marquee, |el, (x0, y0, x1, y1)| {
@@ -10311,9 +10330,9 @@ impl Studio {
                                 .top(px(top))
                                 .w(px(w))
                                 .h(px(h))
-                                .bg(gpui::rgba(0x44ddff22))
+                                .bg(theme.ring.alpha(0.10))
                                 .border_1()
-                                .border_color(gpui::rgba(0x44ddffaa)),
+                                .border_color(theme.ring.alpha(0.65)),
                         )
                     })
                     // snap feedback while dragging: a cyan line at the edge
@@ -10327,7 +10346,7 @@ impl Studio {
                                 .top(px(0.0))
                                 .w(px(1.0))
                                 .h_full()
-                                .bg(gpui::rgba(0x44ddff88)),
+                                .bg(theme.ring.alpha(0.55)),
                         )
                     }),
                 )
@@ -10926,7 +10945,7 @@ impl Render for Studio {
 fn ui_color(color: &str) -> gpui::Rgba {
     let hex = match color {
         "white" => 0xffffff,
-        "black" => 0x111111,
+        "black" => 0x000000,
         "red" => 0xee4444,
         "yellow" => 0xeedd33,
         "green" => 0x44cc66,
@@ -11055,7 +11074,7 @@ fn waveform_png(path: &str, width: u32, height: u32) -> Option<Vec<u8>> {
         let top = (mid - amplitude).max(0.0) as u32;
         let bottom = (mid + amplitude).min(height as f32) as u32;
         for y in top..bottom {
-            img.put_pixel(x as u32, y, image::Rgba([255, 255, 255, 140]));
+            img.put_pixel(x as u32, y, image::Rgba([86, 218, 128, 128]));
         }
     }
     let mut png = std::io::Cursor::new(Vec::new());
@@ -11332,7 +11351,7 @@ fn rasterize_keyframe_curve(
     // panel background — opaque dark so the bitmap is visible even empty
     for y in 0..h {
         for x in 0..w {
-            set_px(&mut buf, x, y, 30, 32, 38, 255);
+            set_px(&mut buf, x, y, 4, 6, 5, 255);
         }
     }
     let (mut vmin, mut vmax) = (f64::INFINITY, f64::NEG_INFINITY);
@@ -11358,7 +11377,7 @@ fn rasterize_keyframe_curve(
         let y = ((1.0 - frac) * (h - 1) as f64) as usize;
         for x in 0..w {
             if x % 4 < 2 {
-                set_px(&mut buf, x, y, 60, 64, 74, 255);
+                set_px(&mut buf, x, y, 32, 38, 34, 255);
             }
         }
     }
@@ -11376,10 +11395,10 @@ fn rasterize_keyframe_curve(
                     hi = hi.min(h - 1);
                 }
                 for yy in lo..=hi {
-                    set_px(&mut buf, x, yy, 232, 232, 232, 255);
+                    set_px(&mut buf, x, yy, 86, 218, 128, 255);
                 }
             }
-            set_px(&mut buf, x, y, 232, 232, 232, 255);
+            set_px(&mut buf, x, y, 86, 218, 128, 255);
             prev = Some((x, y));
         }
     }
@@ -11454,7 +11473,7 @@ fn rasterize_keyframe_curve(
     if playhead_local >= 0.0 && playhead_local <= tmax {
         let px0 = x_of(playhead_local);
         for y in 0..h {
-            set_px(&mut buf, px0, y, 255, 255, 255, 160);
+            set_px(&mut buf, px0, y, 86, 218, 128, 170);
         }
     }
     Some(buf)
