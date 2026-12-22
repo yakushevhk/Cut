@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.2.1 — audit correctness and interface polish (2026-12-22)
+
+- Splitting a clip near its end now clamps the inherited outgoing transition
+  to the shortened right half, so manual near-end splits and dense
+  `split-scenes` batches produce valid projects instead of failing validation.
+- Showcase fixture provenance is documented and equivalent synthetic media can
+  be regenerated with `scripts/generate-showcase-media.sh`.
+- Package metadata now reports the exact 72-kind named effect catalog.
+- `rustcut --help` now exits successfully and writes usage to stdout; unknown
+  commands still exit 2 with usage on stderr.
+- The settings gear now uses the same comfortably clickable small-button
+  target as the other transport chrome.
+- Legacy interface inspector rows now wrap inside the panel, so selecting a
+  clip no longer expands the inspector across the preview and timeline.
+
 ## v0.2.0 — total-black Studio and Matrix demo refresh (2026-12-22)
 
 ### Interface and demo

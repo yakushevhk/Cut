@@ -108,8 +108,8 @@ soften identically in both pipelines (regression test
 
 ## Studio libraries and captioning
 
-- **Bundled libraries in the media bin** — license-free procedural assets:
-  ten synthesized SFX (`scripts/generate-sounds.sh`) and eight PIL-rendered
+- **Bundled libraries in the media bin** — procedurally generated
+  MIT-licensed assets: ten synthesized SFX (`scripts/generate-sounds.sh`) and eight PIL-rendered
   sticker shapes (`scripts/generate-stickers.py`), one click drops them at
   the playhead through the standard probe-aware import path
 - **Auto-captions from speech** — the inspector transcribe button extracts
@@ -205,7 +205,7 @@ The reverse-engineered CapCut implementation separates orchestration from render
 - Native engine: actual timeline evaluation, composition, effects, frames, muxing/encoding.
 - Export layer: entitlement/watermark gates, parameter construction, progress UI, native render/mux execution, provenance metadata.
 
-Cut should preserve that separation while replacing implementation details with safe Rust boundaries:
+Cut preserves that separation conceptually while replacing implementation details with safe Rust boundaries. The current implementation is still one Cargo package, so these names describe logical boundaries rather than published crates:
 
 ```text
 rustcut-core
@@ -220,7 +220,7 @@ rustcut-render
   GPU abstraction: wgpu compute/render passes, CPU fallback
 rustcut-export
   render scheduler, encoder/muxer abstraction, progress/cancellation/checkpoints
-rustcut-app (future)
+rustcut-app / studio
   desktop UI shell, preview, inspector, timeline widgets
 ```
 

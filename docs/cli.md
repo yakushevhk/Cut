@@ -7,11 +7,13 @@ cargo run --bin rustcut -- COMMAND [ARGS]
 ```
 
 After `cargo build`, `target/debug/rustcut` or `target/release/rustcut` can be
-called directly. See [project-format.md](project-format.md) for the complete
-project schema, timing model, validation rules, path portability, versioning,
-and recovery semantics. Paths in project files are resolved relative to the
-project file when loaded. Project-writing commands save atomically; commands without an
-explicit output path overwrite the input project.
+called directly. `rustcut --help` prints the compact built-in command summary;
+this reference explains the behavior and edge cases. See
+[project-format.md](project-format.md) for the complete project schema, timing
+model, validation rules, path portability, versioning, and recovery semantics.
+Paths in project files are resolved relative to the project file when loaded.
+Project-writing commands save atomically; commands without an explicit output
+path overwrite the input project.
 
 ## Project and media commands
 
@@ -258,11 +260,13 @@ python3 scripts/update-matrix-film.py
 python3 scripts/generate-stickers.py
 python3 scripts/generate-confetti-lottie.py
 bash scripts/generate-sounds.sh
+bash scripts/generate-showcase-media.sh
 ```
 
 The Matrix script downloads the exact archived trailer copy and verifies its
 SHA-256 before editing it; the footage remains restricted Warner Bros. material
 as documented in [examples/demo/CREDITS.md](../examples/demo/CREDITS.md).
-Stickers, confetti, and sounds are original generated project assets.
-Noise-based sounds use fixed seeds, and the sticker/confetti generators are
-deterministic.
+Stickers, confetti, sounds, and showcase fixtures are original generated
+project assets. Noise-based sounds use fixed seeds, the sticker/confetti
+generators are deterministic, and the showcase script fixes its gradient
+colors/endpoints; see [examples/showcase/CREDITS.md](../examples/showcase/CREDITS.md).

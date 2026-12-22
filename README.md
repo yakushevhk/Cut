@@ -171,6 +171,7 @@ Both interfaces share the same project model, command engine, media analysis, an
 - [CapCut model map](docs/capcut-editor-map.md) — reverse-engineered object/transaction model and implementation mapping.
 - [CapCut feature audit](docs/capcut-feature-audit.md) — implemented features, local approximations, and deliberate non-goals.
 - [Demo media credits](examples/demo/CREDITS.md) — Matrix demo provenance and rights restrictions.
+- [Showcase media credits](examples/showcase/CREDITS.md) — synthetic regression-fixture provenance and regeneration.
 - [Bundled asset credits](assets/CREDITS.md) — logo, generated sounds/stickers, and face-detection model provenance.
 - [Contributing and verification](CONTRIBUTING.md) — test gates, render harnesses, fuzzing, and release versioning.
 - [Changelog](CHANGELOG.md) — release history and user-visible fixes.
@@ -181,4 +182,4 @@ Cut is broad and working, but not a one-for-one commercial editor clone. CapCut-
 
 ## License
 
-The Cut source code, documentation, original logo, and procedurally generated sounds/stickers are MIT-licensed; see [LICENSE](LICENSE). Third-party components and test assets keep their own licenses, documented in [assets/CREDITS.md](assets/CREDITS.md) and [examples/LOTTIE-CREDITS.md](examples/LOTTIE-CREDITS.md). The bundled *Matrix* trailer footage and rendered demo derivatives are not MIT-licensed stock media; their restrictions are documented in [examples/demo/CREDITS.md](examples/demo/CREDITS.md).
+The Cut source code, documentation, original logo, and procedurally generated sounds/stickers are MIT-licensed; see [LICENSE](LICENSE). Third-party components and test assets keep their own licenses, documented in [assets/CREDITS.md](assets/CREDITS.md), [examples/LOTTIE-CREDITS.md](examples/LOTTIE-CREDITS.md), and [examples/showcase/CREDITS.md](examples/showcase/CREDITS.md). The bundled *Matrix* trailer footage and rendered demo derivatives are not MIT-licensed stock media; their restrictions are documented in [examples/demo/CREDITS.md](examples/demo/CREDITS.md).
