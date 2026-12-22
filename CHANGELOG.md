@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.2.2 — documentation and presentation polish (2026-12-22)
+
+- The README is rewritten as a product page: positioning, feature summary,
+  quick start, documentation index, and honest limitations instead of a
+  specification dump.
+- All Studio screenshots are retaken at a consistent 1280×800 canvas on the
+  real Matrix demo footage: main window, inspector, text/keyframes, context
+  menu, guides, settings, shortcuts overlay, and both responsive widths.
+- The Studio manual is reorganized into a proper user guide: interface tour
+  table, editing workflow, playback behavior, inspector reference, and a
+  compact shortcut table.
+- No runtime behavior changes; library and integration test suites are
+  unchanged from v0.2.1.
+
 ## v0.2.1 — audit correctness and interface polish (2026-12-22)
 
 - Splitting a clip near its end now clamps the inherited outgoing transition
