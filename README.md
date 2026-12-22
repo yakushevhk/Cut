@@ -3,6 +3,7 @@
 # Cut
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/yakushevhk/Cut?sort=semver)](https://github.com/yakushevhk/Cut/releases/latest)
 
 Cut is a clean-room, open-source nonlinear video editor written in Rust. It combines a native editing interface with a versioned project model, transactional undo/redo, live multitrack compositing, keyframes, masks, effects, transitions, motion tracking, multicam tools, captions, and FFmpeg export.
 
