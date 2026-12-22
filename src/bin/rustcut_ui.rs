@@ -5449,12 +5449,12 @@ impl eframe::App for RustcutApp {
                     let mut canvas_width = project.canvas.width as i32;
                     let mut canvas_height = project.canvas.height as i32;
                     let mut background = project.canvas.background.clone();
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("canvas");
                         ui.add(egui::DragValue::new(&mut canvas_width).range(2..=7680));
                         ui.add(egui::DragValue::new(&mut canvas_height).range(2..=4320));
                     });
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label("background");
                         color_picker(ui, &mut background);
                     });
@@ -5519,7 +5519,7 @@ impl eframe::App for RustcutApp {
                     let mut remove_marker = None;
                     let mut seek_marker = None;
                     for marker in project.markers.iter().take(12) {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             if ui.small_button("x").clicked() {
                                 remove_marker = Some(marker.id.clone());
                             }
@@ -5540,7 +5540,7 @@ impl eframe::App for RustcutApp {
                     if let Some(selected) = self.selected_clip.clone() {
                         if let Some((track, clip)) = project.find_clip(&selected) {
                             let mut clip_name = clip.name.clone();
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("clip");
                                 if ui.text_edit_singleline(&mut clip_name).changed() {
                                     self.execute(Command::RenameClip {
@@ -5550,7 +5550,7 @@ impl eframe::App for RustcutApp {
                                 }
                             });
                             let mut track_name = track.name.clone();
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("track");
                                 if ui.text_edit_singleline(&mut track_name).changed() {
                                     self.execute(Command::RenameTrack {
@@ -5706,7 +5706,7 @@ impl eframe::App for RustcutApp {
                             }
                             let mut transform = clip.transform.clone();
                             let original_transform = transform.clone();
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("x");
                                 ui.add(egui::DragValue::new(&mut transform.x).speed(1.0));
                                 ui.label("y");
@@ -5720,12 +5720,12 @@ impl eframe::App for RustcutApp {
                                 egui::Slider::new(&mut transform.scale_y, 0.05..=4.0)
                                     .text("scale y"),
                             );
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("anchor");
                                 ui.add(egui::DragValue::new(&mut transform.anchor_x).speed(0.01));
                                 ui.add(egui::DragValue::new(&mut transform.anchor_y).speed(0.01));
                             });
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.checkbox(&mut transform.flip_horizontal, "flip h");
                                 ui.checkbox(&mut transform.flip_vertical, "flip v");
                             });
@@ -5899,7 +5899,7 @@ impl eframe::App for RustcutApp {
                                     let mut insert_after = None;
                                     let point_count = value.points.len();
                                     for (index, point) in value.points.iter_mut().enumerate() {
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             ui.label(format!("p{}", index + 1));
                                             ui.add(
                                                 egui::DragValue::new(&mut point[0])
@@ -6000,7 +6000,7 @@ impl eframe::App for RustcutApp {
                                     |next| (clip.end() - next.timeline_start).abs() <= 0.000_001,
                                 );
                             if let Some(next) = adjacent_next {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label("roll");
                                     for (label, direction) in [("-1f", -1.0), ("+1f", 1.0)] {
                                         if ui.small_button(label).clicked() {
@@ -6021,7 +6021,7 @@ impl eframe::App for RustcutApp {
                                     let next_adjacent = (clip.end() - next.timeline_start).abs()
                                         <= 0.000_001;
                                     if previous_adjacent && next_adjacent {
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             ui.label("slide");
                                             for (label, direction) in [("-1f", -1.0), ("+1f", 1.0)] {
                                                 if ui.small_button(label).clicked() {
@@ -6037,7 +6037,7 @@ impl eframe::App for RustcutApp {
                                 }
                                 let mut transition = clip.transition_out.clone();
                                 let original_transition = transition.clone();
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label("transition search");
                                     ui.add(
                                         egui::TextEdit::singleline(&mut self.transition_search)
@@ -6159,7 +6159,7 @@ impl eframe::App for RustcutApp {
                                 ui.label("requires an adjacent following clip");
                             }
 
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("slip");
                                 for (label, direction) in [("-1f", -1.0), ("+1f", 1.0)] {
                                     if ui.small_button(label).clicked() {
@@ -6260,7 +6260,7 @@ impl eframe::App for RustcutApp {
                                     loop_source,
                                 });
                             }
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 for (label, preset) in [
                                     ("in", rustcut::commands::ClipAnimationPreset::FadeIn),
                                     ("out", rustcut::commands::ClipAnimationPreset::FadeOut),
@@ -6313,7 +6313,7 @@ impl eframe::App for RustcutApp {
                                 });
                             }
                             ui.separator();
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("effects");
                                 if ui.small_button("copy").clicked() {
                                     self.effects_clipboard = clip.effects.clone();
@@ -6376,7 +6376,7 @@ impl eframe::App for RustcutApp {
                             let mut move_effect = None;
                             let effect_count = effects.len();
                             for (effect_index, effect) in effects.iter_mut().enumerate() {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.checkbox(&mut effect.enabled, effect_label(&effect.kind));
                                     if effect_index > 0 && ui.small_button("up").clicked() {
                                         move_effect = Some((effect_index, effect_index - 1));
@@ -6436,7 +6436,7 @@ impl eframe::App for RustcutApp {
                                     }
                                     EffectKind::Tint => {
                                         let mut color = effect_string(effect, "color", "#ffffff");
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             color_picker(ui, &mut color);
                                         });
                                         if color != effect_string(effect, "color", "#ffffff") {
@@ -6534,7 +6534,7 @@ impl eframe::App for RustcutApp {
                                             ("bottom left", "x2", "y2"),
                                             ("bottom right", "x3", "y3"),
                                         ] {
-                                            ui.horizontal(|ui| {
+                                            ui.horizontal_wrapped(|ui| {
                                                 ui.label(corner);
                                                 let default_x = if x_key == "x0" || x_key == "x2" { 0.0 } else { 1.0 };
                                                 let default_y = if y_key == "y0" || y_key == "y1" { 0.0 } else { 1.0 };
@@ -7117,7 +7117,7 @@ impl eframe::App for RustcutApp {
                             if let Some(index) = remove_effect {
                                 effects.remove(index);
                             }
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("effect search");
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.effect_search)
@@ -7310,7 +7310,7 @@ impl eframe::App for RustcutApp {
                                 }
                             });
                             ui.separator();
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 ui.label("keyframes");
                                 if ui.small_button("copy").clicked() {
                                     self.keyframes_clipboard = clip.keyframes.clone();
@@ -7441,7 +7441,7 @@ impl eframe::App for RustcutApp {
                             });
                             let mut remove_point = None;
                             for (track_index, track) in keyframes.iter_mut().enumerate() {
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label(&track.property);
                                     if ui.small_button("remove track").clicked() {
                                         track.points.clear();
@@ -7449,7 +7449,7 @@ impl eframe::App for RustcutApp {
                                 });
                                 draw_keyframe_curve(ui, track, clip.duration);
                                 for (point_index, point) in track.points.iter_mut().enumerate() {
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         ui.label("t");
                                         ui.add(egui::DragValue::new(&mut point.time).speed(0.01));
                                         ui.label("v");
@@ -7560,7 +7560,7 @@ impl eframe::App for RustcutApp {
                                             "right",
                                         );
                                     });
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label("font");
                                     let mut font = style.font_file.clone().unwrap_or_default();
                                     if ui.text_edit_singleline(&mut font).changed() {
@@ -7596,19 +7596,19 @@ impl eframe::App for RustcutApp {
                                     egui::Slider::new(&mut style.box_padding, 0.0..=80.0)
                                         .text("background pad"),
                                 );
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label("color");
                                     color_picker(ui, &mut style.color);
                                 });
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label("border color");
                                     color_picker(ui, &mut style.border_color);
                                 });
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label("shadow color");
                                     color_picker(ui, &mut style.shadow_color);
                                 });
-                                ui.horizontal(|ui| {
+                                ui.horizontal_wrapped(|ui| {
                                     ui.label("background");
                                     color_picker(ui, &mut style.background_color);
                                 });
@@ -7716,7 +7716,7 @@ impl eframe::App for RustcutApp {
                                     }
                                 });
                             }
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if ui.button("Split at playhead").clicked() {
                                     self.execute(Command::SplitClip {
                                         clip_id: selected.clone(),

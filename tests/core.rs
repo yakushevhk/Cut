@@ -3957,6 +3957,44 @@ fn split_clip_moves_outgoing_transition_to_right_half() {
 }
 
 #[test]
+fn split_clip_clamps_inherited_transition_to_right_half() {
+    let unique = format!("rustcut-splittr-clamp-{}", std::process::id());
+    let media = tiny_media(&unique);
+    let mut project = matrix_project_with_media(&media);
+    project.tracks[0].clips[0].duration = 1.0;
+    let mut second = clip("second", 1.0, 1.0);
+    second.asset.path = media.to_string_lossy().into_owned();
+    project.tracks[0].clips[0].transition_out = Some(rustcut::model::Transition {
+        id: "tr".into(),
+        kind: rustcut::model::TransitionKind::Dissolve,
+        duration: 0.8,
+        alignment: rustcut::model::TransitionAlignment::Center,
+    });
+    project.tracks[0].clips.push(second);
+    let mut engine = rustcut::commands::CommandEngine::new(project);
+    engine
+        .execute(rustcut::commands::Command::SplitClip {
+            clip_id: "base".into(),
+            at: 0.9,
+            left_id: "main-left".into(),
+            right_id: "main-right".into(),
+        })
+        .expect("near-end split should clamp the inherited transition");
+    let right = engine
+        .project()
+        .tracks[0]
+        .clips
+        .iter()
+        .find(|clip| clip.id == "main-right")
+        .unwrap();
+    let duration = right.transition_out.as_ref().unwrap().duration;
+    assert!((duration - 0.1).abs() < 0.000_001);
+    assert!(engine.undo());
+    let restored = &engine.project().tracks[0].clips[0];
+    assert_eq!(restored.transition_out.as_ref().unwrap().duration, 0.8);
+}
+
+#[test]
 fn move_clip_breaking_adjacency_strips_transition_instead_of_failing() {
     let unique = format!("rustcut-movetr-{}", std::process::id());
     let media = tiny_media(&unique);
@@ -6056,6 +6094,24 @@ fn caption_overlap_normalization_is_deterministic_and_nonoverlapping() {
     assert_eq!(captions[1].start, 2.0);
     assert_eq!(captions[1].end, 4.0);
     assert!(captions[0].end <= captions[1].start);
+}
+
+#[test]
+fn cli_help_exits_successfully_on_stdout() {
+    let help = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("usage:"));
+    assert!(help.stderr.is_empty());
+
+    let unknown = std::process::Command::new(env!("CARGO_BIN_EXE_rustcut"))
+        .arg("definitely-unknown")
+        .output()
+        .unwrap();
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("usage:"));
 }
 
 #[test]

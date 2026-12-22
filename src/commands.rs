@@ -1189,6 +1189,12 @@ fn apply(project: &mut Project, command: Command) -> Result<(), CommandError> {
             right.id = right_id;
             right.timeline_start = at;
             right.duration -= left_duration;
+            if let Some(transition) = &mut right.transition_out {
+                // The inherited end transition must fit the shortened right
+                // half; clamp it in the split transaction instead of letting
+                // validation reject an otherwise ordinary near-end split.
+                transition.duration = transition.duration.min(right.duration);
+            }
             if !right.reverse {
                 right.source_in += left_duration * right.speed;
             }

@@ -1867,7 +1867,7 @@ impl Studio {
                         Button::new("open-settings")
                             .icon(IconName::Settings)
                             .tooltip("project settings")
-                            .xsmall()
+                            .small()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.show_settings = !this.show_settings;
                                 cx.notify();
