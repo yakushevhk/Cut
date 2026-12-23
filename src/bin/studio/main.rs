@@ -8,11 +8,12 @@
 
 extern crate gpui_kit as gpui;
 
-use gpui::component::button::{Button, ButtonVariants};
+use gpui::component::button::{Button, ButtonRounded, ButtonVariants};
 use gpui::component::input::{Input, InputEvent, InputState};
 use gpui::component::slider::{Slider, SliderEvent, SliderState};
 use gpui::component::theme::{Theme, ThemeMode};
-use gpui::component::{ActiveTheme, IconName, Sizable};
+use gpui::assets::IconName as KitIconName;
+use gpui::component::{ActiveTheme, Disableable, IconName, Sizable};
 use gpui::base::{ElementExt, h_flex, v_flex};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -36,11 +37,11 @@ impl gpui::AssetSource for StudioAssets {
                 include_bytes!("../../../assets/cut-logo.png") as &[u8],
             )));
         }
-        gpui::assets::Assets.load(path)
+        gpui::assets::AllAssets.load(path)
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<gpui::SharedString>> {
-        let mut paths = gpui::assets::Assets.list(path)?;
+        let mut paths = gpui::assets::AllAssets.list(path)?;
         paths.push("cut-logo.png".into());
         paths.sort();
         paths.dedup();
@@ -135,7 +136,7 @@ fn main() {
             ]);
             gpui::open_window(options, cx, move |window, cx| {
                 Theme::change(ThemeMode::Dark, Some(window), cx);
-                apply_total_black_theme(cx);
+                apply_studio_theme(cx);
                 cx.new(|cx| Studio::new(project_path.clone(), window, cx))
             })
             .detach_and_log_err(cx);
@@ -143,79 +144,79 @@ fn main() {
 }
 
 
-/// Total-black design system: chrome sits on true black with only hairline
-/// charcoal separation. Primary interaction uses a restrained phosphor-green
-/// accent instead of white fills, so the picture remains the brightest object
-/// while focus, selection and export state stay legible.
-fn apply_total_black_theme(cx: &mut gpui::App) {
+/// Studio design system: a Spotifast/GPUI Kit-inspired dark slate shell with
+/// soft layered surfaces, generous rounding, readable muted text, and one
+/// confident mint accent. The picture still stays dominant, but chrome now has
+/// enough separation and contrast to read as a finished desktop product.
+fn apply_studio_theme(cx: &mut gpui::App) {
     fn gray(l: f32) -> gpui::Hsla {
-        hsla(0.0, 0.0, l, 1.0)
+        hsla(0.58, 0.14, l, 1.0)
     }
     fn phosphor(l: f32) -> gpui::Hsla {
         hsla(0.39, 0.72, l, 1.0)
     }
     Theme::update(cx, |theme| {
         // surfaces — true black first, then a narrow charcoal ramp
-        theme.colors.background = gray(0.0);
-        theme.colors.sidebar = gray(0.025);
-        theme.colors.secondary = gray(0.060);
-        theme.colors.secondary_hover = gray(0.105);
-        theme.colors.secondary_active = gray(0.145);
+        theme.colors.background = gray(0.042);
+        theme.colors.sidebar = gray(0.065);
+        theme.colors.secondary = gray(0.100);
+        theme.colors.secondary_hover = gray(0.145);
+        theme.colors.secondary_active = gray(0.190);
         theme.colors.secondary_foreground = gray(0.90);
-        theme.colors.popover = gray(0.030);
+        theme.colors.popover = gray(0.075);
         theme.colors.popover_foreground = gray(0.91);
-        theme.colors.title_bar = gray(0.012);
-        theme.colors.title_bar_border = gray(0.13);
-        theme.colors.status_bar = gray(0.012);
-        theme.colors.status_bar_border = gray(0.13);
-        theme.colors.tab_bar = gray(0.025);
-        theme.colors.tab_bar_segmented = gray(0.045);
-        theme.colors.tab = gray(0.055);
-        theme.colors.tab_active = gray(0.12);
+        theme.colors.title_bar = gray(0.055);
+        theme.colors.title_bar_border = gray(0.17);
+        theme.colors.status_bar = gray(0.055);
+        theme.colors.status_bar_border = gray(0.17);
+        theme.colors.tab_bar = gray(0.065);
+        theme.colors.tab_bar_segmented = gray(0.085);
+        theme.colors.tab = gray(0.095);
+        theme.colors.tab_active = gray(0.165);
         theme.colors.tab_foreground = gray(0.62);
         theme.colors.tab_active_foreground = gray(0.94);
-        theme.colors.list = gray(0.018);
-        theme.colors.list_even = gray(0.035);
-        theme.colors.list_head = gray(0.060);
-        theme.colors.list_hover = gray(0.095);
-        theme.colors.list_active = hsla(0.39, 0.48, 0.16, 1.0);
+        theme.colors.list = gray(0.055);
+        theme.colors.list_even = gray(0.075);
+        theme.colors.list_head = gray(0.100);
+        theme.colors.list_hover = gray(0.140);
+        theme.colors.list_active = hsla(0.39, 0.48, 0.19, 1.0);
         theme.colors.list_active_border = phosphor(0.36);
         theme.colors.list_highlight_foreground = gray(0.95);
-        theme.colors.table = gray(0.018);
-        theme.colors.table_even = gray(0.035);
-        theme.colors.table_head = gray(0.060);
+        theme.colors.table = gray(0.055);
+        theme.colors.table_even = gray(0.075);
+        theme.colors.table_head = gray(0.100);
         theme.colors.table_head_foreground = gray(0.84);
-        theme.colors.table_foot = gray(0.060);
+        theme.colors.table_foot = gray(0.100);
         theme.colors.table_foot_foreground = gray(0.84);
-        theme.colors.table_hover = gray(0.095);
-        theme.colors.table_active = hsla(0.39, 0.48, 0.16, 1.0);
+        theme.colors.table_hover = gray(0.140);
+        theme.colors.table_active = hsla(0.39, 0.48, 0.19, 1.0);
         theme.colors.table_active_border = phosphor(0.36);
-        theme.colors.table_row_border = gray(0.12);
-        theme.colors.group_box = gray(0.035);
+        theme.colors.table_row_border = gray(0.16);
+        theme.colors.group_box = gray(0.080);
         theme.colors.group_box_foreground = gray(0.90);
-        theme.colors.accordion = gray(0.035);
-        theme.colors.input = gray(0.065);
+        theme.colors.accordion = gray(0.080);
+        theme.colors.input = gray(0.105);
         theme.colors.overlay = hsla(0.0, 0.0, 0.0, 0.72);
-        theme.colors.window_border = gray(0.13);
-        theme.colors.muted = gray(0.070);
-        theme.colors.skeleton = gray(0.10);
+        theme.colors.window_border = gray(0.17);
+        theme.colors.muted = gray(0.105);
+        theme.colors.skeleton = gray(0.14);
         // lines
-        theme.colors.border = gray(0.13);
+        theme.colors.border = gray(0.17);
         theme.colors.drag_border = phosphor(0.44);
         theme.colors.drop_target = hsla(0.39, 0.50, 0.22, 1.0);
         // text
         theme.colors.foreground = gray(0.91);
-        theme.colors.muted_foreground = gray(0.50);
+        theme.colors.muted_foreground = gray(0.58);
         theme.colors.description_list_label = gray(0.08);
         theme.colors.description_list_label_foreground = gray(0.58);
         theme.colors.caret = phosphor(0.58);
         // phosphor accent, never a white slab
-        theme.colors.accent = hsla(0.39, 0.56, 0.23, 1.0);
+        theme.colors.accent = hsla(0.39, 0.64, 0.36, 1.0);
         theme.colors.accent_foreground = gray(0.94);
-        theme.colors.primary = hsla(0.39, 0.62, 0.28, 1.0);
-        theme.colors.primary_hover = hsla(0.39, 0.66, 0.35, 1.0);
-        theme.colors.primary_active = hsla(0.39, 0.58, 0.22, 1.0);
-        theme.colors.primary_foreground = gray(0.95);
+        theme.colors.primary = hsla(0.39, 0.72, 0.43, 1.0);
+        theme.colors.primary_hover = hsla(0.39, 0.76, 0.51, 1.0);
+        theme.colors.primary_active = hsla(0.39, 0.68, 0.35, 1.0);
+        theme.colors.primary_foreground = hsla(0.43, 0.34, 0.08, 1.0);
         theme.colors.selection = hsla(0.39, 0.72, 0.42, 0.24);
         theme.colors.ring = phosphor(0.52);
         theme.colors.link = phosphor(0.54);
@@ -226,10 +227,10 @@ fn apply_total_black_theme(cx: &mut gpui::App) {
         theme.colors.info_hover = hsla(0.53, 0.48, 0.37, 1.0);
         theme.colors.info_active = hsla(0.53, 0.42, 0.24, 1.0);
         theme.colors.info_foreground = gray(0.94);
-        theme.colors.success = hsla(0.39, 0.62, 0.28, 1.0);
-        theme.colors.success_hover = hsla(0.39, 0.66, 0.35, 1.0);
-        theme.colors.success_active = hsla(0.39, 0.58, 0.22, 1.0);
-        theme.colors.success_foreground = gray(0.95);
+        theme.colors.success = hsla(0.39, 0.68, 0.38, 1.0);
+        theme.colors.success_hover = hsla(0.39, 0.72, 0.46, 1.0);
+        theme.colors.success_active = hsla(0.39, 0.62, 0.31, 1.0);
+        theme.colors.success_foreground = hsla(0.43, 0.34, 0.08, 1.0);
         theme.colors.warning = hsla(0.12, 0.68, 0.30, 1.0);
         theme.colors.warning_hover = hsla(0.12, 0.72, 0.37, 1.0);
         theme.colors.warning_active = hsla(0.12, 0.62, 0.24, 1.0);
@@ -239,17 +240,17 @@ fn apply_total_black_theme(cx: &mut gpui::App) {
         theme.colors.danger_active = hsla(0.0, 0.54, 0.23, 1.0);
         theme.colors.danger_foreground = gray(0.95);
         // buttons follow the same dark ladder
-        theme.colors.button = gray(0.070);
-        theme.colors.button_hover = gray(0.115);
-        theme.colors.button_active = gray(0.155);
+        theme.colors.button = gray(0.110);
+        theme.colors.button_hover = gray(0.155);
+        theme.colors.button_active = gray(0.200);
         theme.colors.button_foreground = gray(0.89);
-        theme.colors.button_primary = hsla(0.39, 0.62, 0.28, 1.0);
-        theme.colors.button_primary_hover = hsla(0.39, 0.66, 0.35, 1.0);
-        theme.colors.button_primary_active = hsla(0.39, 0.58, 0.22, 1.0);
-        theme.colors.button_primary_foreground = gray(0.96);
-        theme.colors.button_secondary = gray(0.070);
-        theme.colors.button_secondary_hover = gray(0.115);
-        theme.colors.button_secondary_active = gray(0.155);
+        theme.colors.button_primary = hsla(0.39, 0.72, 0.43, 1.0);
+        theme.colors.button_primary_hover = hsla(0.39, 0.76, 0.51, 1.0);
+        theme.colors.button_primary_active = hsla(0.39, 0.68, 0.35, 1.0);
+        theme.colors.button_primary_foreground = hsla(0.43, 0.34, 0.08, 1.0);
+        theme.colors.button_secondary = gray(0.110);
+        theme.colors.button_secondary_hover = gray(0.155);
+        theme.colors.button_secondary_active = gray(0.200);
         theme.colors.button_secondary_foreground = gray(0.89);
         theme.colors.button_danger = hsla(0.0, 0.54, 0.25, 1.0);
         theme.colors.button_danger_hover = hsla(0.0, 0.58, 0.32, 1.0);
@@ -259,10 +260,10 @@ fn apply_total_black_theme(cx: &mut gpui::App) {
         theme.colors.button_info_hover = gray(0.115);
         theme.colors.button_info_active = gray(0.155);
         theme.colors.button_info_foreground = gray(0.89);
-        theme.colors.button_success = hsla(0.39, 0.48, 0.22, 1.0);
-        theme.colors.button_success_hover = hsla(0.39, 0.54, 0.28, 1.0);
-        theme.colors.button_success_active = hsla(0.39, 0.44, 0.18, 1.0);
-        theme.colors.button_success_foreground = gray(0.94);
+        theme.colors.button_success = hsla(0.39, 0.62, 0.34, 1.0);
+        theme.colors.button_success_hover = hsla(0.39, 0.68, 0.42, 1.0);
+        theme.colors.button_success_active = hsla(0.39, 0.56, 0.28, 1.0);
+        theme.colors.button_success_foreground = hsla(0.43, 0.34, 0.08, 1.0);
         theme.colors.button_warning = hsla(0.12, 0.52, 0.23, 1.0);
         theme.colors.button_warning_hover = hsla(0.12, 0.58, 0.29, 1.0);
         theme.colors.button_warning_active = hsla(0.12, 0.48, 0.18, 1.0);
@@ -278,10 +279,10 @@ fn apply_total_black_theme(cx: &mut gpui::App) {
         theme.colors.switch_thumb = phosphor(0.54);
         theme.colors.sidebar_border = gray(0.13);
         theme.colors.sidebar_foreground = gray(0.89);
-        theme.colors.sidebar_accent = hsla(0.39, 0.40, 0.13, 1.0);
+        theme.colors.sidebar_accent = hsla(0.39, 0.42, 0.16, 1.0);
         theme.colors.sidebar_accent_foreground = gray(0.94);
-        theme.colors.sidebar_primary = hsla(0.39, 0.62, 0.28, 1.0);
-        theme.colors.sidebar_primary_foreground = gray(0.95);
+        theme.colors.sidebar_primary = hsla(0.39, 0.72, 0.43, 1.0);
+        theme.colors.sidebar_primary_foreground = hsla(0.43, 0.34, 0.08, 1.0);
         // charts and named palette entries — dark-first with phosphor signal
         theme.colors.chart_1 = phosphor(0.54);
         theme.colors.chart_2 = gray(0.62);
@@ -304,6 +305,8 @@ fn apply_total_black_theme(cx: &mut gpui::App) {
         theme.colors.cyan = hsla(0.50, 0.52, 0.48, 1.0);
         theme.colors.cyan_light = hsla(0.50, 0.58, 0.63, 1.0);
         // generous rounding across every themed component
+        theme.font_family = "Inter".into();
+        theme.font_size = px(14.0);
         theme.radius = px(10.0);
         theme.radius_lg = px(16.0);
     });
@@ -331,6 +334,7 @@ struct Studio {
     snapping_enabled: bool,
     show_help: bool,
     show_settings: bool,
+    show_export: bool,
     status: SharedString,
     focus_handle: FocusHandle,
     timeline_bounds: Option<Bounds<Pixels>>,
@@ -338,6 +342,8 @@ struct Studio {
     preview_img_bounds: Option<Bounds<Pixels>>,
     preview_dragging: bool,
     kf_section_open: bool,
+    show_transition_picker: bool,
+    show_effect_picker: bool,
     guide_mode: u8,
     transcribing: bool,
     drag_origin: Option<(gpui::Point<gpui::Pixels>, String)>,
@@ -345,6 +351,7 @@ struct Studio {
     kf_dragging: Option<(String, usize)>,
     kf_graph_bounds: std::collections::HashMap<String, Bounds<Pixels>>,
     context_menu: Option<(f32, f32, String)>,
+    track_menu: Option<(f32, f32, String)>,
     ruler_bounds: Option<Bounds<Pixels>>,
     dragging_clip: Option<(String, f64)>,
     dragging_kf: Option<(String, usize, usize, f64, f64, f64)>,
@@ -378,6 +385,7 @@ struct Studio {
     rename_input: Entity<InputState>,
     rename_input_clip: Option<String>,
     export_progress: Option<Arc<rustcut::render::ffmpeg::ExportProgress>>,
+    export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     export_in: Option<f64>,
     export_out: Option<f64>,
     export_format: String,
@@ -504,6 +512,7 @@ impl Studio {
             snapping_enabled: true,
             show_help: false,
             show_settings: false,
+            show_export: false,
             status: "ready".into(),
             focus_handle: cx.focus_handle(),
             timeline_bounds: None,
@@ -511,6 +520,8 @@ impl Studio {
             preview_img_bounds: None,
             preview_dragging: false,
             kf_section_open: false,
+            show_transition_picker: false,
+            show_effect_picker: false,
             guide_mode: 0,
             transcribing: false,
             drag_origin: None,
@@ -518,6 +529,7 @@ impl Studio {
             kf_dragging: None,
             kf_graph_bounds: std::collections::HashMap::new(),
             context_menu: None,
+            track_menu: None,
             ruler_bounds: None,
             dragging_clip: None,
             dragging_kf: None,
@@ -548,6 +560,7 @@ impl Studio {
             rename_input,
             rename_input_clip: None,
             export_progress: None,
+            export_cancel: None,
             export_in: None,
             export_out: None,
             export_format: "mp4".into(),
@@ -1260,15 +1273,53 @@ impl Studio {
             return div().into_any_element();
         }
         let project = self.project();
-        let mut panel = v_flex().gap_3().p_4();
+        let mut panel = v_flex().gap_3().p_5();
         panel = panel.child(
-            div()
-                .text_lg()
-                .font_weight(gpui::FontWeight::BOLD)
-                .child("settings"),
+            h_flex()
+                .w_full()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .w(px(38.0))
+                        .h(px(38.0))
+                        .rounded(px(12.0))
+                        .bg(theme.accent.opacity(0.20))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(KitIconName::Settings),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .child("Project settings"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("Canvas, playback and editor behavior"),
+                        ),
+                )
+                .child(
+                    Button::new("settings-close")
+                        .icon(KitIconName::X)
+                        .tooltip("close settings")
+                        .ghost()
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_settings = false;
+                            cx.notify();
+                        })),
+                ),
         );
         // canvas size presets
-        let mut size_row = h_flex().gap_1().items_center();
+        let mut size_row = h_flex().gap_1().items_center().flex_wrap();
         size_row = size_row.child(
             div()
                 .w(px(130.0))
@@ -1298,7 +1349,7 @@ impl Studio {
         }
         panel = panel.child(size_row);
         // frame rate
-        let mut fps_row = h_flex().gap_1().items_center();
+        let mut fps_row = h_flex().gap_1().items_center().flex_wrap();
         fps_row = fps_row.child(
             div()
                 .w(px(130.0))
@@ -1329,6 +1380,7 @@ impl Studio {
             h_flex()
                 .gap_1()
                 .items_center()
+                .flex_wrap()
                 .child(
                     div()
                         .w(px(130.0))
@@ -1368,7 +1420,7 @@ impl Studio {
         // editor toggles
         let snapping = self.snapping_enabled;
         let guides = self.guide_mode;
-        let mut toggle_row = h_flex().gap_1().items_center();
+        let mut toggle_row = h_flex().gap_1().items_center().flex_wrap();
         toggle_row = toggle_row.child(
             div()
                 .w(px(130.0))
@@ -1409,11 +1461,15 @@ impl Studio {
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child("click anywhere to close"),
+                .child("Changes are undoable project edits. Click outside to close."),
         );
         div()
             .absolute()
             .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(hsla(0.0, 0.0, 0.0, 0.58))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -1423,13 +1479,306 @@ impl Studio {
             )
             .child(
                 div()
-                    .absolute()
-                    .top(px(60.0))
-                    .right(px(20.0))
+                    .w(px(720.0))
+                    .max_w(px(720.0))
                     .bg(theme.popover)
                     .border_1()
                     .border_color(theme.border)
-                    .rounded_lg()
+                    .rounded(px(18.0))
+                    .shadow_lg()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                    )
+                    .child(panel),
+            )
+            .into_any_element()
+    }
+
+    fn render_export_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        if !self.show_export {
+            return div().into_any_element();
+        }
+        let mut panel = v_flex().gap_4().p_5().w(px(680.0));
+        panel = panel.child(
+            h_flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .w(px(38.0))
+                        .h(px(38.0))
+                        .rounded(px(12.0))
+                        .bg(theme.accent.opacity(0.22))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(KitIconName::MonitorUp),
+                )
+                .child(
+                    v_flex()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .child("Export project"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(format!(
+                                    "{} × {} at {:.0} fps · {:.1}s timeline",
+                                    self.project().canvas.width,
+                                    self.project().canvas.height,
+                                    self.project().frame_rate,
+                                    self.duration(),
+                                )),
+                        ),
+                ),
+        );
+
+        let mut formats = h_flex().gap_1().items_center().flex_wrap().child(
+            div()
+                .w(px(112.0))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("format"),
+        );
+        for format in ["mp4", "webm", "gif", "mov", "mp3", "wav", "png"] {
+            let current = self.export_format == format;
+            formats = formats.child(
+                Button::new(format!("export-format-{format}"))
+                    .label(format)
+                    .xsmall()
+                    .when(current, |button| button.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.export_format = format.into();
+                        cx.notify();
+                    })),
+            );
+        }
+        panel = panel.child(formats);
+
+        let mut quality = h_flex().gap_1().items_center().flex_wrap().child(
+            div()
+                .w(px(112.0))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("quality"),
+        );
+        for (index, label) in ["draft", "standard", "high"].iter().enumerate() {
+            let current = self.export_quality == index;
+            quality = quality.child(
+                Button::new(format!("export-quality-{index}"))
+                    .label(*label)
+                    .xsmall()
+                    .when(current, |button| button.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.export_quality = index;
+                        cx.notify();
+                    })),
+            );
+        }
+        panel = panel.child(quality);
+
+        let mut resolution = h_flex().gap_1().items_center().flex_wrap().child(
+            div()
+                .w(px(112.0))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("resolution"),
+        );
+        for (index, label) in ["original", "1080p", "720p", "480p"].iter().enumerate() {
+            let current = self.export_size == index;
+            resolution = resolution.child(
+                Button::new(format!("export-size-{index}"))
+                    .label(*label)
+                    .xsmall()
+                    .when(current, |button| button.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.export_size = index;
+                        cx.notify();
+                    })),
+            );
+        }
+        panel = panel.child(resolution);
+
+        let mut platform = h_flex().gap_1().items_center().flex_wrap().child(
+            div()
+                .w(px(112.0))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child("platform"),
+        );
+        for (index, label) in ["custom", "youtube", "tiktok", "x", "archive"].iter().enumerate() {
+            let current = self.export_platform == index;
+            platform = platform.child(
+                Button::new(format!("export-platform-{index}"))
+                    .label(*label)
+                    .xsmall()
+                    .when(current, |button| button.primary())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.export_platform = index;
+                        cx.notify();
+                    })),
+            );
+        }
+        panel = panel.child(platform);
+
+        let range_label = match (self.export_in, self.export_out) {
+            (Some(start), Some(end)) => format!("range {:.2}s → {:.2}s", start, end),
+            (Some(start), None) => format!("range {:.2}s → end", start),
+            _ => "range full timeline".into(),
+        };
+        panel = panel.child(
+            h_flex()
+                .gap_1()
+                .items_center()
+                .flex_wrap()
+                .child(
+                    div()
+                        .w(px(112.0))
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(range_label),
+                )
+                .child(
+                    Button::new("export-set-in")
+                        .label("set in")
+                        .tooltip("use the playhead as export start (i)")
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.export_in = Some(this.playhead);
+                            if let Some(out) = this.export_out && out < this.playhead {
+                                this.export_out = None;
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("export-set-out")
+                        .label("set out")
+                        .tooltip("use the playhead as export end (o)")
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.export_in.is_some_and(|start| this.playhead <= start) {
+                                this.status = "export out must be after export in".into();
+                            } else {
+                                this.export_out = Some(this.playhead);
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("export-clear-range")
+                        .label("clear")
+                        .tooltip("export the full timeline (shift-x)")
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.export_in = None;
+                            this.export_out = None;
+                            cx.notify();
+                        })),
+                ),
+        );
+
+        let volume_pct = (self.project().master_volume * 100.0).round() as i32;
+        panel = panel.child(
+            h_flex()
+                .gap_1()
+                .items_center()
+                .flex_wrap()
+                .child(
+                    div()
+                        .w(px(112.0))
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child("output"),
+                )
+                .child(
+                    Button::new("export-stream-copy")
+                        .label(if self.export_stream_copy { "passthrough" } else { "re-encode" })
+                        .tooltip("passthrough copies one untouched source stream when possible")
+                        .xsmall()
+                        .when(self.export_stream_copy, |button| button.primary())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.export_stream_copy = !this.export_stream_copy;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("master-volume")
+                        .label(format!("volume {volume_pct}%"))
+                        .tooltip("master volume — click to cycle monitoring and mixdown level")
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let current = this.project().master_volume;
+                            let next = if current > 0.9 {
+                                0.75
+                            } else if current > 0.6 {
+                                0.5
+                            } else if current > 0.3 {
+                                0.25
+                            } else {
+                                1.0
+                            };
+                            this.execute(Command::SetMasterVolume { volume: next }, cx);
+                        })),
+                ),
+        );
+
+        panel = panel.child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(div().flex_1())
+                .child(
+                    Button::new("export-cancel")
+                        .label("Close")
+                        .ghost()
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_export = false;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("export-start")
+                        .icon(KitIconName::MonitorUp)
+                        .label(if self.export_progress.is_some() { "Exporting…" } else { "Choose file and export" })
+                        .primary()
+                        .disabled(self.export_progress.is_some())
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_export = false;
+                            this.export_project(cx);
+                        })),
+                ),
+        );
+
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(hsla(0.0, 0.0, 0.0, 0.58))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.show_export = false;
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .bg(theme.popover)
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(px(18.0))
                     .shadow_lg()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1491,16 +1840,53 @@ impl Studio {
                 ("double-click compound", "edit nested project"),
             ]),
         ];
-        let mut panel = v_flex().gap_3().p_4();
+        let mut panel = v_flex().id("help-panel").gap_4().p_5().overflow_y_scroll();
         panel = panel.child(
-            div()
-                .text_lg()
-                .font_weight(gpui::FontWeight::BOLD)
-                .child("keyboard shortcuts"),
+            h_flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .w(px(38.0))
+                        .h(px(38.0))
+                        .rounded(px(12.0))
+                        .bg(theme.accent.opacity(0.20))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(KitIconName::CircleQuestionMark),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .child(
+                            div()
+                                .text_lg()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .child("Keyboard shortcuts"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("Editing, playback, timeline and mouse workflow"),
+                        ),
+                )
+                .child(
+                    Button::new("help-close")
+                        .icon(KitIconName::X)
+                        .tooltip("close help")
+                        .ghost()
+                        .small()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_help = false;
+                            cx.notify();
+                        })),
+                ),
         );
-        let mut columns = h_flex().gap_6().items_start().flex_wrap();
+        let mut columns = h_flex().gap_5().items_start().flex_wrap();
         for (title, entries) in sections {
-            let mut col = v_flex().gap_1();
+            let mut col = v_flex().w(px(255.0)).gap_1().p_3().rounded(px(12.0)).bg(theme.secondary.opacity(0.52)).border_1().border_color(theme.border.opacity(0.55));
             col = col.child(
                 div()
                     .text_sm()
@@ -1514,9 +1900,14 @@ impl Studio {
                         .gap_2()
                         .child(
                             div()
-                                .w(px(118.0))
+                                .w(px(104.0))
+                                .px(px(5.0))
+                                .py(px(2.0))
+                                .rounded(px(6.0))
+                                .bg(theme.background)
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme.ring)
                                 .child(key),
                         )
                         .child(div().text_xs().child(desc)),
@@ -1529,11 +1920,15 @@ impl Studio {
             div()
                 .text_xs()
                 .text_color(theme.muted_foreground)
-                .child("press ? to close"),
+                .child("Press ? or Escape to close."),
         );
         div()
             .absolute()
             .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(hsla(0.0, 0.0, 0.0, 0.58))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -1543,14 +1938,19 @@ impl Studio {
             )
             .child(
                 div()
-                    .absolute()
-                    .inset_4()
+                    .w(px(900.0))
+                    .max_w(px(900.0))
+                    .max_h(px(620.0))
                     .bg(theme.popover)
                     .border_1()
                     .border_color(theme.border)
-                    .rounded_lg()
+                    .rounded(px(18.0))
                     .shadow_lg()
                     .overflow_hidden()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|_, _, _, cx| cx.stop_propagation()),
+                    )
                     .child(panel),
             )
             .into_any_element()
@@ -1561,22 +1961,24 @@ impl Studio {
         let popover_bg = theme.popover;
         let border_c = theme.border;
         if let Some((mx, my, clip_id)) = self.context_menu.clone() {
-            let items: Vec<(&str, &str)> = vec![
-                ("split", "split at playhead"),
-                ("copy", "copy"),
-                ("duplicate", "duplicate"),
-                ("delete", "delete"),
-                ("ripple", "ripple delete"),
-                ("reverse", "reverse"),
-                ("enable", "enable/disable"),
+            let items: Vec<(&str, &str, KitIconName)> = vec![
+                ("split", "split at playhead", KitIconName::Scissors),
+                ("copy", "copy", KitIconName::Copy),
+                ("paste", "paste at playhead", KitIconName::ClipboardPaste),
+                ("duplicate", "duplicate", KitIconName::CopyPlus),
+                ("delete", "delete", KitIconName::Trash),
+                ("ripple", "ripple delete", KitIconName::FoldHorizontal),
+                ("reverse", "reverse", KitIconName::Undo2),
+                ("enable", "enable/disable", KitIconName::Eye),
             ];
             let mut menu_col = v_flex().gap_1().p_1();
-            for (action, label) in items {
+            for (action, label, icon) in items {
                 let clip_id_a = clip_id.clone();
                 menu_col = menu_col.child(
                     Button::new(format!("ctx-{}", action))
+                        .icon(icon)
                         .label(label)
-                        .xsmall()
+                        .small()
                         .ghost()
                         .w_full()
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1584,6 +1986,7 @@ impl Studio {
                             match action {
                                 "split" => this.split_at_playhead(cx),
                                 "copy" => this.copy_selection(),
+                                "paste" => this.paste_at_playhead(cx),
                                 "duplicate" => this.duplicate_selected(cx),
                                 "delete" => {
                                     // editor convention: when the clicked clip is
@@ -1647,6 +2050,8 @@ impl Studio {
                         })),
                 );
             }
+            let menu_x = mx.min((self.window_width - 204.0).max(8.0));
+            let menu_y = my.min((self.window_height - 286.0).max(8.0));
             div()
                 .absolute()
                 .inset_0()
@@ -1660,14 +2065,150 @@ impl Studio {
                 .child(
                     div()
                         .absolute()
-                        .left(px(mx))
-                        .top(px(my))
-                        .w(px(150.0))
+                        .left(px(menu_x))
+                        .top(px(menu_y))
+                        .w(px(190.0))
                         .bg(popover_bg)
                         .border_1()
                         .border_color(border_c)
                         .rounded(px(12.0))
                         .shadow_lg()
+                        .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(menu_col),
+                )
+        } else {
+            div().w(px(0.0)).h(px(0.0)).invisible()
+        }
+    }
+
+    fn render_track_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        if let Some((mx, my, track_id)) = self.track_menu.clone() {
+            let items: Vec<(&str, &str, KitIconName)> = vec![
+                ("solo", "solo track", KitIconName::Headphones),
+                ("duck", "cycle ducking", KitIconName::AudioLines),
+                ("up", "move track up", KitIconName::ChevronUp),
+                ("down", "move track down", KitIconName::ChevronDown),
+                ("duplicate", "duplicate track", KitIconName::CopyPlus),
+            ];
+            let mut menu_col = v_flex().gap_1().p_1();
+            for (action, label, icon) in items {
+                let track_id_a = track_id.clone();
+                menu_col = menu_col.child(
+                    Button::new(format!("track-menu-{}", action))
+                        .icon(icon)
+                        .label(label)
+                        .small()
+                        .ghost()
+                        .w_full()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let track_id = track_id_a.clone();
+                            match action {
+                                "solo" => {
+                                    let current = this
+                                        .project()
+                                        .tracks
+                                        .iter()
+                                        .find(|t| t.id == track_id)
+                                        .map(|t| t.solo)
+                                        .unwrap_or(false);
+                                    this.execute(
+                                        Command::SetTrackSolo {
+                                            track_id,
+                                            solo: !current,
+                                        },
+                                        cx,
+                                    );
+                                }
+                                "duck" => {
+                                    let current = this
+                                        .project()
+                                        .tracks
+                                        .iter()
+                                        .find(|t| t.id == track_id)
+                                        .map(|t| t.ducking)
+                                        .unwrap_or(0.0);
+                                    let next = if current < 0.15 {
+                                        0.3
+                                    } else if current < 0.4 {
+                                        0.5
+                                    } else if current < 0.7 {
+                                        0.8
+                                    } else {
+                                        0.0
+                                    };
+                                    this.execute(
+                                        Command::SetTrackDucking {
+                                            track_id,
+                                            amount: next,
+                                        },
+                                        cx,
+                                    );
+                                }
+                                "up" | "down" => {
+                                    let pos = this
+                                        .project()
+                                        .tracks
+                                        .iter()
+                                        .position(|t| t.id == track_id)
+                                        .unwrap_or(0);
+                                    let len = this.project().tracks.len();
+                                    let new_index = if action == "up" {
+                                        pos.saturating_sub(1)
+                                    } else {
+                                        (pos + 1).min(len.saturating_sub(1))
+                                    };
+                                    if new_index != pos {
+                                        this.execute(
+                                            Command::MoveTrack {
+                                                track_id,
+                                                new_index,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                }
+                                "duplicate" => {
+                                    this.execute(
+                                        Command::DuplicateTrack {
+                                            track_id,
+                                            new_track_id: format!("track-{}", uuid_like()),
+                                        },
+                                        cx,
+                                    );
+                                    this.status = "track duplicated".into();
+                                }
+                                _ => {}
+                            }
+                            this.track_menu = None;
+                            cx.notify();
+                        })),
+                );
+            }
+            let menu_x = mx.min((self.window_width - 204.0).max(8.0));
+            let menu_y = my.min((self.window_height - 208.0).max(8.0));
+            div()
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.track_menu = None;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(menu_x))
+                        .top(px(menu_y))
+                        .w(px(188.0))
+                        .bg(theme.popover)
+                        .border_1()
+                        .border_color(theme.border)
+                        .rounded(px(12.0))
+                        .shadow_lg()
+                        .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.stop_propagation()))
                         .child(menu_col),
                 )
         } else {
@@ -1678,11 +2219,13 @@ impl Studio {
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let compact = self.window_width < 900.0;
+        let project_name = self.project().name.clone();
+        let dirty = self.dirty_since.is_some();
         h_flex()
             .w_full()
-            .h(px(40.0))
-            .when(compact, |bar| bar.px_2().gap_1())
-            .when(!compact, |bar| bar.px_3().gap_2())
+            .h(px(52.0))
+            .px_3()
+            .gap_2()
             .items_center()
             .bg(theme.title_bar)
             .border_b_1()
@@ -1691,22 +2234,41 @@ impl Studio {
                 h_flex()
                     .gap_2()
                     .items_center()
+                    .flex_none()
                     .child(
                         img("cut-logo.png")
-                            .w(px(24.0))
-                            .h(px(24.0))
-                            .rounded(px(7.0)),
+                            .w(px(30.0))
+                            .h(px(30.0))
+                            .rounded(px(9.0)),
                     )
                     .child(
-                        div()
-                            .text_color(theme.foreground)
-                            .font_weight(FontWeight::BOLD)
-                            .child("Cut"),
+                        v_flex()
+                            .gap(px(0.0))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("Cut"),
+                            )
+                            .when(!compact, |col| {
+                                col.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child(if dirty {
+                                            format!("{} · autosaving", project_name)
+                                        } else {
+                                            project_name.clone()
+                                        }),
+                                )
+                            }),
                     ),
             )
+            .child(div().w(px(1.0)).h(px(24.0)).bg(theme.border))
             .child(
                 Button::new("new-project")
-                    .label("New")
+                    .icon(KitIconName::FilePlus)
+                    .when(!compact, |button| button.label("New"))
                     .tooltip("new project — current one autosaves")
                     .ghost()
                     .small()
@@ -1714,173 +2276,107 @@ impl Studio {
                         this.new_project(cx);
                     })),
             )
-            .child(div().flex_1())
             .child(
-                Button::new("undo")
-                    .icon(IconName::Undo)
-                    .tooltip("undo (ctrl-z)")
-                    .small()
+                Button::new("open-project")
+                    .icon(KitIconName::FolderOpen)
+                    .when(!compact, |button| button.label("Open"))
+                    .tooltip("open project (ctrl-o)")
                     .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.engine.undo() {
-                            this.preview_at = -1.0;
-                            this.preview_cache.clear();
-                        this.render_generation += 1;
-                            this.preview_cache_order.clear();
-                            this.render_preview_frame(cx);
-                            this.status = "undo".into();
-                        }
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("redo")
-                    .icon(IconName::Redo)
-                    .tooltip("redo (ctrl-shift-z)")
                     .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.engine.redo() {
-                            this.preview_at = -1.0;
-                            this.preview_cache.clear();
-                        this.render_generation += 1;
-                            this.preview_cache_order.clear();
-                            this.render_preview_frame(cx);
-                            this.status = "redo".into();
-                        }
-                        cx.notify();
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_project_dialog(window, cx);
                     })),
             )
             .child(
                 Button::new("save")
-                    .label("Save")
+                    .icon(KitIconName::Save)
+                    .when(!compact, |button| button.label("Save"))
                     .tooltip("save project (ctrl-s)")
-                    .small()
                     .ghost()
+                    .small()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.save_project(cx);
                     })),
             )
+            .child(div().flex_1())
             .child(
-                Button::new("play-toggle")
-                    .icon(if self.playing {
-                        IconName::Pause
-                    } else {
-                        IconName::Play
-                    })
-                    .tooltip("play / pause (space)")
-                    .small()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.playing = !this.playing;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("export-format")
-                    .label(self.export_format.clone())
-                    .tooltip("export container format")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.export_format = match this.export_format.as_str() {
-                            "mp4" => "webm".into(),
-                            "webm" => "gif".into(),
-                            "gif" => "mov".into(),
-                            "mov" => "mp3".into(),
-                            "mp3" => "wav".into(),
-                            "wav" => "png".into(),
-                            _ => "mp4".into(),
-                        };
-                        cx.notify();
-                    })),
-            )
-            .child({
-                // master output volume — a quick monitor-level control that
-                // also scales the export mixdown
-                let pct = (self.project().master_volume * 100.0).round() as i32;
-                Button::new("master-volume")
-                    .label(if compact { format!("{pct}%") } else { format!("vol {pct}%") })
-                    .tooltip("master volume — click to cycle")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let current = this.project().master_volume;
-                        let next = if current > 0.9 {
-                            0.75
-                        } else if current > 0.6 {
-                            0.5
-                        } else if current > 0.3 {
-                            0.25
-                        } else {
-                            1.0
-                        };
-                        this.execute(Command::SetMasterVolume { volume: next }, cx);
-                    }))
-            })
-            .child(
-                Button::new("export-quality")
-                    .label(["draft", "std", "high"][self.export_quality])
-                    .tooltip("export quality — encoder preset and bitrate")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.export_quality = (this.export_quality + 1) % 3;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("export-size")
-                    .label(["orig", "1080p", "720p", "480p"][self.export_size])
-                    .tooltip("export resolution — orig keeps the canvas size")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.export_size = (this.export_size + 1) % 4;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("export-stream-copy")
-                    .label(if self.export_stream_copy {
-                        if compact { "pass" } else { "passthrough" }
-                    } else if compact { "enc" } else { "re-encode" })
-                    .tooltip("passthrough copies untouched streams without re-encoding")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.export_stream_copy = !this.export_stream_copy;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("export-platform")
-                    .label(["custom", "youtube", "tiktok", "x", "archive"][self.export_platform])
-                    .tooltip("platform preset — canvas, bitrate and encoder tuned per target")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.export_platform = (this.export_platform + 1) % 5;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                        Button::new("open-settings")
-                            .icon(IconName::Settings)
-                            .tooltip("project settings")
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .px_1()
+                    .py_1()
+                    .rounded(px(12.0))
+                    .bg(theme.secondary)
+                    .child(
+                        Button::new("undo")
+                            .icon(IconName::Undo)
+                            .tooltip("undo (ctrl-z)")
                             .small()
+                            .ghost()
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_settings = !this.show_settings;
+                                if this.engine.undo() {
+                                    this.preview_at = -1.0;
+                                    this.preview_cache.clear();
+                                    this.render_generation += 1;
+                                    this.preview_cache_order.clear();
+                                    this.render_preview_frame(cx);
+                                    this.status = "undo".into();
+                                }
                                 cx.notify();
                             })),
                     )
                     .child(
+                        Button::new("redo")
+                            .icon(IconName::Redo)
+                            .tooltip("redo (ctrl-shift-z)")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.engine.redo() {
+                                    this.preview_at = -1.0;
+                                    this.preview_cache.clear();
+                                    this.render_generation += 1;
+                                    this.preview_cache_order.clear();
+                                    this.render_preview_frame(cx);
+                                    this.status = "redo".into();
+                                }
+                                cx.notify();
+                            })),
+                    ),
+            )
+
+            .child(
+                Button::new("open-help")
+                    .icon(KitIconName::CircleQuestionMark)
+                    .tooltip("keyboard shortcuts and mouse reference (?)")
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_help = !this.show_help;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("open-settings")
+                    .icon(KitIconName::Settings)
+                    .tooltip("project settings")
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_settings = !this.show_settings;
+                        cx.notify();
+                    })),
+            )
+            .child(
                 Button::new("export")
+                    .icon(KitIconName::MonitorUp)
                     .label("Export")
-                    .tooltip("export the movie")
+                    .tooltip("choose export settings and render the movie")
                     .primary()
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.export_project(cx);
+                        this.show_export = true;
+                        cx.notify();
                     })),
             )
     }
@@ -4348,6 +4844,16 @@ impl Studio {
     }
 
     fn add_media_at_playhead(&mut self, path: &str, media_type: AssetType, cx: &mut Context<Self>) {
+        self.add_media_at_playhead_to(path, media_type, None, cx);
+    }
+
+    fn add_media_at_playhead_to(
+        &mut self,
+        path: &str,
+        media_type: AssetType,
+        preferred_track_kind: Option<rustcut::model::TrackKind>,
+        cx: &mut Context<Self>,
+    ) {
         // first compatible track with room at the playhead; if everything
         // is occupied, a fresh track — inserting never fails with overlaps
         let playhead = self.playhead;
@@ -4383,20 +4889,18 @@ impl Studio {
                 .max(0.5)
         };
         let want_audio = media_type == AssetType::Audio;
+        let wanted_kind = preferred_track_kind.unwrap_or(if want_audio {
+            rustcut::model::TrackKind::Audio
+        } else {
+            rustcut::model::TrackKind::Video
+        });
         let track_id = self
             .project()
             .tracks
             .iter()
             .rev()
             .find(|track| {
-                // audio media goes to audio tracks; visual media to video
-                // tracks — text/sticker/adjustment tracks are never targets
-                let kind_matches = if want_audio {
-                    track.kind == rustcut::model::TrackKind::Audio
-                } else {
-                    track.kind == rustcut::model::TrackKind::Video
-                };
-                kind_matches
+                track.kind == wanted_kind
                     && !track.locked
                     && !track.clips.iter().any(|c| {
                         playhead < c.timeline_start + c.duration
@@ -4404,33 +4908,48 @@ impl Studio {
                     })
             })
             .map(|track| track.id.clone());
-        let track_id = match track_id {
-            Some(id) => id,
-            None => {
-                self.add_track(
-                    if want_audio {
-                        rustcut::model::TrackKind::Audio
-                    } else {
-                        rustcut::model::TrackKind::Video
-                    },
-                    cx,
-                );
-                match self.project().tracks.last() {
-                    Some(t) => t.id.clone(),
-                    None => return,
-                }
-            }
+        let clip = rustcut::model::Clip::new_media(
+            format!("clip-{}", uuid_like()),
+            path.to_string(),
+            media_type,
+            self.playhead,
+            duration,
+        );
+        if let Some(track_id) = track_id {
+            self.execute(Command::AddClip { track_id, clip }, cx);
+            return;
+        }
+        // Creating a lane and placing the clip is one user action, so it must
+        // also be one undo step instead of an invisible two-step transaction.
+        let label = match wanted_kind {
+            rustcut::model::TrackKind::Video => "video",
+            rustcut::model::TrackKind::Audio => "audio",
+            rustcut::model::TrackKind::Text => "text",
+            rustcut::model::TrackKind::Sticker => "sticker",
+            rustcut::model::TrackKind::Adjustment => "adjustment",
         };
+        let count = self.project().tracks.len();
+        let track = rustcut::model::Track {
+            id: format!("track-{}", uuid_like()),
+            name: format!("{} {}", label, count + 1),
+            kind: wanted_kind,
+            muted: false,
+            visible: true,
+            solo: false,
+            locked: false,
+            volume: 1.0,
+            volume_keyframes: Vec::new(),
+            ducking: 0.0,
+            height: 42.0,
+            clips: Vec::new(),
+        };
+        let track_id = track.id.clone();
         self.execute(
-            Command::AddClip {
-                track_id,
-                clip: rustcut::model::Clip::new_media(
-                    format!("clip-{}", uuid_like()),
-                    path.to_string(),
-                    media_type,
-                    self.playhead,
-                    duration,
-                ),
+            Command::Batch {
+                commands: vec![
+                    Command::AddTrack { track, index: None },
+                    Command::AddClip { track_id, clip },
+                ],
             },
             cx,
         );
@@ -4743,6 +5262,15 @@ impl Studio {
             "play" => self.playing = true,
             "pause" => self.playing = false,
             "toggle" => self.playing = !self.playing,
+            "clearselection" => {
+                self.selected_clip = None;
+                self.multi_selection.clear();
+                cx.notify();
+            }
+            "exportdialog" => {
+                self.show_export = !self.show_export;
+                cx.notify();
+            }
             "aspect" => {
                 self.cycle_aspect(cx);
             }
@@ -4790,6 +5318,7 @@ impl Studio {
                 cx.notify();
             }
             "export" => self.export_project_headless(cx),
+            "cancelexport" => self.cancel_export(cx),
             "fmt" => {
                 if let Some(format) = parts.next() {
                     self.export_format = format.into();
@@ -5147,11 +5676,12 @@ impl Studio {
                     if let Some(kind) = kinds.into_iter().find(|k| k.name() == name || format!("{:?}", k).to_lowercase() == name) {
                         if let Some((_, clip)) = self.project().find_clip(&clip_id).map(|(t, c)| (t.clone(), c.clone())) {
                             let mut effects = clip.effects.clone();
+                            let params = rustcut::model::Effect::default_params(&kind);
                             effects.push(rustcut::model::Effect {
                                 id: format!("fx-{}", uuid_simple()),
                                 kind,
                                 enabled: true,
-                                params: serde_json::json!({}),
+                                params,
                             });
                             self.execute(Command::SetEffects { clip_id, effects }, cx);
                         }
@@ -5718,6 +6248,47 @@ impl Studio {
         }
     }
 
+    fn finish_marquee_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some((x0, y0, x1, y1)) = self.marquee.take() {
+            self.press_pos = None;
+            // Select every clip whose rectangle intersects the rubber band.
+            // Mouse-up often never reaches children inside overflow_y_scroll,
+            // so both the rows handler and the root bubble handler call this.
+            if let Some(bounds) = self.timeline_bounds {
+                let bx: f32 = bounds.origin.x.into();
+                let by: f32 = bounds.origin.y.into();
+                let (lx0, lx1) = ((x0 - bx).min(x1 - bx), (x0 - bx).max(x1 - bx));
+                let (ly0, ly1) = ((y0 - by).min(y1 - by), (y0 - by).max(y1 - by));
+                let t0 = ((lx0 + self.timeline_scroll) / self.px_per_second) as f64;
+                let t1 = ((lx1 + self.timeline_scroll) / self.px_per_second) as f64;
+                let row0 = (ly0 / 44.0).floor().max(0.0) as usize;
+                let row1 = (ly1 / 44.0).floor().max(0.0) as usize;
+                let mut picked = Vec::new();
+                for (track_index, track) in self.project().tracks.iter().enumerate() {
+                    if track_index < row0.min(row1) || track_index > row0.max(row1) {
+                        continue;
+                    }
+                    for clip in &track.clips {
+                        let clip_start = clip.timeline_start;
+                        let clip_end = clip.timeline_start + clip.duration;
+                        if clip_start < t1 && clip_end > t0 {
+                            picked.push(clip.id.clone());
+                        }
+                    }
+                }
+                if !picked.is_empty() {
+                    self.multi_selection = picked.clone();
+                    self.selected_clip = picked.first().cloned();
+                    self.status = format!("{} clips selected", picked.len()).into();
+                } else {
+                    self.multi_selection.clear();
+                    self.selected_clip = None;
+                }
+            }
+            cx.notify();
+        }
+    }
+
     fn new_project(&mut self, cx: &mut Context<Self>) {
         // discarding a dirty project needs a second click within three
         // seconds — every other NLE blocks this behind a modal, the
@@ -6231,11 +6802,30 @@ impl Studio {
     }
 
     fn save_project(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.project_path.clone() else {
-            self.status = "no project path".into();
-            cx.notify();
+        if let Some(path) = self.project_path.clone() {
+            self.save_project_to(path, cx);
             return;
-        };
+        }
+        // A new project has no path yet. Ctrl+S should behave like Save As
+        // instead of becoming a dead end after the first edit.
+        let directory = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
+        let prompt = cx.prompt_for_new_path(&directory, Some("untitled.project.json"));
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(mut path))) = prompt.await {
+                if path.extension().is_none() {
+                    path.set_extension("project.json");
+                }
+                this.update(cx, |this, cx| {
+                    this.project_path = Some(path.clone());
+                    this.save_project_to(path, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn save_project_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         match self.project().save_json(&path) {
             Ok(()) => {
                 self.status = format!("saved {}", path.display()).into();
@@ -6248,6 +6838,16 @@ impl Studio {
                 }
             }
             Err(error) => self.status = format!("save failed: {error}").into(),
+        }
+        cx.notify();
+    }
+
+    fn cancel_export(&mut self, cx: &mut Context<Self>) {
+        if let Some(cancel) = &self.export_cancel {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.status = "cancelling export…".into();
+        } else {
+            self.status = "no export running".into();
         }
         cx.notify();
     }
@@ -6355,6 +6955,7 @@ impl Studio {
         let progress = Arc::new(rustcut::render::ffmpeg::ExportProgress::default());
         let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_progress = Some(progress.clone());
+        self.export_cancel = Some(cancelled.clone());
         cx.spawn(async move |this, cx| {
             let result = smol::unblock(move || {
                 let mut config = ExportConfig::default();
@@ -6441,6 +7042,7 @@ impl Studio {
             .await;
             this.update(cx, |this, cx| {
                 this.export_progress = None;
+                this.export_cancel = None;
                 this.status = match result {
                     Ok(report) => if report.stream_copied {
                         format!("exported {:.2}s — passthrough, no re-encode", report.duration_seconds)
@@ -6452,6 +7054,7 @@ impl Studio {
                         format!("exported {:.2}s", report.duration_seconds)
                     }
                     .into(),
+                    Err(rustcut::render::ffmpeg::ExportError::Cancelled) => "export cancelled".into(),
                     Err(error) => format!("export failed: {error}").into(),
                 };
                 cx.notify();
@@ -6484,7 +7087,7 @@ impl Studio {
     }
 
     fn center_content_height(&self) -> f32 {
-        let chrome = 30.0 + 24.0 + 8.0; // title+status+borders
+        let chrome = 52.0 + 24.0 + 8.0; // title+status+borders
         (self.window_height - chrome).max(300.0)
     }
 
@@ -6505,7 +7108,7 @@ impl Studio {
         let center_w = (self.window_width - self.media_bin_width() - self.inspector_width() - 2.0)
             .max(160.0);
         let preview_h = (self.center_content_height() - self.timeline_height() - 2.0).max(160.0);
-        ((center_w - 4.0).max(1.0), (preview_h - 4.0).max(1.0))
+        ((center_w - 28.0).max(1.0), (preview_h - 28.0).max(1.0))
     }
 
     fn zoom_timeline_to_fit(&mut self) {
@@ -6538,17 +7141,244 @@ impl Studio {
         }
     }
 
-    fn media_bin(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn compact_media_bin(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let compact = self.window_width < 820.0;
         let mut column = v_flex()
+            .id("media-bin")
             .w(px(self.media_bin_width()))
             .h_full()
+            .overflow_y_scroll()
             .bg(theme.sidebar)
             .border_r_1()
             .border_color(theme.border)
             .p_2()
-            .gap_1()
+            .gap_2()
+            .items_center()
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                for path in paths.paths() {
+                    if path.is_file() {
+                        this.import_to_pool(&path.to_path_buf(), cx);
+                    }
+                }
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .w(px(34.0))
+                    .h(px(34.0))
+                    .rounded(px(11.0))
+                    .bg(theme.accent.opacity(0.18))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(KitIconName::Library),
+            )
+            .child(
+                Button::new("import-media")
+                    .icon(KitIconName::Import)
+                    .tooltip("import media")
+                    .primary()
+                    .small()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.import_media(window, cx);
+                    })),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .justify_center()
+                    .gap_1()
+                    .child(
+                        Button::new("record-screen")
+                            .icon(IconName::Mic)
+                            .tooltip(if self.screen_recording.is_some() { "stop screen recording" } else { "record screen" })
+                            .xsmall()
+                            .when(self.screen_recording.is_some(), |button| button.danger())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_screen_recording(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("import-captions")
+                            .icon(IconName::FileText)
+                            .tooltip("import captions")
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.import_captions(window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("export-captions")
+                            .icon(IconName::ExternalLink)
+                            .tooltip("export captions")
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.export_captions(cx);
+                            })),
+                    ),
+            );
+
+        let mut seen = std::collections::HashSet::new();
+        let pool_assets: Vec<(String, rustcut::model::AssetType)> = self
+            .project()
+            .media_pool
+            .iter()
+            .map(|asset| (asset.path.clone(), asset.media_type))
+            .chain(
+                self.project().tracks.iter().flat_map(|track| {
+                    track
+                        .clips
+                        .iter()
+                        .map(|clip| (clip.asset.path.clone(), clip.asset.media_type))
+                }),
+            )
+            .collect();
+        if pool_assets.iter().any(|(path, _)| !path.is_empty()) {
+            column = column.child(
+                div()
+                    .w(px(42.0))
+                    .h(px(1.0))
+                    .bg(theme.border),
+            );
+        }
+        for (path, media_type) in pool_assets {
+            if path.is_empty() || !seen.insert(path.clone()) {
+                continue;
+            }
+            let name = PathBuf::from(&path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone());
+            let poster = if matches!(media_type, rustcut::model::AssetType::Video | rustcut::model::AssetType::Image) {
+                self.filmstrips
+                    .get(&path)
+                    .cloned()
+                    .flatten()
+                    .and_then(|(_, frames)| frames.first().cloned())
+            } else {
+                None
+            };
+            let icon = if media_type == rustcut::model::AssetType::Audio {
+                KitIconName::Music
+            } else {
+                KitIconName::Image
+            };
+            column = column.child(
+                div()
+                    .id(format!("compact-media-{}", name))
+                    .w(px(54.0))
+                    .h(px(42.0))
+                    .rounded(px(10.0))
+                    .bg(theme.secondary.opacity(0.82))
+                    .border_1()
+                    .border_color(theme.border.opacity(0.55))
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(theme.ring)
+                    .when_some(poster.clone(), |el, source| {
+                        el.child(
+                            img(source)
+                                .w(px(54.0))
+                                .h(px(42.0))
+                                .object_fit(gpui::ObjectFit::Cover),
+                        )
+                    })
+                    .when(poster.is_none(), |el| el.child(icon))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.add_media_at_playhead(&path, media_type, cx);
+                        }),
+                    ),
+            );
+        }
+
+        for (dir_env, dir_fallback, ext, media_type, track_kind, icon) in [
+            (
+                "RUSTCUT_SOUNDS_DIR",
+                "assets/sounds",
+                "wav",
+                rustcut::model::AssetType::Audio,
+                rustcut::model::TrackKind::Audio,
+                KitIconName::Music,
+            ),
+            (
+                "RUSTCUT_STICKERS_DIR",
+                "assets/stickers",
+                "png",
+                rustcut::model::AssetType::Image,
+                rustcut::model::TrackKind::Sticker,
+                KitIconName::Star,
+            ),
+        ] {
+            let lib_dir = std::env::var(dir_env)
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| PathBuf::from(dir_fallback));
+            if let Ok(entries) = std::fs::read_dir(&lib_dir) {
+                let mut items: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| {
+                        path.extension()
+                            .map(|e| e == ext || (ext == "wav" && e == "mp3"))
+                            .unwrap_or(false)
+                    })
+                    .collect();
+                items.sort();
+                if !items.is_empty() {
+                    column = column.child(
+                        div()
+                            .w(px(42.0))
+                            .h(px(1.0))
+                            .bg(theme.border),
+                    );
+                }
+                for item in items {
+                    let name = item
+                        .file_stem()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "item".into());
+                    let path = item.to_string_lossy().into_owned();
+                    column = column.child(
+                        Button::new(format!("compact-lib-{}-{}", ext, name))
+                            .icon(icon)
+                            .tooltip(name)
+                            .xsmall()
+                            .ghost()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.add_media_at_playhead_to(
+                                    &path,
+                                    media_type,
+                                    Some(track_kind),
+                                    cx,
+                                );
+                            })),
+                    );
+                }
+            }
+        }
+        column.into_any_element()
+    }
+
+    fn media_bin(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let compact = self.window_width < 820.0;
+        let narrow_bin = self.media_bin_width() < 210.0;
+        if compact {
+            return self.compact_media_bin(cx).into_any_element();
+        }
+        let mut column = v_flex()
+            .id("media-bin")
+            .w(px(self.media_bin_width()))
+            .h_full()
+            .overflow_y_scroll()
+            .bg(theme.sidebar)
+            .border_r_1()
+            .border_color(theme.border)
+            .p_3()
+            .gap_2()
             // native file-drop import: dragging media from the OS file manager
             // onto the bin imports straight into the pool, like every NLE
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
@@ -6565,16 +7395,45 @@ impl Studio {
                 cx.notify();
             }))
             .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child("MEDIA"),
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .rounded(px(9.0))
+                            .bg(theme.accent.opacity(0.18))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(KitIconName::Library),
+                    )
+                    .child(
+                        v_flex()
+                            .gap(px(0.0))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Library"),
+                            )
+                            .when(!compact, |col| {
+                                col.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(theme.muted_foreground)
+                                        .child("click an asset to insert it"),
+                                )
+                            }),
+                    ),
             );
         column = column.child(
             Button::new("import-media")
-                .label(if compact { "add" } else { "Import media…" })
-                    .tooltip("import video, audio, images or lottie files")
-                .icon(IconName::Plus)
+                .label(if compact { "Add" } else { "Import media…" })
+                .tooltip("import video, audio, images or lottie files")
+                .icon(KitIconName::Import)
+                .primary()
                 .small()
                 .w_full()
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -6582,41 +7441,51 @@ impl Studio {
                 })),
         );
         column = column.child(
-                Button::new("record-screen")
-                    .label(if self.screen_recording.is_some() {
-                        if compact { "stop" } else { "stop recording" }
-                    } else if compact {
-                        "record"
-                    } else {
-                        "record screen"
-                    })
-                    .tooltip("record the screen into the media pool")
-                    .xsmall()
-                    .w_full()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_screen_recording(cx);
-                    })),
-            )
-            .child(
-            Button::new("import-captions")
-                .label(if compact { "cap in" } else { "Import captions…" })
-                    .tooltip("import srt, vtt or ass subtitle files")
-                .small()
+            h_flex()
                 .w_full()
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.import_captions(window, cx);
-                })),
-        )
-        .child(
-            Button::new("export-captions")
-                .label(if compact { "cap out" } else { "Export captions…" })
-                .tooltip("write timeline text as srt, vtt or ass subtitles")
-                .xsmall()
-                .w_full()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.export_captions(cx);
-                })),
+                .gap_1()
+                .child(
+                    Button::new("record-screen")
+                        .when(!narrow_bin, |button| {
+                            button.label(if self.screen_recording.is_some() {
+                                "Stop rec"
+                            } else {
+                                "Record"
+                            })
+                        })
+                        .tooltip("record the screen into the media pool")
+                        .icon(IconName::Mic)
+                        .xsmall()
+                        .flex_1()
+                        .when(self.screen_recording.is_some(), |button| button.danger())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.toggle_screen_recording(cx);
+                        })),
+                )
+                .child(
+                    Button::new("import-captions")
+                        .when(!narrow_bin, |button| button.label("Captions"))
+                        .tooltip("import srt, vtt or ass subtitle files")
+                        .icon(IconName::FileText)
+                        .xsmall()
+                        .flex_1()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.import_captions(window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("export-captions")
+                        .when(!narrow_bin, |button| button.label("Export"))
+                        .tooltip("write timeline text as srt, vtt or ass subtitles")
+                        .icon(IconName::ExternalLink)
+                        .xsmall()
+                        .flex_1()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.export_captions(cx);
+                        })),
+                ),
         );
+
         let mut seen = std::collections::HashSet::new();
         let pool_assets: Vec<(String, rustcut::model::AssetType)> = self
             .project()
@@ -6632,124 +7501,174 @@ impl Studio {
                 }),
             )
             .collect();
-        for (path, media_type) in pool_assets {
-            {
-                if seen.insert(path.clone()) {
-                    let name = PathBuf::from(&path)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| path.clone());
-                    let path = path.clone();
-                    let poster = if matches!(media_type, rustcut::model::AssetType::Video | rustcut::model::AssetType::Image) {
-                        self.filmstrips
-                            .get(&path)
-                            .cloned()
-                            .flatten()
-                            .and_then(|(_, frames)| frames.first().cloned())
-                    } else {
-                        None
-                    };
-                    column = column.child(
+        let asset_count = pool_assets
+            .iter()
+            .filter(|(path, _)| !path.is_empty())
+            .count();
+        if asset_count == 0 {
+            column = column.child(
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(14.0))
+                    .bg(theme.secondary.opacity(0.72))
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(
                         div()
-                            .id(format!("media-{}", name))
-                            .w_full()
-                            .px_2()
-                            .py_1()
-                            .rounded(px(9.0))
-                            .bg(theme.secondary)
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Start with your footage"),
+                    )
+                    .child(
+                        div()
                             .text_xs()
-                            .text_color(theme.secondary_foreground)
-                            .overflow_hidden()
+                            .text_color(theme.muted_foreground)
+                            .child("Import clips or drop files here. Video, audio, images, captions and Lottie animations stay local in the project."),
+                    ),
+            );
+        } else {
+            column = column.child(
+                div()
+                    .pt_2()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.muted_foreground)
+                    .child("MEDIA"),
+            );
+        }
+        for (path, media_type) in pool_assets {
+            if path.is_empty() || !seen.insert(path.clone()) {
+                continue;
+            }
+            let name = PathBuf::from(&path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone());
+            let path = path.clone();
+            let poster = if matches!(media_type, rustcut::model::AssetType::Video | rustcut::model::AssetType::Image) {
+                self.filmstrips
+                    .get(&path)
+                    .cloned()
+                    .flatten()
+                    .and_then(|(_, frames)| frames.first().cloned())
+            } else {
+                None
+            };
+            let duration = self.pool_durations.get(&path).copied();
+            let type_label = match media_type {
+                rustcut::model::AssetType::Video => "video",
+                rustcut::model::AssetType::Audio => "audio",
+                rustcut::model::AssetType::Image => "image",
+                rustcut::model::AssetType::Text => "text",
+                rustcut::model::AssetType::Generated => "generated",
+                rustcut::model::AssetType::Compound => "compound",
+                rustcut::model::AssetType::Lottie => "lottie",
+            };
+            let meta = match duration {
+                Some(secs) => {
+                    let total = secs.round() as u64;
+                    if total >= 60 {
+                        format!("{} · {}:{:02}", type_label, total / 60, total % 60)
+                    } else {
+                        format!("{} · 0:{:02}", type_label, total)
+                    }
+                }
+                None => type_label.to_string(),
+            };
+            column = column.child(
+                div()
+                    .id(format!("media-{}", name))
+                    .w_full()
+                    .p_2()
+                    .rounded(px(12.0))
+                    .bg(theme.secondary.opacity(0.82))
+                    .border_1()
+                    .border_color(theme.border.opacity(0.55))
+                    .overflow_hidden()
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .items_center()
+                            .when_some(poster.clone(), |row, source| {
+                                row.child(
+                                    div()
+                                        .w(px(68.0))
+                                        .h(px(40.0))
+                                        .flex_none()
+                                        .rounded(px(8.0))
+                                        .overflow_hidden()
+                                        .bg(theme.background)
+                                        .child(
+                                            img(source)
+                                                .w(px(68.0))
+                                                .h(px(40.0))
+                                                .rounded(px(8.0))
+                                                .object_fit(gpui::ObjectFit::Cover),
+                                        ),
+                                )
+                            })
+                            .when(poster.is_none(), |row| {
+                                row.child(
+                                    div()
+                                        .w(px(40.0))
+                                        .h(px(40.0))
+                                        .flex_none()
+                                        .rounded(px(10.0))
+                                        .bg(theme.accent.opacity(0.15))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_color(theme.ring)
+                                        .child(if media_type == rustcut::model::AssetType::Audio {
+                                            KitIconName::Music
+                                        } else {
+                                            KitIconName::Image
+                                        }),
+                                )
+                            })
                             .child(
-                                h_flex()
-                                    .w_full()
-                                    .gap_2()
-                                    .items_center()
-                                    .when_some(poster, |row, source| {
-                                        let dur = self.pool_durations.get(&path).copied();
-                                        row.child(
-                                            div()
-                                                .w(px(64.0))
-                                                .h(px(36.0))
-                                                .flex_none()
-                                                .child(
-                                                    img(source)
-                                                        .w(px(64.0))
-                                                        .h(px(36.0))
-                                                        .rounded(px(7.0))
-                                                        .object_fit(gpui::ObjectFit::Cover),
-                                                )
-                                                // CapCut-style duration chip
-                                                // pinned to the thumbnail corner
-                                                .when_some(dur, |wrap, secs| {
-                                                    let total = secs.round() as u64;
-                                                    wrap.child(
-                                                        div()
-                                                            .absolute()
-                                                            .right(px(1.0))
-                                                            .bottom(px(1.0))
-                                                            .px(px(2.0))
-                                                            .rounded(px(5.0))
-                                                            .bg(hsla(0.0, 0.0, 0.0, 0.65))
-                                                            .text_color(theme.foreground.opacity(0.88))
-                                                            .child(if total >= 60 {
-                                                                format!("{}:{:02}", total / 60, total % 60)
-                                                            } else {
-                                                                format!("0:{:02}", total)
-                                                            }),
-                                                    )
-                                                }),
-                                        )
-                                    })
+                                v_flex()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .gap(px(1.0))
                                     .child(
                                         div()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .overflow_hidden()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.foreground)
                                             .whitespace_nowrap()
-                                            // no-poster rows (audio, lottie)
-                                            // carry the duration inside the
-                                            // name text itself: a trailing
-                                            // child would be pushed off the
-                                            // rail because flex does not
-                                            // squeeze the label below its
-                                            // content width
-                                            .child({
-                                                let visual = matches!(media_type, rustcut::model::AssetType::Video | rustcut::model::AssetType::Image);
-                                                match (!visual).then(|| self.pool_durations.get(&path)).flatten() {
-                                                    Some(secs) => {
-                                                        let total = secs.round() as u64;
-                                                        if total >= 60 {
-                                                            format!("{name} · {}:{:02}", total / 60, total % 60)
-                                                        } else {
-                                                            format!("{name} · 0:{:02}", total)
-                                                        }
-                                                    }
-                                                    None => name,
-                                                }
-                                            }),
+                                            .overflow_hidden()
+                                            .child(name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(theme.muted_foreground)
+                                            .child(meta),
                                     ),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.add_media_at_playhead(&path, media_type, cx);
-                                }),
                             ),
-                    );
-                }
-            }
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.add_media_at_playhead(&path, media_type, cx);
+                        }),
+                    ),
+            );
         }
-        // bundled procedural libraries (OpenCut-style quick SFX/stickers):
-        // license-free generated assets, click to drop at the playhead
-        for (dir_env, dir_fallback, header, ext, media_type, mark) in [
+
+        for (dir_env, dir_fallback, header, ext, media_type, track_kind, icon) in [
             (
                 "RUSTCUT_SOUNDS_DIR",
                 "assets/sounds",
                 "SOUNDS",
                 "wav",
                 rustcut::model::AssetType::Audio,
-                "♪ ",
+                rustcut::model::TrackKind::Audio,
+                KitIconName::Music,
             ),
             (
                 "RUSTCUT_STICKERS_DIR",
@@ -6757,7 +7676,8 @@ impl Studio {
                 "STICKERS",
                 "png",
                 rustcut::model::AssetType::Image,
-                "✦ ",
+                rustcut::model::TrackKind::Sticker,
+                KitIconName::Star,
             ),
         ] {
             let lib_dir = std::env::var(dir_env)
@@ -6778,44 +7698,68 @@ impl Studio {
                     column = column.child(
                         div()
                             .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.muted_foreground)
-                            .pt_2()
+                            .pt_3()
                             .child(header),
                     );
+                    let compact_rows = self.media_bin_width() < 210.0;
+                    let cell_width = ((self.media_bin_width() - 36.0) / 2.0).max(44.0);
+                    let mut grid = h_flex().w_full().flex_wrap().gap_1();
                     for item in items {
                         let name = item
                             .file_stem()
                             .map(|n| n.to_string_lossy().into_owned())
                             .unwrap_or_else(|| "item".into());
                         let path = item.to_string_lossy().into_owned();
-                        column = column.child(
+                        grid = grid.child(
                             div()
                                 .id(format!("lib-{}-{}", ext, name))
-                                .w_full()
-                                .px_2()
-                                .py_1()
-                                .rounded(px(9.0))
-                                .bg(theme.secondary)
+                                .when(compact_rows, |el| {
+                                    el.w(px(28.0)).h(px(28.0)).flex().items_center().justify_center()
+                                })
+                                .when(!compact_rows, |el| {
+                                    el.w(px(cell_width)).px_2().py(px(6.0))
+                                })
+                                .rounded(px(10.0))
+                                .bg(theme.secondary.opacity(0.62))
                                 .text_xs()
                                 .text_color(theme.secondary_foreground)
                                 .overflow_hidden()
-                                .child(format!("{}{}", mark, name))
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(icon)
+                                        .when(!compact_rows, |row| {
+                                            row.child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w(px(0.0))
+                                                    .whitespace_nowrap()
+                                                    .overflow_hidden()
+                                                    .child(name.clone()),
+                                            )
+                                        }),
+                                )
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, _, _, cx| {
-                                        this.add_media_at_playhead(
+                                        this.add_media_at_playhead_to(
                                             &path,
                                             media_type,
+                                            Some(track_kind),
                                             cx,
                                         );
                                     }),
                                 ),
                         );
                     }
+                    column = column.child(grid);
                 }
             }
         }
-        column
+        column.into_any_element()
     }
 
     fn preview_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -6835,7 +7779,7 @@ impl Studio {
         v_flex()
             .h_full()
             .w_full()
-            .bg(gpui::black())
+            .bg(theme.background)
             .on_prepaint(move |bounds, _window, cx| {
                 preview_entity.update(cx, |state, _| {
                     state.preview_bounds = Some(bounds);
@@ -6850,6 +7794,7 @@ impl Studio {
                     .items_center()
                     .justify_center()
                     .overflow_hidden()
+                    .p_3()
                     // first-run guidance: with no media the preview is a
                     // black void — tell the user what to do instead
                     .when(self.preview.is_none(), |el| {
@@ -6952,6 +7897,7 @@ impl Studio {
                                 )
                                 .child(
                                     img(image)
+                                        .rounded(px(10.0))
                                         .object_fit(ObjectFit::Contain)
                                         .w(px(img_w))
                                         .h(px(img_h)),
@@ -7061,52 +8007,21 @@ impl Studio {
             .child(
                 h_flex()
                     .w_full()
-                    .min_h(px(38.0))
-                    .flex_wrap()
-                    .px_2()
+                    .min_h(px(48.0))
+                    .px_3()
                     .items_center()
                     .gap_2()
-                    .bg(theme.secondary)
+                    .bg(theme.title_bar)
                     .border_t_1()
                     .border_color(theme.border)
                     .child(
-                        Button::new("transport-back")
-                            .label("|◀")
-                            .ghost()
-                            .tooltip("go to start")
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.scrub_to(0.0, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("transport-play")
-                            .icon(if self.playing {
-                                IconName::Pause
-                            } else {
-                                IconName::Play
-                            })
-                            .tooltip("play / pause (space)")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.playing = !this.playing;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("transport-end")
-                            .label("▶|")
-                            .ghost()
-                            .tooltip("go to end")
-                            .small()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.scrub_to(duration, cx);
-                            })),
-                    )
-                    .child(
                         div()
-                            .text_sm()
+                            .w(px(156.0))
+                            .px_2()
+                            .py_1()
+                            .rounded(px(9.0))
+                            .bg(theme.secondary)
+                            .text_xs()
                             .text_color(theme.secondary_foreground)
                             .child(format!(
                                 "{} / {}",
@@ -7114,157 +8029,134 @@ impl Studio {
                                 format_timecode(duration, frame_rate),
                             )),
                     )
-                    .child(
-                        Button::new("compare-toggle")
-                            .label(if self.compare_view { "A/B on" } else { "A/B" })
-                            .tooltip("compare original vs graded")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_compare(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("add-video-track")
-                            .label("+video")
-                    .tooltip("add a video track above")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.add_track(rustcut::model::TrackKind::Video, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("add-text-clip")
-                            .label("+text")
-                    .tooltip("add a text title at the playhead")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.add_text_at_playhead(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("add-adjustment-clip")
-                            .label("+adj")
-                    .tooltip("add an adjustment layer — effects grade everything beneath")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.add_adjustment_at_playhead(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("add-audio-track")
-                            .label("+audio")
-                    .tooltip("add an audio track")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.add_track(rustcut::model::TrackKind::Audio, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("close-gap")
-                            .label("close gap")
-                    .tooltip("close the gap before the selected clip")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_gap_at_playhead(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("transport-split")
-                            .label("split")
-                            .ghost()
-                            .tooltip("split clip at playhead")
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.split_at_playhead(cx);
-                            })),
-                    )
-                    .child({
-                        let rate_label = format!("{}x", self.playback_rate);
-                        Button::new("playback-rate")
-                            .label(rate_label)
-                            .ghost()
-                            .tooltip("playback speed")
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.playback_rate = match this.playback_rate {
-                                    r if r < 0.75 => 1.0,
-                                    r if r < 1.25 => 1.5,
-                                    r if r < 1.75 => 2.0,
-                                    _ => 0.5,
-                                };
-                                if this.playing {
-                                    this.playback_anchor =
-                                        Some((std::time::Instant::now(), this.playhead));
-                                    if let Some(playback) = &this.audio_playback {
-                                        playback.set_speed(this.playback_rate as f32);
-                                    }
-                                }
-                                cx.notify();
-                            }))
-                    })
                     .child(div().flex_1())
                     .child(
-                        Button::new("zoom-out")
-                            .icon(IconName::Minus)
-                    .tooltip("zoom timeline out (-)")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.px_per_second = (this.px_per_second / 1.25).max(10.0);
-                                cx.notify();
-                            })),
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                Button::new("transport-back")
+                                    .icon(KitIconName::SkipBack)
+                                    .ghost()
+                                    .tooltip("go to start (home)")
+                                    .small()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.scrub_to(0.0, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("transport-play")
+                                    .icon(if self.playing {
+                                        IconName::Pause
+                                    } else {
+                                        IconName::Play
+                                    })
+                                    .tooltip("play / pause (space)")
+                                    .primary()
+                                    .rounded(ButtonRounded::Large)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.playing = !this.playing;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("transport-end")
+                                    .icon(KitIconName::SkipForward)
+                                    .ghost()
+                                    .tooltip("go to end (end)")
+                                    .small()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.scrub_to(duration, cx);
+                                    })),
+                            ),
                     )
+                    .child(div().flex_1())
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(format!("{:.0}px/s", self.px_per_second)),
-                    )
-                    .child(
-                        Button::new("zoom-in")
-                            .icon(IconName::Plus)
-                    .tooltip("zoom timeline in (=)")
-                            .ghost()
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.px_per_second = (this.px_per_second * 1.25).min(400.0);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("aspect-preset")
-                            .label(format!(
-                                "{}x{}",
-                                self.project().canvas.width,
-                                self.project().canvas.height,
-                            ))
-                            .tooltip("canvas aspect ratio")
-                            .ghost()
-                            .xsmall()
-                            // social-format presets like OpenCut/CapCut:
-                            // landscape 16:9, vertical 9:16, square 1:1,
-                            // portrait 4:5 — matched to 720p-class sizes
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.cycle_aspect(cx);
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(format!("{:.0}fps", frame_rate)),
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                Button::new("compare-toggle")
+                                    .label(if self.compare_view { "A/B on" } else { "A/B" })
+                                    .tooltip("compare original vs graded (ctrl-b)")
+                                    .ghost()
+                                    .xsmall()
+                                    .when(self.compare_view, |button| button.primary())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_compare(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("guide-toggle")
+                                    .label(match self.guide_mode {
+                                        1 => "thirds",
+                                        2 => "center",
+                                        3 => "safe",
+                                        _ => "guides",
+                                    })
+                                    .tooltip("cycle composition guides")
+                                    .ghost()
+                                    .xsmall()
+                                    .when(self.guide_mode > 0, |button| button.primary())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.guide_mode = (this.guide_mode + 1) % 4;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("loop-toggle")
+                                    .label("loop")
+                                    .tooltip("loop playback within in/out points (ctrl-l)")
+                                    .ghost()
+                                    .xsmall()
+                                    .when(self.loop_playback, |button| button.primary())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.loop_playback = !this.loop_playback;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child({
+                                let rate_label = format!("{}x", self.playback_rate);
+                                Button::new("playback-rate")
+                                    .label(rate_label)
+                                    .ghost()
+                                    .tooltip("playback speed")
+                                    .xsmall()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.playback_rate = match this.playback_rate {
+                                            r if r < 0.75 => 1.0,
+                                            r if r < 1.25 => 1.5,
+                                            r if r < 1.75 => 2.0,
+                                            _ => 0.5,
+                                        };
+                                        if this.playing {
+                                            this.playback_anchor =
+                                                Some((std::time::Instant::now(), this.playhead));
+                                            if let Some(playback) = &this.audio_playback {
+                                                playback.set_speed(this.playback_rate as f32);
+                                            }
+                                        }
+                                        cx.notify();
+                                    }))
+                            }),
                     ),
             )
     }
 
     fn inspector(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let inspector_subtitle = self
+            .selected_clip
+            .as_deref()
+            .and_then(|id| self.project().find_clip(id))
+            .map(|(_, clip)| {
+                if clip.name.is_empty() {
+                    "selected clip".to_string()
+                } else {
+                    clip.name.clone()
+                }
+            })
+            .unwrap_or_else(|| "nothing selected".into());
         let mut column = v_flex()
             .id("inspector")
             .w(px(self.inspector_width()))
@@ -7273,8 +8165,8 @@ impl Studio {
             .bg(theme.sidebar)
             .border_l_1()
             .border_color(theme.border)
-            .p_2()
-            .gap_2()
+            .p_3()
+            .gap_3()
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 if let Some((h_clip, h_track, h_point, h_idx)) = this.dragging_kf_handle.clone() {
                     let bounds_key = format!("{}:{}", h_clip, h_track);
@@ -7427,11 +8319,47 @@ impl Studio {
                 }),
             )
             .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child("INSPECTOR"),
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(px(30.0))
+                            .h(px(30.0))
+                            .rounded(px(10.0))
+                            .bg(theme.accent.opacity(0.18))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(IconName::Inspector),
+                    )
+                    .child(
+                        v_flex()
+                            .gap(px(0.0))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Inspector"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .child(inspector_subtitle),
+                            ),
+                    ),
             );
+        let inspector_heading = |title: &'static str| {
+            div()
+                .pt_2()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.muted_foreground)
+                .child(title)
+        };
         if self.multi_selection.len() > 1 {
             // multi-clip operations: nest into a compound, or treat the
             // selection as multicam angles — group them or align their
@@ -7557,6 +8485,7 @@ impl Studio {
                 // the clip name doubles as the rename editor — type and the
                 // clip is renamed on every change
                 let _ = clip_name;
+                column = column.child(inspector_heading("CLIP"));
                 column = column.child(Input::new(&self.rename_input).small().w_full());
                 if clip.text_content.is_some() {
                     column = column.child(Input::new(&self.text_input).small().w_full());
@@ -7604,13 +8533,19 @@ impl Studio {
                         for color in colors {
                             let clip_id_c = clip_id_ts3.clone();
                             let color_string = color.to_string();
+                            let swatch = ui_color(color);
+                            let active = clip.text_style.as_ref().map(|style| style.color == color).unwrap_or(false);
                             color_row = color_row.child(
-                                Button::new(format!("tcol-{}", color))
-                                    .label("●")
-                                    .xsmall()
-                                    .ghost()
-                                    .text_color(ui_color(color))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                div()
+                                    .w(px(16.0))
+                                    .h(px(16.0))
+                                    .rounded_full()
+                                    .bg(swatch)
+                                    .border_2()
+                                    .border_color(if active { theme.ring } else { theme.border })
+                                    .cursor_pointer()
+                                    .hover(|el| el.border_color(theme.ring))
+                                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                         if let Some((_, clip)) = this
                                             .project()
                                             .find_clip(&clip_id_c)
@@ -7698,6 +8633,7 @@ impl Studio {
                         column = column.child(style_row);
                     }
                 }
+                column = column.child(inspector_heading("APPEARANCE & MIX"));
                 if !is_audio_clip {
                     column = column.child(
                         v_flex()
@@ -7730,6 +8666,7 @@ impl Studio {
                         .text_color(theme.muted_foreground)
                         .child(clip_info),
                 );
+                column = column.child(inspector_heading("TIMING"));
                 let clip_id_speed = clip_id.clone();
                 let mut speed_row = h_flex().flex_wrap().gap_1().items_center().child(
                     div()
@@ -7781,6 +8718,7 @@ impl Studio {
                     );
                 }
                 column = column.child(speed_row);
+                column = column.child(inspector_heading("CLIP STATE"));
                 let clip_id_er = clip_id.clone();
                 let clip_id_er2 = clip_id.clone();
                 let enabled = clip.enabled;
@@ -7981,12 +8919,16 @@ impl Studio {
                         let hex_string = hex.to_string();
                         let active = clip.color.as_deref() == Some(hex);
                         swatch_row = swatch_row.child(
-                            Button::new(format!("clipcol-{}", hex.trim_start_matches('#')))
-                                .label(if active { "◉" } else { "●" })
-                                .xsmall()
-                                .ghost()
-                                .text_color(ui_color(hex))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            div()
+                                .w(px(16.0))
+                                .h(px(16.0))
+                                .rounded_full()
+                                .bg(ui_color(hex))
+                                .border_2()
+                                .border_color(if active { theme.ring } else { theme.border })
+                                .cursor_pointer()
+                                .hover(|el| el.border_color(theme.ring))
+                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                                     if let Some((_, clip)) = this
                                         .project()
                                         .find_clip(&clip_id_sw)
@@ -8015,7 +8957,7 @@ impl Studio {
                         .text_xs()
                         .pt_2()
                         .text_color(theme.muted_foreground)
-                        .child("ai tools"),
+                        .child("AI TOOLS"),
                 )
                 .child(
                     h_flex()
@@ -8171,6 +9113,7 @@ impl Studio {
                     );
                     }
                 }
+                column = column.child(inspector_heading("TRANSITIONS"));
                 // transitions
                 let clip_id_tr = clip_id.clone();
                 let current_transition = clip.transition_out.clone();
@@ -8190,7 +9133,7 @@ impl Studio {
                             )
                             .child(
                                 Button::new("tr-dur-minus")
-                                    .label("-")
+                                    .icon(IconName::Minus)
                                     .xsmall()
                                     .ghost()
                                     .on_click(cx.listener({
@@ -8211,7 +9154,7 @@ impl Studio {
                             )
                             .child(
                                 Button::new("tr-dur-plus")
-                                    .label("+")
+                                    .icon(IconName::Plus)
                                     .xsmall()
                                     .ghost()
                                     .on_click(cx.listener({
@@ -8232,7 +9175,7 @@ impl Studio {
                             )
                             .child(
                                 Button::new("rm-transition")
-                                    .icon(IconName::Minus)
+                                    .icon(KitIconName::X)
                                     .xsmall()
                                     .ghost()
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -8250,12 +9193,18 @@ impl Studio {
                 // visual transitions are meaningless on audio-only clips
                 if !is_audio_clip {
                 column = column.child(
-                    div()
-                        .text_xs()
-                        .pt_2()
-                        .text_color(theme.muted_foreground)
-                        .child("add transition"),
+                    Button::new("toggle-transition-picker")
+                        .icon(if self.show_transition_picker { KitIconName::ChevronDown } else { KitIconName::ChevronRight })
+                        .label(if self.show_transition_picker { "hide transition browser" } else { "add transition" })
+                        .ghost()
+                        .xsmall()
+                        .w_full()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_transition_picker = !this.show_transition_picker;
+                            cx.notify();
+                        })),
                 );
+                if self.show_transition_picker {
                 let mut tr_list = v_flex()
                     .gap_1()
                     .id("tr-add-list")
@@ -8285,6 +9234,8 @@ impl Studio {
                 }
                 column = column.child(tr_list);
                 }
+                }
+                column = column.child(inspector_heading("ANIMATION"));
                 // animation presets — one-click synthesized keyframe moves;
                 // visual motion only, pointless on audio clips
                 if !is_audio_clip {
@@ -8706,11 +9657,8 @@ impl Studio {
                 column = column.child(
                     div().pt_2().child(
                         Button::new("kf-section-toggle")
-                            .label(if self.kf_section_open {
-                                "keyframes at playhead ▾"
-                            } else {
-                                "keyframes at playhead ▸"
-                            })
+                            .icon(if self.kf_section_open { KitIconName::ChevronDown } else { KitIconName::ChevronRight })
+                            .label("keyframes at playhead")
                             .xsmall()
                             .ghost()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -8751,7 +9699,7 @@ impl Studio {
                             .items_center()
                             .child(
                                 Button::new(format!("kf-{}", property))
-                                    .label("◆")
+                                    .icon(KitIconName::Diamond)
                                     .xsmall()
                                     .ghost()
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -9019,6 +9967,7 @@ impl Studio {
                             .child(graph),
                     );
                 }
+                column = column.child(inspector_heading("TRANSFORM"));
                 // transform steppers: position / scale / rotation
                 // spatial transform / blend / crop are pixel operations —
                 // hidden for audio-only clips
@@ -9271,6 +10220,7 @@ impl Studio {
                 }
                 column = column.child(mask_row);
                 }
+                column = column.child(inspector_heading("EFFECTS"));
                 column = column.child(
                     div()
                         .text_xs()
@@ -9427,7 +10377,7 @@ impl Studio {
                             let kf_property_click = kf_property.clone();
                             row = row.child(
                                 Button::new(format!("fxkf-{}-{}", effect_id_p, key_name))
-                                    .label("◆")
+                                    .icon(KitIconName::Diamond)
                                     .xsmall()
                                     .when(has_kf, |button| button.primary())
                                     .when(!has_kf, |button| button.ghost())
@@ -9552,11 +10502,18 @@ impl Studio {
                     column = column.child(voice_row);
                 }
                 column = column.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child("add effect"),
+                    Button::new("toggle-effect-picker")
+                        .icon(if self.show_effect_picker { KitIconName::ChevronDown } else { KitIconName::ChevronRight })
+                        .label(if self.show_effect_picker { "hide effect browser" } else { "add effect" })
+                        .ghost()
+                        .xsmall()
+                        .w_full()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_effect_picker = !this.show_effect_picker;
+                            cx.notify();
+                        })),
                 );
+                if self.show_effect_picker {
                 let mut add_grid = v_flex().gap_1().id("fx-add-list").max_h(px(180.0)).overflow_y_scroll();
                 let effect_kinds = if clip.asset.media_type == rustcut::model::AssetType::Audio {
                     rustcut::model::EffectKind::all_audio()
@@ -9579,7 +10536,7 @@ impl Studio {
                                         id: format!("fx-{}", uuid_like()),
                                         kind: kind.clone(),
                                         enabled: true,
-                                        params: serde_json::json!({}),
+                                        params: rustcut::model::Effect::default_params(&kind),
                                     });
                                     this.execute(
                                         Command::SetEffects {
@@ -9593,33 +10550,52 @@ impl Studio {
                     );
                 }
                 column = column.child(add_grid);
+                }
             }
         } else {
-            // empty state: orient new users instead of leaving dead space —
-            // the shortcuts people reach for first in every NLE
             let hints = [
-                ("click a clip", "select and edit it here"),
+                ("click", "select a clip"),
                 ("space", "play / pause"),
                 ("s", "split at playhead"),
                 ("?", "all shortcuts"),
             ];
-            let mut empty = v_flex().gap_2();
+            let mut empty = v_flex()
+                .gap_3()
+                .p_3()
+                .rounded(px(14.0))
+                .bg(theme.secondary.opacity(0.68))
+                .border_1()
+                .border_color(theme.border.opacity(0.65));
             empty = empty.child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .child("select a clip in the timeline"),
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Clip controls appear here"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child("Select anything in the timeline to edit transform, effects, animation, audio and captions without hunting through menus."),
+                    ),
             );
             for (key, action) in hints {
                 empty = empty.child(
                     h_flex()
-                        .flex_wrap()
                         .gap_2()
+                        .items_center()
                         .child(
                             div()
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .rounded(px(6.0))
+                                .bg(theme.background)
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme.foreground)
+                                .text_color(theme.ring)
                                 .child(key.to_string()),
                         )
                         .child(
@@ -9630,9 +10606,186 @@ impl Studio {
                         ),
                 );
             }
+            empty = empty.child(
+                Button::new("empty-add-title")
+                    .icon(IconName::Plus)
+                    .label(if self.window_width < 760.0 { "+ title" } else { "Add a title at the playhead" })
+                    .small()
+                    .w_full()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.add_text_at_playhead(cx);
+                    })),
+            );
             column = column.child(empty);
         }
-        column
+        column.into_any_element()
+    }
+
+    fn timeline_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let compact = self.window_width < 1000.0;
+        let ultra_compact = self.window_width < 850.0;
+        h_flex()
+            .w_full()
+            .h(px(38.0))
+            .px_2()
+            .items_center()
+            .gap_1()
+            .bg(theme.secondary)
+            .border_b_1()
+            .border_color(theme.border)
+            .when(!compact, |bar| {
+                bar.child(
+                    div()
+                        .px_1()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.muted_foreground)
+                        .child("TIMELINE"),
+                )
+            })
+            .child(
+                Button::new("add-video-track")
+                    .icon(KitIconName::Plus)
+                    .label(if compact { "+vid" } else { "+ video" })
+                    .tooltip("add a video track above")
+                    .ghost()
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.add_track(rustcut::model::TrackKind::Video, cx);
+                    })),
+            )
+            .child(
+                Button::new("add-text-clip")
+                    .icon(KitIconName::Type)
+                    .label(if compact { "+txt" } else { "+ text" })
+                    .tooltip("add a text title at the playhead")
+                    .ghost()
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.add_text_at_playhead(cx);
+                    })),
+            )
+            .child(
+                Button::new("add-adjustment-clip")
+                    .icon(KitIconName::Sparkles)
+                    .label(if compact { "+adj" } else { "+ adjust" })
+                    .tooltip("add an adjustment layer — effects grade everything beneath")
+                    .ghost()
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.add_adjustment_at_playhead(cx);
+                    })),
+            )
+            .child(
+                Button::new("add-audio-track")
+                    .icon(KitIconName::Music)
+                    .label(if compact { "+aud" } else { "+ audio" })
+                    .tooltip("add an audio track")
+                    .ghost()
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.add_track(rustcut::model::TrackKind::Audio, cx);
+                    })),
+            )
+            .child(div().w(px(1.0)).h(px(18.0)).bg(theme.border))
+            .child(
+                Button::new("transport-split")
+                    .icon(KitIconName::Scissors)
+                    .label("split")
+                    .ghost()
+                    .tooltip("split clip at playhead (s)")
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.split_at_playhead(cx);
+                    })),
+            )
+            .when(!compact, |bar| {
+                bar.child(
+                    Button::new("close-gap")
+                        .icon(KitIconName::FoldHorizontal)
+                        .label("close gap")
+                        .tooltip("close the gap before the selected clip")
+                        .ghost()
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_gap_at_playhead(cx);
+                        })),
+                )
+            })
+            .child(
+                Button::new("snap-toggle")
+                    .label(if ultra_compact {
+                        "snap"
+                    } else if self.snapping_enabled {
+                        "snap on"
+                    } else {
+                        "snap"
+                    })
+                    .tooltip("snap clips to edges, playhead and markers (n)")
+                    .ghost()
+                    .xsmall()
+                    .when(self.snapping_enabled, |button| button.primary())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.snapping_enabled = !this.snapping_enabled;
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_1())
+            .when(!ultra_compact, |bar| {
+                bar.child(
+                    Button::new("zoom-out")
+                        .icon(IconName::Minus)
+                        .tooltip("zoom timeline out (-)")
+                        .ghost()
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.px_per_second = (this.px_per_second / 1.25).max(10.0);
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                Button::new("zoom-fit")
+                    .icon(IconName::Maximize)
+                    .tooltip("zoom timeline to fit (ctrl-0)")
+                    .ghost()
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.zoom_timeline_to_fit();
+                        cx.notify();
+                    })),
+            )
+            .when(!ultra_compact, |bar| {
+                bar.child(
+                    Button::new("zoom-in")
+                        .icon(IconName::Plus)
+                        .tooltip("zoom timeline in (=)")
+                        .ghost()
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.px_per_second = (this.px_per_second * 1.25).min(400.0);
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                Button::new("aspect-preset")
+                    .icon(KitIconName::Ratio)
+                    .when(!compact, |button| {
+                        button.label(format!(
+                            "{}×{}",
+                            self.project().canvas.width,
+                            self.project().canvas.height,
+                        ))
+                    })
+                    .tooltip("canvas aspect ratio")
+                    .ghost()
+                    .xsmall()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.cycle_aspect(cx);
+                    })),
+            )
     }
 
     /// Timeline canvas: ruler, track headers, clip rectangles, playhead.
@@ -9646,6 +10799,7 @@ impl Studio {
     /// command executes once at pointer-up, not continuously during
     /// motion (visual feedback during the drag is ephemeral paint only).
     fn timeline(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let timeline_toolbar = self.timeline_toolbar(cx);
         let theme = cx.theme();
         let px_per_second = self.px_per_second;
         let scroll = self.timeline_scroll;
@@ -9825,13 +10979,13 @@ impl Studio {
                     tint
                 } else {
                     match clip.asset.media_type {
-                        AssetType::Video => hsla(0.0, 0.0, 0.115, 1.0),
-                        AssetType::Audio => hsla(0.0, 0.0, 0.085, 1.0),
-                        AssetType::Image => hsla(0.0, 0.0, 0.135, 1.0),
-                        AssetType::Text => hsla(0.0, 0.0, 0.120, 1.0),
-                        AssetType::Generated => hsla(0.0, 0.0, 0.125, 1.0),
-                        AssetType::Compound => hsla(0.0, 0.0, 0.100, 1.0),
-                        AssetType::Lottie => hsla(0.0, 0.0, 0.145, 1.0),
+                        AssetType::Video => hsla(0.56, 0.34, 0.27, 1.0),
+                        AssetType::Audio => hsla(0.39, 0.44, 0.25, 1.0),
+                        AssetType::Image => hsla(0.72, 0.30, 0.30, 1.0),
+                        AssetType::Text => hsla(0.12, 0.52, 0.30, 1.0),
+                        AssetType::Generated => hsla(0.49, 0.36, 0.27, 1.0),
+                        AssetType::Compound => hsla(0.62, 0.34, 0.28, 1.0),
+                        AssetType::Lottie => hsla(0.83, 0.32, 0.31, 1.0),
                     }
                 };
                 let selected = self.multi_selection.iter().any(|id| id == &clip.id)
@@ -10083,6 +11237,7 @@ impl Studio {
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.background)
+            .child(timeline_toolbar)
             .child(ruler)
             .child({
                 let rows_entity = cx.entity();
@@ -10093,7 +11248,6 @@ impl Studio {
                     let muted = track.muted;
                     let visible = track.visible;
                     let locked_t = track.locked;
-                    let track_solo = track.solo;
                     headers = headers.child(
                         v_flex()
                             .w_full()
@@ -10105,14 +11259,43 @@ impl Studio {
                             .border_color(theme.border)
                             .bg(theme.sidebar)
                             .child(
-                                div()
-                                    .flex_none()
+                                h_flex()
                                     .w_full()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .whitespace_nowrap()
-                                    .overflow_hidden()
-                                    .child(track.name.clone()),
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.secondary_foreground)
+                                            .whitespace_nowrap()
+                                            .overflow_hidden()
+                                            .child(track.name.clone()),
+                                    )
+                                    .child(
+                                        Button::new(format!("track-more-{}", track.id))
+                                            .icon(KitIconName::EllipsisVertical)
+                                            .tooltip("track actions")
+                                            .ghost()
+                                            .xsmall()
+                                            .on_click(cx.listener({
+                                                let track_id = track_id.clone();
+                                                move |this, event, _, cx| {
+                                                    let (x, y) = match event {
+                                                        ClickEvent::Mouse(mouse) => (
+                                                            mouse.up.position.x.into(),
+                                                            mouse.up.position.y.into(),
+                                                        ),
+                                                        _ => (140.0, 120.0),
+                                                    };
+                                                    this.track_menu = Some((x, y, track_id.clone()));
+                                                    cx.stop_propagation();
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    ),
                             )
                             .child(
                                 h_flex()
@@ -10121,7 +11304,7 @@ impl Studio {
                                     .items_center()
                                     .child(
                                 Button::new(format!("mute-{}", track.id))
-                                    .label(if muted { "M·" } else { "M" })
+                                    .icon(if muted { KitIconName::VolumeX } else { KitIconName::Volume2 })
                                     .tooltip("mute track audio")
                                     .xsmall()
                                     .when(muted, |b| b.primary())
@@ -10151,7 +11334,7 @@ impl Studio {
                             .when(track.kind != rustcut::model::TrackKind::Audio, |row| {
                                 row.child(
                                 Button::new(format!("vis-{}", track.id))
-                                    .label(if visible { "V" } else { "V·" })
+                                    .icon(if visible { KitIconName::Eye } else { KitIconName::EyeOff })
                                     .tooltip("show / hide track")
                                     .xsmall()
                                     .when(!visible, |b| b.primary())
@@ -10174,46 +11357,6 @@ impl Studio {
                                             );
                                         }
                                     })),
-                                )
-                            })
-                            .when(track.kind == rustcut::model::TrackKind::Audio, |row| {
-                                // podcast-style ducking: cycles off/light/medium/strong
-                                let track_id_duck = track_id.clone();
-                                let ducking = track.ducking;
-                                row.child(
-                                    Button::new(format!("duck-{}", track_id.clone()))
-                                        .label(if ducking > 0.000_001 {
-                                            format!("D{}", (ducking * 10.0).round() as i32)
-                                        } else {
-                                            "D".to_string()
-                                        })
-                                        .xsmall()
-                                        .when(ducking > 0.000_001, |b| b.primary())
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let current = this
-                                                .project()
-                                                .tracks
-                                                .iter()
-                                                .find(|t| t.id == track_id_duck)
-                                                .map(|t| t.ducking)
-                                                .unwrap_or(0.0);
-                                            let next = if current < 0.15 {
-                                                0.3
-                                            } else if current < 0.4 {
-                                                0.5
-                                            } else if current < 0.7 {
-                                                0.8
-                                            } else {
-                                                0.0
-                                            };
-                                            this.execute(
-                                                Command::SetTrackDucking {
-                                                    track_id: track_id_duck.clone(),
-                                                    amount: next,
-                                                },
-                                                cx,
-                                            );
-                                        })),
                                 )
                             })
                             .when(track.kind == rustcut::model::TrackKind::Audio, |row| {
@@ -10262,7 +11405,7 @@ impl Studio {
                             })
                             .child(
                                 Button::new(format!("lock-{}", track.id))
-                                    .label(if locked_t { "L·" } else { "L" })
+                                    .icon(if locked_t { KitIconName::Lock } else { KitIconName::LockOpen })
                                     .tooltip("lock track against edits")
                                     .xsmall()
                                     .when(locked_t, |b| b.primary())
@@ -10286,106 +11429,7 @@ impl Studio {
                                         }
                                     })),
                             )
-                            .child({
-                                // reorder tracks — overlay stacking order is
-                                // the visual z-order, so moving rows matters
-                                let track_id_up = track_id.clone();
-                                let track_id_down = track_id.clone();
-                                h_flex()
-                                    .child(
-                                        Button::new(format!("up-{}", track.id))
-                                            .label("▲")
-                                            .tooltip("move track up")
-                                            .xsmall()
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                let pos = this
-                                                    .project()
-                                                    .tracks
-                                                    .iter()
-                                                    .position(|t| t.id == track_id_up)
-                                                    .unwrap_or(0);
-                                                if pos > 0 {
-                                                    this.execute(
-                                                        Command::MoveTrack {
-                                                            track_id: track_id_up.clone(),
-                                                            new_index: pos - 1,
-                                                        },
-                                                        cx,
-                                                    );
-                                                }
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new(format!("down-{}", track.id))
-                                            .label("▼")
-                                            .tooltip("move track down")
-                                            .xsmall()
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                let pos = this
-                                                    .project()
-                                                    .tracks
-                                                    .iter()
-                                                    .position(|t| t.id == track_id_down)
-                                                    .unwrap_or(0);
-                                                let len = this.project().tracks.len();
-                                                if pos + 1 < len {
-                                                    this.execute(
-                                                        Command::MoveTrack {
-                                                            track_id: track_id_down.clone(),
-                                                            new_index: pos + 1,
-                                                        },
-                                                        cx,
-                                                    );
-                                                }
-                                            })),
-                                    )
-                            })
-                            .child({
-                                // duplicate the whole track with all clips —
-                                // the fastest way to build a variation of an
-                                // overlay or title lane
-                                let track_id_dup = track_id.clone();
-                                Button::new(format!("dup-{}", track.id))
-                                    .icon(IconName::Copy)
-                                    .tooltip("duplicate track")
-                                    .xsmall()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.execute(
-                                            Command::DuplicateTrack {
-                                                track_id: track_id_dup.clone(),
-                                                new_track_id: format!("track-{}", uuid_like()),
-                                            },
-                                            cx,
-                                        );
-                                        this.status = "track duplicated".into();
-                                    }))
-                            })
-                            .child(
-                                Button::new(format!("solo-{}", track.id))
-                                    .label(if track_solo { "S·" } else { "S" })
-                                    .tooltip("solo track — silence all others")
-                                    .xsmall()
-                                    .when(track_solo, |b| b.primary())
-                                    .on_click(cx.listener({
-                                        let track_id = track_id.clone();
-                                        move |this, _, _, cx| {
-                                            let current = this
-                                                .project()
-                                                .tracks
-                                                .iter()
-                                                .find(|t| t.id == track_id)
-                                                .map(|t| t.solo)
-                                                .unwrap_or(false);
-                                            this.execute(
-                                                Command::SetTrackSolo {
-                                                    track_id: track_id.clone(),
-                                                    solo: !current,
-                                                },
-                                                cx,
-                                            );
-                                        }
-                                    })),
-                            )
+
                             ),
                     );
                 }
@@ -10648,42 +11692,8 @@ impl Studio {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
-                            if let Some((x0, y0, x1, y1)) = this.marquee.take() {
-                                this.press_pos = None;
-                                // select every clip whose rect intersects the
-                                // rubber band, in timeline-local coordinates
-                                if let Some(bounds) = this.timeline_bounds {
-                                    let bx: f32 = bounds.origin.x.into();
-                                    let by: f32 = bounds.origin.y.into();
-                                    let (lx0, lx1) = ((x0 - bx).min(x1 - bx), (x0 - bx).max(x1 - bx));
-                                    let (ly0, ly1) = ((y0 - by).min(y1 - by), (y0 - by).max(y1 - by));
-                                    let t0 = ((lx0 + this.timeline_scroll) / px_per_second) as f64;
-                                    let t1 = ((lx1 + this.timeline_scroll) / px_per_second) as f64;
-                                    let row0 = (ly0 / 44.0).floor().max(0.0) as usize;
-                                    let row1 = (ly1 / 44.0).floor().max(0.0) as usize;
-                                    let mut picked = Vec::new();
-                                    for (ti, track) in this.project().tracks.iter().enumerate() {
-                                        if ti < row0.min(row1) || ti > row0.max(row1) {
-                                            continue;
-                                        }
-                                        for clip in &track.clips {
-                                            let c0 = clip.timeline_start;
-                                            let c1 = clip.timeline_start + clip.duration;
-                                            if c0 < t1 && c1 > t0 {
-                                                picked.push(clip.id.clone());
-                                            }
-                                        }
-                                    }
-                                    if !picked.is_empty() {
-                                        this.multi_selection = picked.clone();
-                                        this.selected_clip = picked.first().cloned();
-                                        this.status = format!("{} clips selected", picked.len()).into();
-                                    } else {
-                                        this.multi_selection.clear();
-                                        this.selected_clip = None;
-                                    }
-                                }
-                                cx.notify();
+                            if this.marquee.is_some() {
+                                this.finish_marquee_selection(cx);
                                 return;
                             }
                             this.press_pos = None;
@@ -10754,34 +11764,76 @@ impl Studio {
 
     fn status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let clips: usize = self.project().tracks.iter().map(|t| t.clips.len()).sum();
+        let summary = format!(
+            "{} clips · {:.1}s · {}×{}",
+            clips,
+            self.duration(),
+            self.project().canvas.width,
+            self.project().canvas.height,
+        );
+        let export_label = self.export_progress.as_ref().map(|progress| {
+            format!(
+                "{} {:.0}%",
+                progress.stage(),
+                progress.fraction() * 100.0
+            )
+        });
         h_flex()
             .w_full()
-            .h(px(24.0))
-            .px_2()
+            .h(px(28.0))
+            .px_3()
+            .gap_2()
             .items_center()
-            .bg(theme.secondary)
+            .bg(theme.title_bar)
             .border_t_1()
             .border_color(theme.border)
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(0.0))
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    // idle fallback: a completely empty bar reads as broken —
-                    // show the project summary until something happens
+                    .whitespace_nowrap()
+                    .overflow_hidden()
                     .child(if self.status.is_empty() {
-                        let clips: usize = self.project().tracks.iter().map(|t| t.clips.len()).sum();
-                        format!(
-                            "{} — {} clips, {:.1}s",
-                            self.project().name,
-                            clips,
-                            self.duration()
-                        )
-                        .into()
+                        format!("{} — {}", self.project().name, summary).into()
                     } else {
                         self.status.clone()
                     }),
             )
+            .when_some(export_label, |bar, label| {
+                bar.child(
+                    div()
+                        .px_2()
+                        .py(px(2.0))
+                        .rounded(px(7.0))
+                        .bg(theme.accent.opacity(0.18))
+                        .text_xs()
+                        .text_color(theme.ring)
+                        .child(format!("exporting · {label}")),
+                )
+                .child(
+                    Button::new("status-cancel-export")
+                        .label("cancel")
+                        .ghost()
+                        .xsmall()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.cancel_export(cx);
+                        })),
+                )
+            })
+            .when(self.export_progress.is_none(), |bar| {
+                bar.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .whitespace_nowrap()
+                        .child(summary),
+                )
+            })
     }
+
 }
 
 impl Render for Studio {
@@ -11167,9 +12219,10 @@ impl Render for Studio {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &EscapeBack, _, cx| {
-                if this.show_settings || this.show_help {
+                if this.show_settings || this.show_help || this.show_export {
                     this.show_settings = false;
                     this.show_help = false;
+                    this.show_export = false;
                 } else if this.context_menu.is_some() {
                     this.context_menu = None;
                 } else {
@@ -11281,6 +12334,12 @@ impl Render for Studio {
                     cx.notify();
                 }),
             )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.finish_marquee_selection(cx);
+                }),
+            )
             .child(self.title_bar(cx))
             .child(
                 h_flex()
@@ -11325,8 +12384,10 @@ impl Render for Studio {
             )
             .child(self.status_bar(cx))
             .child(self.render_context_menu(cx))
+            .child(self.render_track_menu(cx))
             .child(self.render_help_overlay(cx))
             .child(self.render_settings_overlay(cx))
+            .child(self.render_export_overlay(cx))
     }
 }
 

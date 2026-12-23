@@ -966,6 +966,9 @@ fn export_project_with_depth(
         result
     };
     let _ = fs::remove_dir_all(&work);
+    if matches!(&result, Err(ExportError::Cancelled)) {
+        let _ = fs::remove_file(&output);
+    }
     result
 }
 
@@ -1396,6 +1399,7 @@ fn export_inner(
             &visual_layers,
             &audio_clips,
             config,
+            cancelled.clone(),
         )?;
     }
 
@@ -4872,6 +4876,7 @@ fn apply_composite_pass(
     visual_layers: &[VisualLayer<'_>],
     audio_clips: &[(Clip, f64)],
     config: &ExportConfig,
+    cancelled: Option<Arc<AtomicBool>>,
 ) -> Result<(), ExportError> {
     let mut args = vec![
         "-hide_banner".into(),
@@ -5087,7 +5092,7 @@ fn apply_composite_pass(
     // duration.
     args.extend(["-t".into(), format_time(total_duration)]);
     args.push(output.to_string_lossy().into_owned());
-    run_ffmpeg(&args, "video/text compositing")
+    run_ffmpeg_cancelled(&args, "video/text compositing", cancelled)
 }
 
 fn speed_ramp_track(clip: &Clip) -> Option<crate::model::KeyframeTrack> {
@@ -7828,6 +7833,61 @@ fn run_ffmpeg(args: &[String], context: &str) -> Result<(), ExportError> {
     }
 }
 
+fn run_ffmpeg_cancelled(
+    args: &[String],
+    context: &str,
+    cancelled: Option<Arc<AtomicBool>>,
+) -> Result<(), ExportError> {
+    if std::env::var_os("RUSTCUT_FFMPEG_TRACE").is_some() {
+        eprintln!("ffmpeg[{context}]: {}", args.join(" "));
+    }
+    let mut child = Command::new("ffmpeg")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(ExportError::Spawn)?;
+    let mut stderr_pipe = child.stderr.take();
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        if let Some(pipe) = stderr_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buffer);
+        }
+        buffer
+    });
+    let mut was_cancelled = false;
+    loop {
+        if export_cancelled(cancelled.as_ref()) {
+            was_cancelled = true;
+            let _ = child.kill();
+            break;
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(error) => return Err(ExportError::Spawn(error)),
+        }
+    }
+    let status = child.wait().map_err(ExportError::Spawn)?;
+    let stderr = stderr_reader
+        .join()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .unwrap_or_default();
+    if was_cancelled {
+        return Err(ExportError::Cancelled);
+    }
+    if status.success() {
+        Ok(())
+    } else {
+        Err(ExportError::Ffmpeg {
+            context: context.into(),
+            stderr: summarize_ffmpeg_error(&stderr),
+        })
+    }
+}
+
+
 fn summarize_ffmpeg_error(stderr: &str) -> String {
     let lines: Vec<&str> = stderr.lines().collect();
     let meaningful: Vec<&str> = lines
@@ -7903,5 +7963,38 @@ fn tail(text: &str, max_bytes: usize) -> String {
         text.to_string()
     } else {
         text[text.len() - max_bytes..].to_string()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellable_ffmpeg_runner_kills_active_encode() {
+        let args = vec![
+            "-hide_banner".to_string(),
+            "-loglevel".to_string(),
+            "error".to_string(),
+            "-f".to_string(),
+            "lavfi".to_string(),
+            "-i".to_string(),
+            "color=c=red:size=64x64:rate=10".to_string(),
+            "-f".to_string(),
+            "null".to_string(),
+            "-".to_string(),
+        ];
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancel_writer = cancelled.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            cancel_writer.store(true, Ordering::Relaxed);
+        });
+        let started = std::time::Instant::now();
+        let result = run_ffmpeg_cancelled(&args, "cancellation test", Some(cancelled));
+        assert!(matches!(result, Err(ExportError::Cancelled)));
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "cancelled ffmpeg should be killed promptly"
+        );
     }
 }

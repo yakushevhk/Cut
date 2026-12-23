@@ -16,11 +16,11 @@ The bundled demo project is cut from real *Matrix* film-trailer footage — the 
 
 | Area | What it does |
 | --- | --- |
-| **Title bar** | New project, undo/redo, save, playback, export format/quality/resolution/passthrough/platform, settings, Export |
+| **Title bar** | Project identity, New/Open/Save, undo/redo, help, settings, and the primary Export action |
 | **Media bin** | Import files or drag-and-drop, screen recording, captions import/export, thumbnails, waveforms, proxies, built-in sounds and stickers — click to insert at the playhead |
 | **Preview** | Live composited playback, direct layer dragging, composition guides, looped ranges, A/B compare |
-| **Transport** | Frame navigation, timecode, track creation, split, playback rate, timeline zoom |
-| **Timeline** | Multitrack editing with filmstrips, waveforms, transition diamonds, keyframe dots, markers, and snapping |
+| **Transport** | Centered playback controls, timecode, playback rate, looping, composition guides, and A/B compare |
+| **Timeline** | Editing toolbar plus multitrack lanes with filmstrips, waveforms, transition diamonds, keyframe dots, markers, snapping, zoom, and aspect controls |
 | **Inspector** | Type-aware clip controls — video, audio, and text clips each expose only the controls that apply to them |
 | **Status bar** | Command results, validation errors, background tasks, autosave and export progress |
 
@@ -54,7 +54,7 @@ Useful preview behaviors:
 
 ![Inspector](screenshots/studio-inspector.webp)
 
-The inspector follows the selected clip and exposes, depending on clip type:
+The inspector follows the selected clip and groups controls into Clip, Appearance & Mix, Timing, Clip State, AI Tools, Transitions, Animation, Transform, and Effects sections. Transition and effect browsers stay collapsed until needed, so the common controls remain readable. Depending on clip type it exposes:
 
 - opacity, volume, and pan; speed presets with reverse, freeze, and pitch control
 - fit, fill, flow, and flip modes; clip color labels and renaming
@@ -74,7 +74,7 @@ Text clips support live content editing, font size, color, border, shadow, align
 
 ## Tracks and multicam
 
-Track headers provide mute (**M**), visibility (**V**), ducking and volume cycling on audio tracks (**D**), lock (**L**), reordering, duplication, and solo (**S**). Locking rejects edits on that track; solo isolates tracks in the audio mix.
+Track headers keep the everyday controls visible — mute, visibility, volume on audio tracks, and lock. The per-track **⋯** menu holds solo, ducking, reordering, and duplication. Locking rejects edits on that track; solo isolates tracks in the audio mix.
 
 Selected clips can be grouped as multicam angles — synchronized by audio and cut with number keys — or nested into compound clips that render recursively and open as nested projects.
 
@@ -86,7 +86,7 @@ The settings overlay holds canvas presets (16:9 720p/1080p, 9:16 vertical, 1:1 s
 
 ## Responsive layout
 
-The interface stays usable as the window narrows. Side panels shrink first, the media bin collapses to an 80 px rail, the transport wraps, and inspector rows wrap instead of clipping.
+The interface stays usable as the window narrows. Side panels shrink first, the media bin collapses to an 80 px rail, timeline and inspector rows wrap instead of clipping, and nonessential title-bar labels drop out.
 
 | 900 px | 700 px |
 | --- | --- |
@@ -100,7 +100,9 @@ The interface stays usable as the window narrows. Side panels shrink first, the 
 
 ## Export
 
-The title bar controls export interactively: format (mp4, webm, gif, mov, mp3, wav, png), quality, resolution, passthrough/re-encode, and platform preset (custom, youtube, tiktok, x, archive). Export runs in the background with progress in the status bar. In/out points restrict the range; marker chapters and caption streams embed where the container supports them.
+The **Export** button opens a focused export dialog: format (mp4, webm, gif, mov, mp3, wav, png), quality, resolution, passthrough/re-encode, platform preset (custom, youtube, tiktok, x, archive), range, and master volume. Export runs in the background with progress and cancellation in the status bar. In/out points restrict the range; marker chapters and caption streams embed where the container supports them.
+
+![Export dialog](screenshots/studio-export.webp)
 
 For automation:
 
@@ -170,6 +172,6 @@ While running, Studio listens on `127.0.0.1:7899` for a line-oriented local cont
 printf 'scrub 5.2\nselect 5.2\nsplit\nundo\nexport\n' | nc -q 1 127.0.0.1 7899
 ```
 
-`state` dumps machine-checkable UI/project state to stderr. The full verb list — `play`, `pause`, `scrub`, `select`, `split`, `undo`, `redo`, `save`, `zoomfit`, `compare`, `guide`, `settings`, `help`, `export`, `copy`, `paste`, `transition`, `keyframe`, `effect`, `addtext`, `addtrack`, `markin`, `markout`, `removebg`, `cover`, `captionsexport`, and about seventy more — exists so interactive behavior can be smoke-tested end-to-end in a virtual display. See the source (`src/bin/studio/main.rs`, `handle_control_command`) for the authoritative list.
+`state` dumps machine-checkable UI/project state to stderr. The full verb list — `play`, `pause`, `scrub`, `select`, `split`, `undo`, `redo`, `save`, `zoomfit`, `compare`, `guide`, `settings`, `help`, `export`, `cancelexport`, `exportdialog`, `clearselection`, `copy`, `paste`, `transition`, `keyframe`, `effect`, `addtext`, `addtrack`, `markin`, `markout`, `removebg`, `cover`, `captionsexport`, and about seventy more — exists so interactive behavior can be smoke-tested end-to-end in a virtual display. See the source (`src/bin/studio/main.rs`, `handle_control_command`) for the authoritative list.
 
 See also the [CapCut feature audit](capcut-feature-audit.md) for the current parity matrix.

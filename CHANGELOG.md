@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.3.0 — Studio product redesign (2026-12-23)
+
+- The GPUI Studio interface is rebuilt around a cohesive dark slate design
+  system with layered panels, consistent radii, readable type, full Lucide
+  iconography, and a new Cut logo.
+- The workspace is simplified into clear product surfaces: a focused title
+  bar, card-based media library, centered playback transport, timeline editing
+  toolbar, streamlined track headers, sectional inspector, and centered
+  settings/help/export dialogs.
+- Timeline track chrome now keeps only everyday controls visible; solo,
+  ducking, reordering, and duplication live in a per-track action menu.
+- Inspector transition and effect browsers are collapsible, keeping common
+  clip editing compact while preserving the full effect and transition catalog.
+- Export is a dedicated modal workflow with format, quality, resolution,
+  platform, range, passthrough, and volume controls; running exports report
+  progress in the status bar and can be cancelled.
+- Context menus are icon-based, clamped inside the window, and include paste;
+  help and settings are modal references instead of fragile edge popovers.
+- Saving a new project now opens a Save As prompt instead of stopping at a
+  missing-path status message.
+- Export cancellation now also stops the long compositing pass and removes
+  the incomplete intermediate output instead of finishing the export anyway.
+- Newly added effects start with their editable default parameters, so the
+  inspector immediately exposes useful controls.
+- Marquee selection is finalized even when the scrollable timeline does not
+  receive the mouse-up event directly.
+- Built-in sticker insertion uses sticker tracks, and automatic track+clip
+  insertion is a single undoable action.
+- Narrow windows collapse the media library into a true icon rail instead of
+  clipping full-width cards.
+- Documentation and screenshots are updated for the redesigned interface.
+
 ## v0.2.2 — documentation and presentation polish (2026-12-22)
 
 - The README is rewritten as a product page: positioning, feature summary,

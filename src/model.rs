@@ -686,6 +686,86 @@ pub struct Effect {
     pub params: Value,
 }
 
+impl Effect {
+    /// Baseline editable parameters for a newly added effect. Effects start
+    /// near-neutral where they represent corrections, and at a visible but
+    /// conservative amount where they represent stylization.
+    pub fn default_params(kind: &EffectKind) -> Value {
+        match kind {
+            EffectKind::Brightness => serde_json::json!({"amount": 0.0}),
+            EffectKind::Contrast | EffectKind::Saturation | EffectKind::Gamma => {
+                serde_json::json!({"amount": 1.0})
+            }
+            EffectKind::Temperature => serde_json::json!({"kelvin": 6500.0, "mix": 1.0}),
+            EffectKind::Tint => serde_json::json!({"color": "#ffffff"}),
+            EffectKind::Blur => serde_json::json!({"sigma": 2.0}),
+            EffectKind::Sharpen => serde_json::json!({"amount": 1.0}),
+            EffectKind::HueRotate => serde_json::json!({"degrees": 90.0}),
+            EffectKind::Vignette => serde_json::json!({"angle": 0.7}),
+            EffectKind::Noise => serde_json::json!({"strength": 10.0}),
+            EffectKind::Pixelate => serde_json::json!({"size": 8.0}),
+            EffectKind::Stabilize => serde_json::json!({"range": 16.0}),
+            EffectKind::MotionBlur => serde_json::json!({"frames": 3.0}),
+            EffectKind::Lut => serde_json::json!({"path": ""}),
+            EffectKind::Echo => serde_json::json!({"delay": 120.0, "decay": 0.35}),
+            EffectKind::Compressor => {
+                serde_json::json!({"threshold": 0.3, "ratio": 4.0, "attack": 20.0, "release": 250.0})
+            }
+            EffectKind::Bass => serde_json::json!({"gain": 0.0, "frequency": 100.0}),
+            EffectKind::Treble => serde_json::json!({"gain": 0.0, "frequency": 3000.0}),
+            EffectKind::NoiseReduction => serde_json::json!({"amount": 12.0}),
+            EffectKind::NoiseGate => {
+                serde_json::json!({"threshold": 0.02, "attack": 12.0, "release": 120.0})
+            }
+            EffectKind::Deesser => serde_json::json!({"intensity": 0.45, "frequency": 6000.0}),
+            EffectKind::VoiceEnhance => serde_json::json!({"amount": 0.6}),
+            EffectKind::PitchShift => serde_json::json!({"semitones": 0.0}),
+            EffectKind::Reverb => serde_json::json!({"room": 0.45, "wet": 0.3}),
+            EffectKind::Chorus => serde_json::json!({"depth": 0.4, "speed": 0.6}),
+            EffectKind::Flanger => serde_json::json!({"depth": 2.0, "speed": 0.5, "feedback": 35.0}),
+            EffectKind::Tremolo => serde_json::json!({"frequency": 5.0, "depth": 0.5}),
+            EffectKind::Vibrato => serde_json::json!({"frequency": 5.0, "depth": 0.4}),
+            EffectKind::Distortion => serde_json::json!({"drive": 1.5, "threshold": 0.65}),
+            EffectKind::ParametricEq => serde_json::json!({"frequency": 1000.0, "gain": 0.0, "width": 1.0}),
+            EffectKind::StereoWidth => {
+                serde_json::json!({"delay": 20.0, "feedback": 0.3, "crossfeed": 0.3, "drymix": 0.8})
+            }
+            EffectKind::VideoDenoise => serde_json::json!({"strength": 4.0}),
+            EffectKind::Curves => {
+                serde_json::json!({"shadows": 0.0, "midtones": 0.0, "highlights": 0.0})
+            }
+            EffectKind::ColorBalance => {
+                serde_json::json!({"tone": "midtones", "red": 0.0, "green": 0.0, "blue": 0.0})
+            }
+            EffectKind::SelectiveColor => serde_json::json!({
+                "range": "reds", "cyan": 0.0, "magenta": 0.0, "yellow": 0.0, "black": 0.0
+            }),
+            EffectKind::CornerPin => serde_json::json!({
+                "x0": 0.0, "y0": 0.0, "x1": 1.0, "y1": 0.0,
+                "x2": 0.0, "y2": 1.0, "x3": 1.0, "y3": 1.0
+            }),
+            EffectKind::ChromaticAberration => serde_json::json!({"horizontal": 2.0, "vertical": 0.0}),
+            EffectKind::Mirror => serde_json::json!({"mode": "horizontal"}),
+            EffectKind::LensDistortion => serde_json::json!({"k1": 0.0, "k2": 0.0}),
+            EffectKind::SkinSmooth => {
+                serde_json::json!({"radius": 1.6, "strength": 0.65, "threshold": 8.0})
+            }
+            EffectKind::Amplify => serde_json::json!({"radius": 2.0, "factor": 2.0}),
+            EffectKind::CameraShake => serde_json::json!({"amount": 0.5}),
+            EffectKind::Emboss => serde_json::json!({"amount": 1.0}),
+            EffectKind::Scanlines => serde_json::json!({"amount": 0.4}),
+            EffectKind::AudioEcho => serde_json::json!({"delay": 180.0, "decay": 0.4, "wet": 0.5}),
+            EffectKind::Bitcrusher => serde_json::json!({"bits": 6.0}),
+            EffectKind::EdgeDetect => serde_json::json!({"low": 0.1, "high": 0.4}),
+            EffectKind::Posterize => serde_json::json!({"colors": 8.0}),
+            EffectKind::ChromaKey => serde_json::json!({
+                "color": "green", "similarity": 0.3, "blend": 0.1, "spill": 0.5
+            }),
+            _ => serde_json::json!({}),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum EffectKind {
@@ -1365,4 +1445,20 @@ fn validate_clip(clip: &Clip) -> Result<(), ValidationError> {
         return Err(invalid("asset path or text content must not be empty"));
     }
     Ok(())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effect_defaults_include_editable_parameters() {
+        let brightness = Effect::default_params(&EffectKind::Brightness);
+        assert!(brightness.get("amount").is_some());
+        let blur = Effect::default_params(&EffectKind::Blur);
+        assert!(blur.get("sigma").is_some());
+        let eq = Effect::default_params(&EffectKind::ParametricEq);
+        assert!(eq.get("frequency").is_some());
+    }
 }

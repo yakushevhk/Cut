@@ -24,6 +24,8 @@ The editing model is inspired by what was reverse-engineered from CapCut, but Cu
 
 The repository ships with a 12-second demo cut from real *Matrix* film-trailer footage — dissolve transitions, a rounded picture-in-picture inset, animated titles, keyframes, the original trailer sound, and a synth bed — so every feature below can be opened, played, and exported immediately. Rights notes: [`examples/demo/CREDITS.md`](examples/demo/CREDITS.md).
 
+Studio's interface is organized like a modern desktop editor rather than a wall of controls: media on the left, a large preview with centered playback in the middle, contextual clip controls on the right, and a compact multitrack timeline underneath. Advanced transition, effect, track, and export options stay one click away without crowding the default editing flow.
+
 ## Inside the editor
 
 | Clip inspector | Text and keyframes |
@@ -46,7 +48,7 @@ Linux is the verified platform. Install Rust stable, FFmpeg, and the native deve
 ```bash
 git clone https://github.com/yakushevhk/Cut.git
 cd Cut
-sudo apt-get install -y ffmpeg pkg-config libasound2-dev cmake g++ libclang-dev \
+sudo apt-get install -y ffmpeg pkg-config fonts-inter libasound2-dev cmake g++ libclang-dev \
   libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb-xkb-dev \
   libxcb1-dev libxcb-util-dev libxcb-keysyms1-dev libxcb-image0-dev \
   libxcb-icccm4-dev libxcb-randr0-dev libxcb-xinerama0-dev libxcb-shape0-dev \

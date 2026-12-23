@@ -1,6 +1,6 @@
 [package]
 name = "rustcut"
-version = "0.2.2"
+version = "0.3.0"
 edition = "2024"
 default-run = "rustcut"
 description = "Clean-room open-source video editor — multitrack timeline, realtime streaming preview, visual keyframe editor, 72 effect kinds, motion tracking, auto-captions, FFmpeg export"
