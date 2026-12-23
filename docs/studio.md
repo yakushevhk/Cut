@@ -39,7 +39,7 @@ Every edit passes through the command engine: invalid operations are rejected wi
 
 ## Preview and playback
 
-Playback uses a persistent FFmpeg raw-video stream of the full composition — cuts, transitions, overlays, text, masks, effects, and nested compounds follow the same graph used for export. Pausing suspends the decoder instead of restarting it, and the playhead stays wall-clock accurate even when CPU rendering falls behind. Audio plays from a background-rendered project mix synchronized to the playhead; machines without an audio device degrade to video-only playback.
+Playback uses a persistent FFmpeg raw-video stream of the full composition — cuts, transitions, overlays, text, masks, effects, and nested compounds follow the same graph used for export. Pausing suspends the decoder instead of restarting it, and the playhead stays wall-clock accurate even when CPU rendering falls behind. Audio plays from a background-rendered project mix synchronized to the playhead; machines without an audio device degrade to video-only playback. Measured startup, playback, scrubbing, memory, and export characteristics are documented in [Benchmarks](benchmarks.md).
 
 Useful preview behaviors:
 

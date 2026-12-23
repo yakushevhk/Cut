@@ -1,0 +1,17 @@
+{
+  "schema_version": 2,
+  "id": "empty",
+  "name": "Empty project",
+  "canvas": {
+    "width": 1280,
+    "height": 720,
+    "background": "black"
+  },
+  "frame_rate": 30.0,
+  "master_volume": 1.0,
+  "master_keyframes": [],
+  "markers": [],
+  "cover_time": 0.0,
+  "media_pool": [],
+  "tracks": []
+}

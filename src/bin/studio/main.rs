@@ -396,6 +396,7 @@ struct Studio {
     export_platform: usize,
     scrubbing: bool,
     audio_playback: Option<rustcut::audio_playback::AudioPlayback>,
+    audio_retry_after: Option<std::time::Instant>,
     audio_mix_ready: bool,
     audio_mix_dirty: bool,
     _text_sub: Subscription,
@@ -571,6 +572,7 @@ impl Studio {
             export_size: 0,
             scrubbing: false,
             audio_playback: None,
+            audio_retry_after: None,
             audio_mix_ready: false,
             audio_mix_dirty: true,
             _text_sub: text_sub,
@@ -688,7 +690,15 @@ impl Studio {
                     // audio follows playback state
                     // audio plays only forward — reverse shuttle is silent,
                     // matching every NLE's J-key behavior
-                    if this.playing && this.playback_rate > 0.0 && this.audio_playback.is_none() {
+                    let audio_retry_due = this
+                        .audio_retry_after
+                        .map(|instant| instant <= std::time::Instant::now())
+                        .unwrap_or(true);
+                    if this.playing
+                        && this.playback_rate > 0.0
+                        && this.audio_playback.is_none()
+                        && audio_retry_due
+                    {
                         if this.audio_mix_dirty {
                             this.rebuild_audio_mix(cx);
                         } else {
@@ -814,13 +824,36 @@ impl Studio {
                             }
                             let mut streamed = false;
                             if let Some(stream) = &this.preview_stream {
-                                while let Ok((index, bytes)) = stream.try_recv() {
-                                    this.stream_frames.insert(index, bytes);
-                                }
                                 let fps = stream.frame_rate.max(1.0);
                                 let start = stream.start_time;
                                 let width = stream.width;
                                 let height = stream.height;
+                                // Pull only a small realtime lookahead from the
+                                // decoder. Draining every queued frame lets
+                                // ffmpeg render arbitrarily far into the future
+                                // at maximum CPU; leaving the bounded channel
+                                // full applies backpressure instead.
+                                let current_index =
+                                    ((this.playhead - start).max(0.0) * fps).floor() as u64;
+                                let lookahead_frames = (fps * 0.35).ceil() as u64;
+                                let wanted_through = current_index + lookahead_frames;
+                                loop {
+                                    let buffered_through = this
+                                        .stream_frames
+                                        .keys()
+                                        .next_back()
+                                        .copied()
+                                        .unwrap_or(0);
+                                    if buffered_through >= wanted_through {
+                                        break;
+                                    }
+                                    match stream.try_recv() {
+                                        Ok((index, bytes)) => {
+                                            this.stream_frames.insert(index, bytes);
+                                        }
+                                        Err(_) => break,
+                                    }
+                                }
                                 let cutoff = this.playhead - 0.75;
                                 this.stream_frames
                                     .retain(|index, _| start + *index as f64 / fps > cutoff);
@@ -1026,6 +1059,17 @@ impl Studio {
     }
 
     fn prefetch_preview_frames(&mut self, cx: &mut Context<Self>) {
+        // Normal-speed forward playback already has a persistent composited
+        // decode stream. Spawning the per-frame lookahead renderer alongside
+        // it duplicates the same compositing work in several concurrent
+        // ffmpeg processes; keep prefetching for paused/scrubbing workflows
+        // and for modes the stream cannot represent.
+        if self.playing
+            && (self.playback_rate - 1.0).abs() < 0.001
+            && !self.compare_view
+        {
+            return;
+        }
         // warm the frame cache just ahead of the playhead during playback —
         // sequential playback means the future frames are perfectly
         // predictable, so hiding the ffmpeg latency behind pipelining is the
@@ -6031,6 +6075,13 @@ impl Studio {
         if let Ok(playback) = rustcut::audio_playback::AudioPlayback::start(path, self.playhead) {
             playback.set_speed(self.playback_rate as f32);
             self.audio_playback = Some(playback);
+            self.audio_retry_after = None;
+        } else {
+            // Headless machines and VMs often have no audio device. Without
+            // a backoff every 33ms heartbeat reinitializes ALSA/PulseAudio,
+            // which is both noisy and measurably expensive during playback.
+            self.audio_retry_after =
+                Some(std::time::Instant::now() + Duration::from_secs(2));
         }
     }
 
@@ -12603,10 +12654,21 @@ fn filmstrip_frames_cached(path: &str) -> Option<(f64, Vec<Vec<u8>>)> {
     if !dir.exists() {
         return None;
     }
-    let duration = rustcut::media::probe_media_lenient(std::path::Path::new(path))
-        .map(|info| info.duration)
-        .unwrap_or(60.0);
-    let stride = (duration / 120.0).ceil().max(1.0);
+    let stride_file = dir.join("stride");
+    let stride = std::fs::read_to_string(&stride_file)
+        .ok()
+        .and_then(|text| text.trim().parse::<f64>().ok())
+        .filter(|stride| stride.is_finite() && *stride > 0.0)
+        .unwrap_or_else(|| {
+            // Caches written before the stride marker existed need one probe
+            // migration. New caches avoid spawning ffprobe in the render pass.
+            let duration = rustcut::media::probe_media_lenient(std::path::Path::new(path))
+                .map(|info| info.duration)
+                .unwrap_or(60.0);
+            let stride = (duration / 120.0).ceil().max(1.0);
+            let _ = std::fs::write(&stride_file, stride.to_string());
+            stride
+        });
     let mut frames = Vec::new();
     for index in 1..4096 {
         let file = dir.join(format!("f{:04}.jpg", index));
@@ -12653,6 +12715,7 @@ fn filmstrip_frames(path: &str, thumb_width: u32) -> Option<(f64, Vec<Vec<u8>>)>
     }
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).ok()?;
+    let _ = std::fs::write(dir.join("stride"), stride.to_string());
     let filter = format!("fps=1/{},scale={}:-2", stride as u32, thumb_width);
     let output_pattern = dir.join("f%04d.jpg").to_string_lossy().into_owned();
     let status = std::process::Command::new("ffmpeg")

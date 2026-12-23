@@ -147,9 +147,13 @@ The studio's playback path, and why it is shaped the way it is:
 - **Persistent stream first.** One long-lived ffmpeg decoder streams the
   full composition — transitions, overlays, text — as rawvideo through
   the same filter graph export uses, so playback cannot diverge from
-  output. Per-frame rendering remains as the fallback for random access:
-  scrubbing, reverse shuttle, accelerated playback and compare view,
-  where ordered streaming cannot serve the access pattern.
+  output. The consumer keeps only a small realtime lookahead, leaving the
+  bounded channel full enough to apply backpressure instead of letting the
+  decoder render arbitrarily far into the future. Per-frame rendering remains
+  as the fallback for random access: scrubbing, reverse shuttle, accelerated
+  playback and compare view, where ordered streaming cannot serve the access
+  pattern. That fallback is disabled during normal-speed forward playback so
+  it does not duplicate the persistent stream's compositing work.
 - **Positioning discipline.** ffmpeg's rawvideo muxer fills pts gaps by
   cloning the first frame, which used to freeze the head of the stream
   for seconds — every pipeline stage that introduces offset timestamps
@@ -160,8 +164,8 @@ The studio's playback path, and why it is shaped the way it is:
   catch-up at ~1.5x rather than risking wrong frames.
 - **Generation-based frame routing.** Preview requests race freely; a
   generation counter discards stale renders so the cache only fills
-  forward, and scrub-time dispatches render at reduced resolution while
-  resting frames render full.
+  forward. Random-access preview renders currently use half-resolution
+  preview scale to keep scrubbing interactive.
 - **Suspend/resume instead of restart.** Pausing SIGSTOPs the stream
   process and resuming SIGCONTs it — play/pause is instant and no decode
   position is lost. Rebuilds only happen on discontinuity (scrub, edit,

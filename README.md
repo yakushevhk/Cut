@@ -88,6 +88,7 @@ The command line does everything Studio can: import, validate, analyze, edit, pr
 | Document | What it covers |
 | --- | --- |
 | [Studio manual](docs/studio.md) | Interface tour, editing workflow, keyboard shortcuts, adaptive layout, export |
+| [Benchmarks](docs/benchmarks.md) | Startup time, CPU/RSS/PSS use, playback, scrubbing, export throughput, methodology |
 | [CLI reference](docs/cli.md) | Every command, export options, edit operations, captions, markers, interchange |
 | [Project JSON format](docs/project-format.md) | Schema, timing model, validation, portability, recovery semantics |
 | [Architecture](docs/architecture.md) | Preview/export pipeline, compositor, tracking, captioning internals |

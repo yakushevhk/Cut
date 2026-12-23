@@ -30,6 +30,16 @@
   insertion is a single undoable action.
 - Narrow windows collapse the media library into a true icon rail instead of
   clipping full-width cards.
+- Normal-speed playback no longer duplicates the persistent preview stream
+  with per-frame FFmpeg prefetch renders, and the stream applies realtime
+  backpressure instead of decoding arbitrarily far ahead.
+- Audio-output initialization now backs off after failure, so machines without
+  an audio device do not reinitialize ALSA/PulseAudio on every playback tick.
+- Filmstrip disk caches record their extraction stride, avoiding repeat
+  synchronous ffprobe work while rendering the timeline.
+- A reproducible Studio benchmark harness measures startup, idle, playback,
+  scrubbing, warm-idle, export throughput, CPU, RSS, and PSS; the methodology
+  and reference results are documented.
 - Documentation and screenshots are updated for the redesigned interface.
 
 ## v0.2.2 — documentation and presentation polish (2026-12-22)
