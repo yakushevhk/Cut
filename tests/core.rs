@@ -230,6 +230,13 @@ fn validates_ordered_non_overlapping_timeline() {
 }
 
 #[test]
+fn empty_timeline_is_editable_but_not_exportable() {
+    let project = Project::new("empty", "Empty", 1920, 1080, 30.0);
+    assert!(project.validate_for_edit().is_ok());
+    assert!(project.validate().is_err());
+}
+
+#[test]
 fn rejects_overlap() {
     let mut project = project();
     project.tracks[0].clips[1].timeline_start = 1.5;
@@ -2350,10 +2357,14 @@ fn gif_export_writes_palette_animation() {
     });
     project.validate().unwrap();
     let output = std::env::temp_dir().join(&unique).with_extension("gif");
-    let report = rustcut::render::export_gif_with_config(
+    // Studio exports through the cancellable entry point regardless of
+    // container; the GIF branch must still use the palette pipeline.
+    let report = rustcut::render::export_project_with_config_cancelled(
         &project,
         &output,
         &rustcut::render::ExportConfig::default(),
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        std::sync::Arc::new(rustcut::render::ExportProgress::default()),
     )
     .unwrap();
     assert_eq!(report.output, output);

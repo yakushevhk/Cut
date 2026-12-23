@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — Studio polishing pass
+
+- Projects with a saved cover frame now open at that representative frame, while blank projects start at zero; reopening a project reliably renders the frame even when an older preview render was still in flight.
+- Startup and File → New now use the same editable 1920×1080 blank project with video and audio lanes.
+- Text and clip-name inspector fields are labeled and stay synchronized across selection, control automation, and undo without creating no-op undo steps.
+- Help, settings, and export dialogs adapt to narrow windows; project switches close stale transient overlays.
+- Undo/redo toolbar buttons disable when there is no history, playback on an empty timeline explains why it cannot start, and empty exports show a warning plus a disabled action.
+- Export format choices are authoritative for missing or mismatched output extensions. GIF export through Studio now uses the correct two-pass palette pipeline with cancellation cleanup, and MP3 quality maps to 96k/160k/256k bitrate.
+- Export dialogs hide irrelevant controls for audio-only and still-image outputs; caption export refuses early when the timeline has no captions.
+- Narrow media libraries keep sound and sticker names legible, media rows ellipsize instead of clipping, and timeline clip labels use ellipsis rather than wrapping.
+- The shortcut reference now receives a bounded height, uses responsive column widths, wraps descriptions instead of clipping them, and scrolls correctly in compact windows.
+- `rustcut validate` now accepts structurally valid empty projects that Studio can edit, while export paths still reject empty timelines.
+
 ## v0.3.0 — Studio product redesign (2026-12-23)
 
 - The GPUI Studio interface is rebuilt around a cohesive dark slate design

@@ -20,7 +20,7 @@ path overwrite the input project.
 | Command | Purpose |
 | --- | --- |
 | `rustcut import MEDIA PROJECT.json [NAME]` | Probe media and create a new project containing it; still images import as five-second image clips |
-| `rustcut validate PROJECT.json` | Parse and validate the project/timeline structure |
+| `rustcut validate PROJECT.json` | Parse and edit-validate the project/timeline structure; empty timelines are valid for editing but still rejected by export |
 | `rustcut inspect MEDIA` | Print lenient ffprobe metadata as JSON; still images may report zero duration |
 | `rustcut bundle PROJECT.json OUTPUT.tar.gz` | Copy referenced timeline/media-pool assets, custom text fonts, and nested compound-project resources into a portable gzipped tar bundle |
 | `rustcut unbundle INPUT.tar.gz DIRECTORY` | Extract a bundle as a portable project directory whose bundled resources resolve beside the project file |

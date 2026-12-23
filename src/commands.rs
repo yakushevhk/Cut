@@ -395,6 +395,14 @@ impl CommandEngine {
         Ok(())
     }
 
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
     pub fn undo(&mut self) -> bool {
         self.last_coalesce_key = None;
         if let Some(previous) = self.undo_stack.pop() {

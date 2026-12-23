@@ -353,6 +353,29 @@ pub fn export_gif_with_config(
     output: impl AsRef<Path>,
     config: &ExportConfig,
 ) -> Result<ExportReport, ExportError> {
+    export_gif_with_config_cancelled(
+        project,
+        output,
+        config,
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(ExportProgress::default()),
+    )
+}
+
+fn is_gif_output(output: &Path) -> bool {
+    output
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gif"))
+}
+
+fn export_gif_with_config_cancelled(
+    project: &Project,
+    output: impl AsRef<Path>,
+    config: &ExportConfig,
+    cancelled: Arc<AtomicBool>,
+    progress: Arc<ExportProgress>,
+) -> Result<ExportReport, ExportError> {
     let output = output.as_ref().to_path_buf();
     let mut temporary_name = output
         .file_name()
@@ -366,7 +389,19 @@ pub fn export_gif_with_config(
     video_config.color_space = "bt709".into();
     video_config.audio_codec = "aac".into();
     video_config.audio_bitrate = "128k".into();
-    let mut report = export_project_with_config(project, &temporary, &video_config)?;
+    let mut report = match export_project_with_config_cancelled(
+        project,
+        &temporary,
+        &video_config,
+        cancelled,
+        progress,
+    ) {
+        Ok(report) => report,
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            return Err(error);
+        }
+    };
     let fps = project.frame_rate.clamp(5.0, 20.0);
     let filter = format!(
         "[0:v]fps={},split[gifsource][gifpalette];[gifpalette]palettegen=stats_mode=diff[palette];[gifsource][palette]paletteuse=dither=bayer:bayer_scale=4[gifout]",
@@ -403,6 +438,13 @@ pub fn export_project_with_config_cancelled(
 ) -> Result<ExportReport, ExportError> {
     if is_audio_only_output(output.as_ref()) {
         return export_audio_only(project, output.as_ref(), config);
+    }
+    if is_gif_output(output.as_ref()) {
+        // GIF needs a palette-generation pass. Routing through the generic
+        // ffmpeg path produces a poor single-pass animation and can reject
+        // audio streams, while this path shares the normal intermediate
+        // renderer and its cancellation/progress reporting.
+        return export_gif_with_config_cancelled(project, output, config, cancelled, progress);
     }
     export_project_with_depth(project, output, config, 0, Some(cancelled), Some(progress))
 }

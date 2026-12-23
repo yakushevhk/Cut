@@ -39,7 +39,7 @@ Every edit passes through the command engine: invalid operations are rejected wi
 
 ## Preview and playback
 
-Playback uses a persistent FFmpeg raw-video stream of the full composition — cuts, transitions, overlays, text, masks, effects, and nested compounds follow the same graph used for export. Pausing suspends the decoder instead of restarting it, and the playhead stays wall-clock accurate even when CPU rendering falls behind. Audio plays from a background-rendered project mix synchronized to the playhead; machines without an audio device degrade to video-only playback. Measured startup, playback, scrubbing, memory, and export characteristics are documented in [Benchmarks](benchmarks.md).
+Playback uses a persistent FFmpeg raw-video stream of the full composition — cuts, transitions, overlays, text, masks, effects, and nested compounds follow the same graph used for export. Pausing suspends the decoder instead of restarting it, and the playhead stays wall-clock accurate even when CPU rendering falls behind. Audio plays from a background-rendered project mix synchronized to the playhead; machines without an audio device degrade to video-only playback. When a project has a saved cover frame, Studio opens at that representative frame; blank projects start at zero. Measured startup, playback, scrubbing, memory, and export characteristics are documented in [Benchmarks](benchmarks.md).
 
 Useful preview behaviors:
 
@@ -100,7 +100,7 @@ The interface stays usable as the window narrows. Side panels shrink first, the 
 
 ## Export
 
-The **Export** button opens a focused export dialog: format (mp4, webm, gif, mov, mp3, wav, png), quality, resolution, passthrough/re-encode, platform preset (custom, youtube, tiktok, x, archive), range, and master volume. Export runs in the background with progress and cancellation in the status bar. In/out points restrict the range; marker chapters and caption streams embed where the container supports them.
+The **Export** button opens a focused export dialog: format (mp4, webm, gif, mov, mp3, wav, png), quality, resolution, passthrough/re-encode, platform preset (custom, youtube, tiktok, x, archive), range, and master volume. The dialog only shows controls relevant to the selected container: audio exports keep bitrate-quality, range, and volume; still PNG export stays minimal; video exports keep resolution/platform controls. GIF export uses a two-pass palette pipeline through the same cancellable Studio export path. Export runs in the background with progress and cancellation in the status bar. In/out points restrict the range; marker chapters and caption streams embed where the container supports them. Empty timelines explain what is missing and disable the export action instead of failing after the file picker.
 
 ![Export dialog](screenshots/studio-export.webp)
 
@@ -172,6 +172,6 @@ While running, Studio listens on `127.0.0.1:7899` for a line-oriented local cont
 printf 'scrub 5.2\nselect 5.2\nsplit\nundo\nexport\n' | nc -q 1 127.0.0.1 7899
 ```
 
-`state` dumps machine-checkable UI/project state to stderr. The full verb list — `play`, `pause`, `scrub`, `select`, `split`, `undo`, `redo`, `save`, `zoomfit`, `compare`, `guide`, `settings`, `help`, `export`, `cancelexport`, `exportdialog`, `clearselection`, `copy`, `paste`, `transition`, `keyframe`, `effect`, `addtext`, `addtrack`, `markin`, `markout`, `removebg`, `cover`, `captionsexport`, and about seventy more — exists so interactive behavior can be smoke-tested end-to-end in a virtual display. See the source (`src/bin/studio/main.rs`, `handle_control_command`) for the authoritative list.
+`state` dumps machine-checkable UI/project state to stderr. The full verb list — `play`, `pause`, `scrub`, `select`, `split`, `undo`, `redo`, `save`, `zoomfit`, `compare`, `guide`, `settings`, `help`, `export`, `cancelexport`, `exportdialog`, `exportformat`, `clearselection`, `copy`, `paste`, `transition`, `keyframe`, `effect`, `addtext`, `addtrack`, `markin`, `markout`, `removebg`, `cover`, `captionsexport`, and about seventy more — exists so interactive behavior can be smoke-tested end-to-end in a virtual display. See the source (`src/bin/studio/main.rs`, `handle_control_command`) for the authoritative list.
 
 See also the [CapCut feature audit](capcut-feature-audit.md) for the current parity matrix.

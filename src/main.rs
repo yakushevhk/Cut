@@ -36,7 +36,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("validate") => {
             let path = args.next().ok_or("usage: rustcut validate PROJECT.json")?;
             let project = Project::load_json(path)?;
-            project.validate()?;
+            // Validation checks whether Studio can continue editing the file;
+            // export paths still apply strict non-empty-timeline validation.
+            project.validate_for_edit()?;
             println!(
                 "valid project: {} clips, {:.3}s",
                 clip_count(&project),

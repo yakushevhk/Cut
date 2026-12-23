@@ -326,6 +326,6 @@ Strict validation rejects:
 - crop/mask values outside their valid normalized ranges
 - invalid opacity, volume, pan, text, transform, or keyframe values
 
-Use `rustcut validate PROJECT.json` for strict validation. Editing operations
-use the slightly looser edit validation that permits a temporarily empty
-timeline while a project is being assembled.
+Use `rustcut validate PROJECT.json` for edit validation: it permits a
+structurally valid empty timeline while a project is being assembled. Export
+and render paths apply strict validation and still reject empty timelines.
